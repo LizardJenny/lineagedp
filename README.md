@@ -74,8 +74,9 @@ The model itself knows nothing about card games or anything else. What it needs 
   a lot of counts but say little about which lineage an observation belongs to. Give them a weight below 1.
   A weight of 0 drops an item.
 - **`part_weights`**, a named vector, to count one part less (or more) than another.
-- **`flux_dates`**, dates when you expect many lineages to change at once. The carried prior is weaker for
-  three weeks after each (`flux_days`), so lineages can follow the change rather than be cut in two.
+- **`flux_dates`**, dates when you expect many lineages to change at once. For `flux_days` days after each
+  (21 by default; set it to suit your domain) the carried prior is weaker (`flux_carry` instead of
+  `carry`), so lineages can follow the change rather than be cut in two.
 
 Anything you don't name gets weight 1.
 
@@ -117,17 +118,45 @@ neighbours and a small one is not forgotten after one quiet week.
 
 ## Choosing settings
 
-| argument      | default | what it controls                                                          |
-|---------------|---------|---------------------------------------------------------------------------|
-| `carry`       | 500     | how firmly a lineage holds on to its item mix from week to week           |
-| `flux_carry`  | 300     | the same, for `flux_days` (21) after each flux date                       |
-| `half_life`   | 7       | days for a lineage's carried size to halve                                |
-| `slice_days`  | 7       | length of a slice                                                         |
-| `alpha`       | 3       | how readily new lineages open                                             |
-| `beta`        | 0.03    | smoothing of item mixes                                                   |
-| `label_weight`| 1       | how much a label counts as evidence (0: only used to start the sampler)   |
-| `min_label`   | 5       | labels seen fewer times than this are ignored                             |
-| `sweeps`      | 30      | Gibbs sweeps per slice                                                    |
+Every setting is an argument of `lineage_fit()`. The defaults are the paper's, tuned on weekly card-game
+data; the last column says when you might change one.
+
+**Domain setup** (no defaults to speak of: these describe your data)
+
+| argument       | default | what it does                                                   | change it when                                                        |
+|----------------|---------|----------------------------------------------------------------|-----------------------------------------------------------------------|
+| `item_weights` | `NULL`  | named vector; copies of each named item count this much        | some items are in almost every observation, whatever its lineage      |
+| `part_weights` | `NULL`  | named vector; copies in each named part count this much        | one part (a sideboard, dev dependencies) says less about the lineage  |
+| `flux_dates`   | `NULL`  | dates of sudden change; the carry is weaker after each         | you know when many lineages changed at once                           |
+| `holdout`      | `NULL`  | logical, per observation; leave these out and score them       | tuning the settings below                                             |
+
+**Model settings**
+
+| argument       | default | what it does                                                   | change it when                                                        |
+|----------------|---------|----------------------------------------------------------------|-----------------------------------------------------------------------|
+| `slice_days`   | 7       | length of a slice, in days                                     | your data is much sparser (longer) or denser (shorter) than weekly    |
+| `half_life`    | 7       | days for a lineage's carried size to halve                     | lineages should survive longer gaps (raise) or fade faster (lower)    |
+| `carry`        | 500     | strength of the carried item mix, in weighted copies           | lineages are cut in two (lower) or merge with neighbours (raise)      |
+| `flux_carry`   | 300     | the carry during a flux window                                 | lineages still break at flux dates (lower)                            |
+| `flux_days`    | 21      | length of the flux window after each of `flux_dates`, in days  | the change after a flux date takes shorter or longer to settle        |
+| `alpha`        | 3       | prior weight of a new lineage in each slice                    | too many tiny lineages (lower) or new ones are missed (raise)         |
+| `beta`         | 0.03    | smoothing of each lineage's item mix                           | rarely                                                                |
+| `min_mass`     | 0.05    | a lineage whose decayed size falls below this is closed        | rarely; lower it to let lineages come back after long gaps            |
+
+**Labels** (only matter when you pass `label`)
+
+| argument       | default | what it does                                                   | change it when                                                        |
+|----------------|---------|----------------------------------------------------------------|-----------------------------------------------------------------------|
+| `label_weight` | 1       | how much a label counts as evidence (0: only seeds the sampler)| labels are noisier (lower) or more reliable (raise) than items        |
+| `label_beta`   | 0.5     | smoothing of each lineage's label mix                          | rarely                                                                |
+| `min_label`    | 5       | labels seen fewer times than this are ignored                  | your data is small (lower) or full of one-off names (raise)           |
+
+**Sampler**
+
+| argument       | default | what it does                                                   | change it when                                                        |
+|----------------|---------|----------------------------------------------------------------|-----------------------------------------------------------------------|
+| `sweeps`       | 30      | Gibbs sweeps per slice                                         | seeds disagree (raise)                                                |
+| `seed`         | 1       | seed of the sampler; same data and seed, same fit              | checking stability with `lineage_seeds()`                             |
 
 With no ground truth to score against, use held-out prediction. `holdout` leaves some observations out
 and scores each by its log predictive probability, both before its slice is fitted (`ahead`, a

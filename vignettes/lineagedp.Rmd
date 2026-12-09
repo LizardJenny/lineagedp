@@ -58,7 +58,7 @@ fit
 
 The observations are fitted week by week. Each lineage's item mix is carried to the next week as a prior of fixed
 strength (`carry = 500` weighted copies), which is what keeps a lineage the same from one week to the next.
-`flux_dates` gives the date of the flux event: for three weeks after it, the carry is weaker (`flux_carry = 300`),
+`flux_dates` gives the date of the flux event: for `flux_days` after it (21 days by default), the carry is weaker (`flux_carry = 300`),
 so that lineages can follow observations that change several items at once.
 
 ```{r}
