@@ -91,7 +91,7 @@
 #' }
 #'
 #' @seealso [lineages()] and [lineage_shares()] to summarise a fit, [plot.lineage_fit()] to draw it,
-#'   [lineage_seeds()] to check it against other seeds, [lineage_builds()] to split lineages into builds,
+#'   [lineage_seeds()] to check it against other seeds, [lineage_variants()] to split lineages into variants,
 #'   [simulate_lineages()] for test data.
 #'
 #' @examples

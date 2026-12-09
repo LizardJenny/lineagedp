@@ -9,7 +9,8 @@ week. A cluster followed through time is a *lineage*. Lineages can drift, split 
 appear, and die out, and the model tracks all of that directly, with no separate step to link one week's
 clusters to the next.
 
-The model is a temporal Dirichlet process mixture, fitted by Gibbs sampling, with the sampler in C++.
+The model is a temporal Dirichlet process mixture, fitted by Gibbs sampling, with the sampler in C++. It
+is the model from the accompanying paper on trading card game metagames.
 
 ## Installing
 
@@ -114,30 +115,30 @@ Rescaling the carried counts to a fixed total is the main design choice. A linea
 equally firm whether it has 5 observations behind it or 500, so a big lineage does not swallow its
 neighbours and a small one is not forgotten after one quiet week.
 
-## Builds
+## Variants
 
-A lineage often holds a few *builds*: versions that share its core but differ in a handful of items. Two
+A lineage often holds a few *variants*: versions that share its core but differ in a handful of items. Two
 decks on the same shell with different finishers, or a malware family with two payloads.
-`lineage_builds()` finds them by running a second Dirichlet process inside each lineage, with its
-observations pooled over time. Each build's prior is the lineage's own item mix, so builds are variations
+`lineage_variants()` finds them by running a second Dirichlet process inside each lineage, with its
+observations pooled over time. Each variant's prior is the lineage's own item mix, so variants are variations
 on their lineage, and observations never move to another lineage.
 
 ```r
-b <- lineage_builds(fit, sim$data, sim$item_weights, sim$part_weights)
-b$builds          # one row per lineage and build
-head(b$obs)       # the build of each observation (1 = the lineage's biggest)
+b <- lineage_variants(fit, sim$data, sim$item_weights, sim$part_weights)
+b$variants          # one row per lineage and variant
+head(b$obs)       # the variant of each observation (1 = the lineage's biggest)
 ```
 
 Two lineages that share a large core can end up as one lineage however the temporal model is tuned,
-because the shared items outweigh the few that differ. `promote_builds()` gives such a build a lineage of
-its own when it and the lineage's biggest build each have enough *signature items*: items in most of one
-build's observations and few of the other's. Only items that count in full (item weight and part weight
-both 1) can be signature items, so in a card game lands and sideboard cards don't count. Builds that
+because the shared items outweigh the few that differ. `promote_variants()` gives such a variant a lineage of
+its own when it and the lineage's biggest variant each have enough *signature items*: items in most of one
+variant's observations and few of the other's. Only items that count in full (item weight and part weight
+both 1) can be signature items, so in a card game lands and sideboard cards don't count. Variants that
 differ only in how many copies they hold are never promoted.
 
 ```r
-p <- promote_builds(b, sim$data, sim$item_weights, sim$part_weights)
-p$offshoots       # the promoted builds, their parents and their signature items
+p <- promote_variants(b, sim$data, sim$item_weights, sim$part_weights)
+p$offshoots       # the promoted variants, their parents and their signature items
 p$obs             # lineages after promotion
 ```
 
@@ -146,7 +147,7 @@ the same seed.
 
 ## Choosing settings
 
-The settings below are arguments of `lineage_fit()`, then of `lineage_builds()` and `promote_builds()`.
+The settings below are arguments of `lineage_fit()`, then of `lineage_variants()` and `promote_variants()`.
 The defaults are the paper's, tuned on weekly card-game data; the last column says when you might change
 one.
 
@@ -187,27 +188,27 @@ one.
 | `sweeps`       | 30      | Gibbs sweeps per slice                                         | seeds disagree (raise)                                                |
 | `seed`         | 1       | seed of the sampler; same data and seed, same fit              | checking stability with `lineage_seeds()`                             |
 
-**Builds** (`lineage_builds()`)
+**Variants** (`lineage_variants()`)
 
 | argument       | default | what it does                                                   | change it when                                                        |
 |----------------|---------|----------------------------------------------------------------|-----------------------------------------------------------------------|
-| `min_n`        | 40      | only lineages with at least this many observations are split   | you want builds of smaller lineages (lower)                           |
-| `alpha`        | 0.5     | how readily a new build opens                                  | too many builds (lower) or distinct builds are missed (raise)         |
-| `carry`        | 50      | strength of the lineage's item mix as each build's prior       | builds stray too far from the lineage (raise) or can't separate (lower) |
-| `min_size`     | 5       | builds smaller than this are folded into the biggest           | small builds are noise in your data (raise)                           |
-| `evidence`     | 0.25    | every weighted copy counts this much (copies aren't independent) | lineages split into too many builds (lower)                         |
-| `init`         | 4       | builds the sampler starts from                                 | rarely                                                                |
+| `min_n`        | 40      | only lineages with at least this many observations are split   | you want variants of smaller lineages (lower)                           |
+| `alpha`        | 0.5     | how readily a new variant opens                                  | too many variants (lower) or distinct variants are missed (raise)         |
+| `carry`        | 50      | strength of the lineage's item mix as each variant's prior       | variants stray too far from the lineage (raise) or can't separate (lower) |
+| `min_size`     | 5       | variants smaller than this are folded into the biggest           | small variants are noise in your data (raise)                           |
+| `evidence`     | 0.25    | every weighted copy counts this much (copies aren't independent) | lineages split into too many variants (lower)                         |
+| `init`         | 4       | variants the sampler starts from                                 | rarely                                                                |
 | `sweeps`       | 30      | Gibbs sweeps per lineage                                       | seeds disagree (raise)                                                |
-| `seed`         | 1       | seed of the builds sampler                                     | checking stability                                                    |
+| `seed`         | 1       | seed of the variants sampler                                     | checking stability                                                    |
 
-**Promotion** (`promote_builds()`)
+**Promotion** (`promote_variants()`)
 
 | argument       | default | what it does                                                   | change it when                                                        |
 |----------------|---------|----------------------------------------------------------------|-----------------------------------------------------------------------|
-| `min_n`        | 100     | a build needs this many observations to be promoted            | your data is small (lower)                                            |
+| `min_n`        | 100     | a variant needs this many observations to be promoted            | your data is small (lower)                                            |
 | `signature`    | 5       | signature items each side needs                                | promotions vary by seed (raise) or real splits are missed (lower)     |
-| `hi`           | 0.75    | share of one build an item must reach to be a signature item   | rarely                                                                |
-| `lo`           | 0.15    | share of the other build it must stay under                    | rarely                                                                |
+| `hi`           | 0.75    | share of one variant an item must reach to be a signature item   | rarely                                                                |
+| `lo`           | 0.15    | share of the other variant it must stay under                    | rarely                                                                |
 
 With no ground truth to score against, use held-out prediction. `holdout` leaves some observations out
 and scores each by its log predictive probability, both before its slice is fitted (`ahead`, a
