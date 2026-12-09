@@ -9,8 +9,7 @@ week. A cluster followed through time is a *lineage*. Lineages can drift, split 
 appear, and die out, and the model tracks all of that directly, with no separate step to link one week's
 clusters to the next.
 
-The model is a temporal Dirichlet process mixture, fitted by Gibbs sampling, with the sampler in C++. It
-is the model from the accompanying paper on trading card game metagames.
+The model is a temporal Dirichlet process mixture, fitted by Gibbs sampling, with the sampler in C++.
 
 ## Installing
 
