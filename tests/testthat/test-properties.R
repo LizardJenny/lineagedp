@@ -156,12 +156,19 @@ test_that("the package holds no real card names, deck names or player ids", {
 
   fit_fields <- c("opts", "rows", "date", "name", "truth", "holdout", "z", "slice", "flux", "heldout")
   variant_fields <- c("opts", "rows", "z", "lineages", "builds", "promoted", "offshoots")
+  temporal_fields <- c("opts", "rows", "date", "z", "lineages", "builds")
   for (f in list.files(test_path("golden"), full.names = TRUE)) {
     g <- jsonlite::fromJSON(f, simplifyVector = FALSE)
     cards <- unique(vapply(g$rows, function(r) r[[2]], ""))
     expect_true(all(grepl("^(Card [0-9]{3}|Land [0-9]{2})$", cards)))
     expect_true(all(grepl("^(Deck [A-G])?$", unique(unlist(g$name)))))
-    fields <- if (startsWith(basename(f), "variants-")) variant_fields else fit_fields
+    fields <- if (startsWith(basename(f), "variants-temporal-")) {
+      temporal_fields
+    } else if (startsWith(basename(f), "variants-")) {
+      variant_fields
+    } else {
+      fit_fields
+    }
     expect_setequal(names(g), fields)
   }
 })

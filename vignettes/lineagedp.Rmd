@@ -140,23 +140,32 @@ round(t(sapply(c(5, 50, 500, 5000), score)), 1)
 ## Variants
 
 `lineage_variants()` splits each lineage of 40 or more observations into variants: groups that share the
-lineage's core but differ in a few items. It pools the lineage's observations over time, so in this
-simulation, where lineages drift by swapping one item at a time, the variants of a lineage are mostly its
-eras: what it looked like before and after a run of swaps.
+lineage's core but differ in a few items. It fits each lineage with the temporal model, one level down, so a
+variant follows its lineage as it drifts. In this simulation, lineages drift by swapping one item at a time,
+and at the flux date many swap several items at once. The drift stays inside one variant; the jump at the
+flux date is where the lineages that split come apart:
 
 ```{r}
-b <- lineage_variants(fit, sim$data, sim$item_weights, sim$part_weights)
-b
-biggest <- b$obs$lineage == lineages(fit)$lineage[1]
-table(variant = b$obs$variant[biggest], month = format(sim$info$date[biggest], "%Y-%m"))
+v <- lineage_variants(fit, sim$data, sim$item_weights, sim$part_weights)
+v
+biggest <- v$obs$lineage == lineages(fit)$lineage[1]
+table(variant = v$obs$variant[biggest], month = format(sim$info$date[biggest], "%Y-%m"))
+```
+
+The earlier pass, `method = "pooled"`, pools each lineage over time. It can't tell drift from a second
+variant, so it cuts the drifting lineages into more eras:
+
+```{r}
+lineage_variants(fit, sim$data, sim$item_weights, sim$part_weights, method = "pooled")
 ```
 
 `promote_variants()` would make a variant a lineage of its own if it and the lineage's biggest variant each had
-five or more signature items. Variants that are eras of one drifting lineage don't qualify, because each
-era differs from the next by only a few items:
+five or more signature items. Given a fit, it runs the pooled pass first, as the paper's JavaScript does.
+Variants that are eras of one drifting lineage don't qualify, because each era differs from the next by only
+a few items:
 
 ```{r}
-nrow(promote_variants(b, sim$data, sim$item_weights, sim$part_weights)$offshoots)
+nrow(promote_variants(fit, sim$data, sim$item_weights, sim$part_weights)$offshoots)
 ```
 
 ## Seeds

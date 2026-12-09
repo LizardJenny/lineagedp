@@ -12,11 +12,15 @@ promote_variants(
   min_n = 100,
   signature = 5,
   hi = 0.75,
-  lo = 0.15
+  lo = 0.15,
+  seed = 1
 )
 }
 \arguments{
-\item{variants}{A \code{lineage_variants} from \code{\link[=lineage_variants]{lineage_variants()}}.}
+\item{variants}{A \code{lineage_variants} from \code{\link[=lineage_variants]{lineage_variants()}}, or a \code{lineage_fit} (or data frame
+with columns \code{obs} and \code{lineage}), in which case the pooled variants pass is run first with its
+default settings and \code{seed}. That is what the JavaScript implementation does, and what the
+promotion settings were chosen with.}
 
 \item{data}{The data, as for \code{\link[=lineage_fit]{lineage_fit()}}.}
 
@@ -28,6 +32,8 @@ items.}
 \item{signature}{Signature items each side needs.}
 
 \item{hi, lo}{Shares that make an item a signature item (see Details).}
+
+\item{seed}{Seed for the pooled variants pass, when \code{variants} is a fit.}
 }
 \value{
 A list with:
@@ -57,6 +63,5 @@ hold are never promoted.
 sim <- simulate_lineages(weeks = 10, obs_per_week = 40, seed = 3)
 fit <- lineage_fit(sim$data, sim$info$date, sim$info$label,
                    item_weights = sim$item_weights, part_weights = sim$part_weights)
-b <- lineage_variants(fit, sim$data, sim$item_weights, sim$part_weights)
-promote_variants(b, sim$data, sim$item_weights, sim$part_weights)$offshoots
+promote_variants(fit, sim$data, sim$item_weights, sim$part_weights)$offshoots
 }

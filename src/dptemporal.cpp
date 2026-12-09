@@ -4,7 +4,9 @@
 // random number generator and lgamma of dpcluster.js). The port is deliberately literal: same generator, same lgamma, same order of
 // summation, so that a given seed gives exactly the lineages the JavaScript gives. Keep it that way when
 // editing. Reordering a sum changes the last bits of a log probability, which is enough to change a draw.
-// The JavaScript options `rho` and `baseStrength` are off in the paper and are not ported.
+// The JavaScript option `rho` is off in the paper and is not ported. `base_strength` and the split-merge
+// moves are off for lineage_fit() and on for lineage_variants() (the JavaScript's rcrpBuilds), which runs
+// this same sampler inside each lineage.
 //
 // Vocabulary used below:
 //   observation  one dated set of counted items (a decklist, a bill, a malware sample)
@@ -26,6 +28,15 @@
 //       cluster actually holds the token. To make (3) read memory in order, the held counts are also kept
 //       per token (Holders), mirroring the per-cluster arrays.
 // The corrections are added in the same order as the JavaScript adds its terms.
+//
+// Base measure (base_strength S0 > 0). A new cluster's prior is Dirichlet(S0 x m + beta) rather than a
+// flat Dirichlet(beta), where m is the pooled token mix of the previous slice's observations (slice 0 uses
+// its own). Tokens everyone holds then cost a new cluster little, so only what sets it apart counts.
+//
+// Split-merge (Jain and Neal 2004). After each sweep, `split_merge` proposals that move many observations
+// of the slice at once: split a cluster in two, merge a cluster opened this slice into another, or
+// reshuffle two clusters' observations between them. Single-observation moves rarely open a cluster
+// that a third of a lineage switches to at once; these can.
 
 #include "common.h"
 
@@ -55,6 +66,9 @@ struct Cluster {
   Cluster(int V, int L, double lgam_beta)
       : carry_tok(V, 0.0), now_tok(V, 0.0), tot(V, 0.0), lgt(V, lgam_beta),
         carry_lab(std::max(1, L), 0.0), now_lab(std::max(1, L), 0.0), pos(V, -1) {}
+
+  // Opened in this slice: nothing carried in.
+  bool fresh() const { return mass == 0 && carry_total == 0; }
 };
 
 // For one token: the clusters that hold some of it, with their tot and lgam(tot + beta). A transposed
@@ -72,7 +86,8 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
                      NumericVector flux_day, double alpha, double beta, double label_beta,
                      double label_weight, double slice_days, double half_life, double tight,
                      double flux_tight, double flux_days, double min_mass, int sweeps,
-                     double seed) {
+                     double seed, double base_strength, int split_merge, int sm_scans,
+                     double sm_near) {
   // ---- Tokenise ------------------------------------------------------------------------------------
   int V = 0;
   std::vector<Obs> obs = tokenise(row_obs, row_key, row_x, n, V);
@@ -99,12 +114,25 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
     czsum[i] = s;
   }
 
-  // Log marginal likelihood of observation i alone in a fresh cluster (flat Dirichlet prior).
+  // The base measure, S0 x the pooled mix of the previous slice (see the top). Empty when it is off.
+  const double S0 = base_strength;
+  const bool use_base = S0 > 0;
+  std::vector<double> base(use_base ? V : 0, 0.0);
+
+  // Log marginal likelihood of observation i alone in a new cluster. Depends on the slice's base
+  // measure, so it is set slice by slice.
   std::vector<double> new_ll(n);
   auto set_new_ll = [&](int i) {
     const Obs& o = obs[i];
-    double s = lgam(Vb) - lgam(o.total + Vb);
-    for (size_t j = 0; j < o.tok.size(); j++) s += lgam(b + o.val[j]) - lgam_b;
+    double s = lgam(S0 + Vb) - lgam(S0 + o.total + Vb);
+    if (use_base) {
+      for (size_t j = 0; j < o.tok.size(); j++) {
+        const double q = b + base[o.tok[j]];
+        s += lgam(q + o.val[j]) - lgam(q);
+      }
+    } else {
+      for (size_t j = 0; j < o.tok.size(); j++) s += lgam(b + o.val[j]) - lgam_b;
+    }
     new_ll[i] = s;
   };
 
@@ -170,13 +198,37 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
     }
   };
 
+  // The clusters an observation might join, in the order the JavaScript keeps them: by when they were
+  // made or last joined after being dropped. Clusters left empty are dropped between sweeps (compact).
+  // Without split-merge moves this is always id order; with them, a spare cluster can rejoin at the end.
+  std::vector<int> open_list;
+  std::vector<char> in_list;
+
   auto make = [&]() {
     K.emplace_back(V, L, lgam_b);
-    return static_cast<int>(K.size()) - 1;
+    const int k = static_cast<int>(K.size()) - 1;
+    if (use_base) {
+      Cluster& c = K[k];
+      for (int v = 0; v < V; v++) {
+        c.tot[v] = base[v];
+        c.lgt[v] = lgam(base[v] + b);
+      }
+      c.lik_total = S0;
+      for (int v = 0; v < V; v++) {
+        if (base[v] != 0) sync(k, v);
+      }
+    }
+    open_list.push_back(k);
+    in_list.push_back(1);
+    return k;
   };
 
   // Add observation i to cluster k with sign s (+1 to assign, -1 to remove).
   auto add = [&](int k, int i, double s) {
+    if (s > 0 && !in_list[k]) {
+      open_list.push_back(k);
+      in_list[k] = 1;
+    }
     const Obs& o = obs[i];
     Cluster& c = K[k];
     for (size_t j = 0; j < o.tok.size(); j++) {
@@ -196,12 +248,24 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
   };
 
   // Clusters an observation can join: open, and with some mass (carried or current).
+  auto live = [&](int k) { return K[k].open && (K[k].n_now > 0 || K[k].mass > 0); };
   std::vector<int> ks;
   auto list_live = [&]() {
     ks.clear();
-    for (int k = 0; k < static_cast<int>(K.size()); k++) {
-      if (K[k].open && (K[k].n_now > 0 || K[k].mass > 0)) ks.push_back(k);
+    for (int k : open_list) {
+      if (live(k)) ks.push_back(k);
     }
+  };
+  auto compact = [&]() {
+    std::vector<int> keep;
+    for (int k : open_list) {
+      if (live(k)) {
+        keep.push_back(k);
+      } else {
+        in_list[k] = 0;
+      }
+    }
+    open_list.swap(keep);
   };
 
   // Log predictive probability of observation i under the current state: a mixture over the live
@@ -289,6 +353,184 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
     return k < 0 ? make() : k;
   };
 
+  // ---- Split-merge moves ---------------------------------------------------------------------------
+  // Log score of observation i in cluster k, as one term of `draw` (the split-merge moves score two
+  // clusters at a time, so they skip draw's all-clusters trick). Note the sum tv + beta + x runs in
+  // another order than draw's tv + (beta + x), as in the JavaScript.
+  auto score = [&](int k, int i) {
+    const Obs& o = obs[i];
+    const Cluster& c = K[k];
+    double s = std::log(c.n_now + c.mass) + lgam(c.lik_total + Vb) - lgam(c.lik_total + o.total + Vb);
+    for (size_t j = 0; j < o.tok.size(); j++) {
+      const int v = o.tok[j];
+      const double tv = c.tot[v];
+      if (tv == 0) {
+        s += czero[i][j];
+      } else {
+        s += lgam(tv + b + o.val[j]) - c.lgt[v];
+      }
+    }
+    if (y[i] >= 0 && lam > 0) {
+      s += lam * std::log((c.carry_lab[y[i]] + c.now_lab[y[i]] + lb) /
+                          (c.carry_lab_total + c.now_lab_total + L * lb));
+    }
+    return s;
+  };
+
+  // Cluster k's part of the slice's log joint: its CRP prior given the carried mass, the marginal of its
+  // observations in this slice given its prior, and the tempered label marginal. The split-merge
+  // acceptance ratio is a difference of these.
+  auto log_slice = [&](int k) {
+    const Cluster& c = K[k];
+    const double nk = c.n_now;
+    if (!nk) return 0.0;
+    double s = c.fresh() ? std::log(alpha) + lgam(nk) : lgam(c.mass + nk) - lgam(c.mass);
+    s += lgam(c.lik_total - c.now_total + Vb) - lgam(c.lik_total + Vb);
+    for (int v = 0; v < V; v++) {
+      const double a = c.now_tok[v];
+      if (a != 0) s += lgam(c.tot[v] + b) - lgam(c.tot[v] - a + b);
+    }
+    if (lam > 0 && L) {
+      for (int l = 0; l < L; l++) {
+        const double a = c.now_lab[l];
+        if (a != 0) s += lam * (lgam(c.carry_lab[l] + a + lb) - lgam(c.carry_lab[l] + lb));
+      }
+      s += lam * (lgam(c.carry_lab_total + L * lb) - lgam(c.carry_lab_total + c.now_lab_total + L * lb));
+    }
+    return s;
+  };
+
+  auto move = [&](int i, int k) {
+    if (z[i] != k) {
+      add(z[i], i, -1);
+      z[i] = k;
+      add(k, i, 1);
+    }
+  };
+
+  // Each observation's 10 nearest observations of the slice (cosine of token counts). A share sm_near of
+  // the split-merge pairs is drawn from these rather than uniformly, so fewer proposals pair two
+  // unrelated observations. The pairs depend on the data only, so they cancel in the acceptance ratio.
+  std::vector<std::vector<int>> near;
+  auto nearest = [&](const std::vector<int>& E) {
+    const int nE = static_cast<int>(E.size());
+    const int nn = std::min(10, nE - 1);
+    std::vector<double> norm(nE);
+    for (int a = 0; a < nE; a++) {
+      const Obs& o = obs[E[a]];
+      double s = 0;
+      for (size_t j = 0; j < o.tok.size(); j++) s += o.val[j] * o.val[j];
+      norm[a] = std::sqrt(s);
+      if (norm[a] == 0) norm[a] = 1;
+    }
+    std::vector<double> dense(V, 0.0);
+    std::vector<std::pair<double, int>> sims;
+    near.assign(nE, std::vector<int>());
+    for (int a = 0; a < nE; a++) {
+      const Obs& o = obs[E[a]];
+      for (size_t j = 0; j < o.tok.size(); j++) dense[o.tok[j]] = o.val[j];
+      sims.clear();
+      for (int c = 0; c < nE; c++) {
+        if (c == a) continue;
+        const Obs& e = obs[E[c]];
+        double s = 0;
+        for (size_t j = 0; j < e.tok.size(); j++) s += dense[e.tok[j]] * e.val[j];
+        sims.emplace_back(s / norm[a] / norm[c], c);
+      }
+      for (size_t j = 0; j < o.tok.size(); j++) dense[o.tok[j]] = 0;
+      std::stable_sort(sims.begin(), sims.end(),
+                       [](const std::pair<double, int>& p, const std::pair<double, int>& q) {
+                         return p.first > q.first;
+                       });
+      for (int r = 0; r < nn; r++) near[a].push_back(sims[r].second);
+    }
+  };
+
+  // One split-merge proposal within the slice (only this slice's observations move). Draw a pair (i, j).
+  // Same cluster: propose a split, with j and a restricted Gibbs allocation of the others going to a new
+  // cluster. Different clusters, j's opened this slice: propose merging j's cluster into i's. Different
+  // clusters, j's carried: propose reshuffling the two clusters' observations (a carried cluster keeps its
+  // carried mass, so it can't be merged away). The launch state is a random allocation followed by
+  // sm_scans restricted Gibbs scans; the last scan from it gives the proposal probability.
+  int spare = -1;  // an empty cluster kept for the next split, so that rejected splits don't pile up
+  bool use_near = false;
+  auto sm_move = [&](const std::vector<int>& E) {
+    const int nE = static_cast<int>(E.size());
+    if (nE < 2) return;
+    const int a = static_cast<int>(std::floor(rng() * nE));
+    int c;
+    if (use_near && rng() < sm_near) {
+      c = near[a][static_cast<int>(std::floor(rng() * near[a].size()))];
+    } else {
+      c = static_cast<int>(std::floor(rng() * (nE - 1)));
+      if (c >= a) c++;
+    }
+    const int i = E[a], j = E[c], A = z[i];
+
+    enum { SPLIT, MERGE, REALLOC } type;
+    int B;
+    if (A == z[j]) {
+      type = SPLIT;
+      if (spare < 0 || K[spare].n_now > 0 || !K[spare].fresh() || !K[spare].open) spare = make();
+      B = spare;
+    } else {
+      B = z[j];
+      type = K[B].fresh() ? MERGE : REALLOC;
+    }
+
+    std::vector<int> S;
+    for (int s : E) {
+      if (s != i && s != j && (z[s] == A || z[s] == B)) S.push_back(s);
+    }
+    std::vector<int> cur(S.size());
+    for (size_t q = 0; q < S.size(); q++) cur[q] = z[S[q]];
+    const double before = log_slice(A) + log_slice(B);
+    if (type == SPLIT) move(j, B);
+
+    // Launch: a random allocation, then sm_scans restricted Gibbs scans.
+    for (int s : S) move(s, rng() < 0.5 ? A : B);
+    // One restricted scan, forced to `forced` if given. Returns the log probability of the scan.
+    auto scan = [&](const std::vector<int>* forced) {
+      double lq = 0;
+      for (size_t q = 0; q < S.size(); q++) {
+        const int s = S[q];
+        add(z[s], s, -1);
+        const double la = score(A, s), lB = score(B, s);
+        const double pa = 1 / (1 + std::exp(lB - la));
+        const int k = forced ? (*forced)[q] : (rng() < pa ? A : B);
+        lq += std::log(k == A ? pa : 1 - pa);
+        z[s] = k;
+        add(k, s, 1);
+      }
+      return lq;
+    };
+    for (int r = 0; r < sm_scans; r++) scan(nullptr);
+    std::vector<int> launch(S.size());
+    for (size_t q = 0; q < S.size(); q++) launch[q] = z[S[q]];
+
+    double lq_fwd = 0, lq_rev = 0;
+    if (type != SPLIT) {
+      lq_rev = scan(&cur);
+      for (size_t q = 0; q < S.size(); q++) move(S[q], launch[q]);
+    }
+    if (type == MERGE) {
+      for (int s : S) move(s, A);
+      move(j, A);
+    } else {
+      lq_fwd = scan(nullptr);
+    }
+    const double after = log_slice(A) + log_slice(B);
+    const double accept = after - before + lq_rev - lq_fwd;
+
+    if (std::log(rng()) < accept) {
+      if (type == SPLIT) spare = -1;
+      if (type == MERGE) spare = B;
+      return;
+    }
+    for (size_t q = 0; q < S.size(); q++) move(S[q], cur[q]);
+    move(j, type == SPLIT ? A : B);
+  };
+
   // ---- Flux slices ---------------------------------------------------------------------------------
   // A slice is in flux if it starts within flux_days after a flux date (or contains the date itself).
   std::vector<char> flux(T, 0);
@@ -327,6 +569,26 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
         }
       }
       c.lik_total = c.carry_total > 0 ? strength : 0;
+    }
+
+    // The base measure for new clusters: the pooled mix of the previous slice's fitted observations
+    // (slice 0's own for slice 0), scaled to total S0. An empty previous slice leaves it as it was.
+    if (use_base) {
+      const std::vector<int>& src = by_slice[t > 0 ? t - 1 : 0];
+      if (!src.empty()) {
+        std::fill(base.begin(), base.end(), 0.0);
+        double X = 0;
+        for (int i : src) {
+          const Obs& o = obs[i];
+          X += o.total;
+          for (size_t j = 0; j < o.tok.size(); j++) base[o.tok[j]] += o.val[j];
+        }
+        if (X > 0) {
+          for (int v = 0; v < V; v++) base[v] *= S0 / X;
+        }
+      } else if (t == 0) {
+        std::fill(base.begin(), base.end(), S0 / V);  // slice 0 all held out: flat until one is fitted
+      }
     }
 
     for (int i : by_slice[t]) set_new_ll(i);
@@ -400,10 +662,17 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
           const int yl = y[G[0]];
 
           // Score of a new cluster: CRP term for g joining an empty table, items, and the label.
-          double best_score = std::log(alpha) + lgam(g) + lgam(Vb) - lgam(XG + Vb) +
+          double best_score = std::log(alpha) + lgam(g) + lgam(S0 + Vb) - lgam(S0 + XG + Vb) +
                               (lam > 0 ? lam * (lgam(g + lb) - lgam(lb) + lgam(L * lb) - lgam(g + L * lb))
                                        : 0);
-          for (int v : group_tok) best_score += lgam(b + group_count[v]) - lgam_b;
+          if (use_base) {
+            for (int v : group_tok) {
+              const double q = b + base[v];
+              best_score += lgam(q + group_count[v]) - lgam(q);
+            }
+          } else {
+            for (int v : group_tok) best_score += lgam(b + group_count[v]) - lgam_b;
+          }
 
           int best = -1;
           list_live();
@@ -438,7 +707,10 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
         }
       }
 
-      // Gibbs sweeps, each in a fresh random order (Fisher-Yates, as in the JavaScript).
+      // Gibbs sweeps, each in a fresh random order (Fisher-Yates, as in the JavaScript), then the
+      // split-merge proposals, if any.
+      use_near = split_merge > 0 && sm_near > 0 && E.size() > 1;
+      if (use_near) nearest(E);
       for (int sw = 0; sw < sweeps; sw++) {
         for (int q = static_cast<int>(order.size()) - 1; q > 0; q--) {
           const int j = static_cast<int>(std::floor(rng() * (q + 1)));
@@ -450,6 +722,8 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
           z[i] = k;
           add(k, i, 1);
         }
+        for (int r = 0; r < split_merge; r++) sm_move(E);
+        compact();
       }
     }
 
@@ -507,6 +781,7 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
         std::vector<int>().swap(c.pos);
       }
     }
+    compact();
   }
 
   LogicalVector flux_out(T);

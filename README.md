@@ -119,15 +119,22 @@ neighbours and a small one is not forgotten after one quiet week.
 
 A lineage often holds a few *variants*: versions that share its core but differ in a handful of items. Two
 decks on the same shell with different finishers, or a malware family with two payloads.
-`lineage_variants()` finds them by running a second Dirichlet process inside each lineage, with its
-observations pooled over time. Each variant's prior is the lineage's own item mix, so variants are variations
-on their lineage, and observations never move to another lineage.
+`lineage_variants()` finds them by fitting the same temporal model inside each lineage, one level down.
+Each variant carries its item mix forward slice by slice, so a lineage that only drifts stays one variant,
+while two versions in use side by side come apart. A new variant's prior is the lineage's own item mix of
+the slice before, so only the items that set it apart count as evidence for it. Split-merge moves let a
+variant that many observations switch to at once open in one step. Observations never move to another
+lineage.
 
 ```r
-b <- lineage_variants(fit, sim$data, sim$item_weights, sim$part_weights)
-b$variants          # one row per lineage and variant
-head(b$obs)       # the variant of each observation (1 = the lineage's biggest)
+v <- lineage_variants(fit, sim$data, sim$item_weights, sim$part_weights)
+v$variants          # one row per lineage and variant
+head(v$obs)         # the variant of each observation (1 = the lineage's biggest)
 ```
+
+`method = "pooled"` gives the earlier pass, which pools each lineage's observations over time with the
+lineage's item mix as every variant's prior. It ignores time, so it tends to cut a drifting lineage into
+eras.
 
 Two lineages that share a large core can end up as one lineage however the temporal model is tuned,
 because the shared items outweigh the few that differ. `promote_variants()` gives such a variant a lineage of
@@ -137,10 +144,13 @@ both 1) can be signature items, so in a card game lands and sideboard cards don'
 differ only in how many copies they hold are never promoted.
 
 ```r
-p <- promote_variants(b, sim$data, sim$item_weights, sim$part_weights)
+p <- promote_variants(fit, sim$data, sim$item_weights, sim$part_weights)
 p$offshoots       # the promoted variants, their parents and their signature items
 p$obs             # lineages after promotion
 ```
+
+Given a fit, `promote_variants()` runs the pooled variants pass first, as the paper's JavaScript does (its
+settings were chosen with that pass). You can also pass it variants from `lineage_variants()`.
 
 Pass both functions the same weights as the fit. Their results match the paper's JavaScript exactly for
 the same seed.
@@ -188,18 +198,29 @@ one.
 | `sweeps`       | 30      | Gibbs sweeps per slice                                         | seeds disagree (raise)                                                |
 | `seed`         | 1       | seed of the sampler; same data and seed, same fit              | checking stability with `lineage_seeds()`                             |
 
-**Variants** (`lineage_variants()`)
+**Variants** (`lineage_variants()`). Some settings apply to one method only; `carry` and `evidence` have a
+default for each.
 
-| argument       | default | what it does                                                   | change it when                                                        |
-|----------------|---------|----------------------------------------------------------------|-----------------------------------------------------------------------|
-| `min_n`        | 40      | only lineages with at least this many observations are split   | you want variants of smaller lineages (lower)                           |
-| `alpha`        | 0.5     | how readily a new variant opens                                  | too many variants (lower) or distinct variants are missed (raise)         |
-| `carry`        | 50      | strength of the lineage's item mix as each variant's prior       | variants stray too far from the lineage (raise) or can't separate (lower) |
-| `min_size`     | 5       | variants smaller than this are folded into the biggest           | small variants are noise in your data (raise)                           |
-| `evidence`     | 0.25    | every weighted copy counts this much (copies aren't independent) | lineages split into too many variants (lower)                         |
-| `init`         | 4       | variants the sampler starts from                                 | rarely                                                                |
-| `sweeps`       | 30      | Gibbs sweeps per lineage                                       | seeds disagree (raise)                                                |
-| `seed`         | 1       | seed of the variants sampler                                     | checking stability                                                    |
+| argument       | default            | what it does                                                        | change it when                                                            |
+|----------------|--------------------|---------------------------------------------------------------------|---------------------------------------------------------------------------|
+| `method`       | `"temporal"`       | `"temporal"`: fit over time, one level down; `"pooled"`: the earlier pass, pooled over time | you need results comparable with the pooled pass                          |
+| `date`         | from the fit       | date of each observation (temporal only)                            | `fit` is a data frame without a `date` column                             |
+| `min_n`        | 40                 | only lineages with at least this many observations are split        | you want variants of smaller lineages (lower)                             |
+| `alpha`        | 0.5                | how readily a new variant opens                                     | too many variants (lower) or distinct variants are missed (raise)         |
+| `carry`        | 500 / 50           | temporal: strength of a variant's carried item mix; pooled: strength of the lineage's item mix as each variant's prior | temporal: as for `lineage_fit()`; pooled: variants stray too far (raise) or can't separate (lower) |
+| `evidence`     | 0.35 / 0.25        | every weighted copy counts this much (copies aren't independent)    | lineages split into too many variants (lower)                             |
+| `base`         | 50                 | temporal: strength of the lineage's previous-slice mix as a new variant's prior | new variants open on noise (raise) or are missed (lower)                  |
+| `split_merge`  | 5                  | temporal: split-merge proposals after each sweep (0: none)          | variants that many observations switch to at once are missed (raise)     |
+| `split_near`   | 0.9                | temporal: share of those proposals that pair near neighbours        | rarely                                                                    |
+| `split_scans`  | 5                  | temporal: restricted Gibbs scans that set up each proposal          | rarely                                                                    |
+| `slice_days`   | 7                  | temporal: length of a slice, in days                                | as for `lineage_fit()`                                                    |
+| `half_life`    | 7                  | temporal: days for a variant's carried size to halve                | as for `lineage_fit()`                                                    |
+| `beta`         | 0.03               | temporal: smoothing of each variant's item mix                      | rarely                                                                    |
+| `min_mass`     | 0.05               | temporal: a variant whose decayed size falls below this is closed   | rarely                                                                    |
+| `init`         | 4                  | pooled: variants the sampler starts from                            | rarely                                                                    |
+| `min_size`     | 5                  | variants smaller than this are folded into the biggest              | small variants are noise in your data (raise)                             |
+| `sweeps`       | 30                 | Gibbs sweeps (per slice, or per lineage for the pooled pass)        | seeds disagree (raise)                                                    |
+| `seed`         | 1                  | seed of the variants sampler                                        | checking stability                                                        |
 
 **Promotion** (`promote_variants()`)
 
@@ -209,6 +230,7 @@ one.
 | `signature`    | 5       | signature items each side needs                                | promotions vary by seed (raise) or real splits are missed (lower)     |
 | `hi`           | 0.75    | share of one variant an item must reach to be a signature item   | rarely                                                                |
 | `lo`           | 0.15    | share of the other variant it must stay under                    | rarely                                                                |
+| `seed`         | 1       | seed of the pooled variants pass, when given a fit               | checking stability                                                    |
 
 With no ground truth to score against, use held-out prediction. `holdout` leaves some observations out
 and scores each by its log predictive probability, both before its slice is fitted (`ahead`, a
