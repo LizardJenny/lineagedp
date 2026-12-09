@@ -26,7 +26,8 @@ lineage_variants(
   init = 4,
   sweeps = 30,
   min_size = 5,
-  seed = 1
+  seed = 1,
+  cores = 1
 )
 }
 \arguments{
@@ -69,6 +70,9 @@ its 10 nearest neighbours in the slice, rather than with any observation.}
 
 \item{seed}{Seed for the sampler. The temporal method restarts it for each lineage; the pooled method
 uses one stream across lineages, biggest first.}
+
+\item{cores}{Temporal only: lineages fitted at once, in forked processes (Unix only; elsewhere one at a
+time). Each lineage is fitted alone with the same seed, so the answer does not depend on \code{cores}.}
 }
 \value{
 An object of class \code{lineage_variants}, a list with:

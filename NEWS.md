@@ -1,3 +1,12 @@
+# lineagedp 0.4.1
+
+* Faster, with the same results: the sampler reuses lgamma values it has already computed when an
+  observation leaves a cluster and is put back, or joins the cluster it was just scored against. Every
+  number is still the one lgamma returns, so fits and variants are bit for bit those of 0.4.0 (the golden
+  tests are unchanged). About 10% off `lineage_variants()` and `lineage_fit()`.
+* `lineage_variants()` gains `cores`: the temporal method fits lineages in parallel, in forked processes
+  (Unix). Each lineage is fitted alone with the same seed, so the answer does not depend on `cores`.
+
 # lineagedp 0.4.0
 
 * `lineage_variants()` has a new default method, `"temporal"`: each lineage is fitted by the temporal model

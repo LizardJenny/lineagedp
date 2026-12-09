@@ -45,6 +45,8 @@
 #' @param min_size Variants with fewer observations are folded into the biggest.
 #' @param seed Seed for the sampler. The temporal method restarts it for each lineage; the pooled method
 #'   uses one stream across lineages, biggest first.
+#' @param cores Temporal only: lineages fitted at once, in forked processes (Unix only; elsewhere one at a
+#'   time). Each lineage is fitted alone with the same seed, so the answer does not depend on `cores`.
 #'
 #' @return An object of class `lineage_variants`, a list with:
 #' \describe{
@@ -92,7 +94,8 @@ lineage_variants <- function(fit,
                              init = 4,
                              sweeps = 30,
                              min_size = 5,
-                             seed = 1) {
+                             seed = 1,
+                             cores = 1) {
   method <- match.arg(method)
   temporal <- method == "temporal"
   if (is.null(carry)) carry <- if (temporal) 500 else 50
@@ -120,6 +123,9 @@ lineage_variants <- function(fit,
         seed >= 0 && seed < 2^32 && seed == floor(seed))) {
     stop("`seed` must be a whole number from 0 to 2^32 - 1", call. = FALSE)
   }
+  if (!(is.numeric(cores) && length(cores) == 1 && is.finite(cores) && cores >= 1 && cores == floor(cores))) {
+    stop("`cores` must be a whole number, 1 or more", call. = FALSE)
+  }
   item_weights <- check_weights(item_weights, "item_weights")
   part_weights <- check_weights(part_weights, "part_weights")
 
@@ -140,7 +146,14 @@ lineage_variants <- function(fit,
 
   if (temporal) {
     days <- variant_days(fit, date, ids)
-    split <- lapply(groups, function(members) {
+    # Each lineage is fitted alone with the same seed, so running them in parallel gives the same answer.
+    # Biggest first (the order of `groups`), each handed out as a process frees up.
+    each <- if (cores > 1 && .Platform$OS.type == "unix") {
+      function(x, f) parallel::mclapply(x, f, mc.cores = cores, mc.preschedule = FALSE)
+    } else {
+      lapply
+    }
+    split <- each(groups, function(members) {
       temporal_variants(members, row_obs, token, x, days, alpha = alpha, carry = carry, base = base,
                         split_merge = split_merge, split_near = split_near,
                         split_scans = split_scans, slice_days = slice_days, half_life = half_life,
