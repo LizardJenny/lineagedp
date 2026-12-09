@@ -11,8 +11,8 @@ Rcpp::Rostream<false>& Rcpp::Rcerr = Rcpp::Rcpp_cerr_get();
 #endif
 
 // dp_temporal_cpp
-List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVector row_x, int n, IntegerVector y, int L, NumericVector day, LogicalVector held_in, NumericVector flux_day, double alpha, double beta, double label_beta, double label_weight, double slice_days, double half_life, double tight, double flux_tight, double flux_days, double min_mass, int sweeps, double seed, double base_strength, int split_merge, int sm_scans, double sm_near);
-RcppExport SEXP _lineagedp_dp_temporal_cpp(SEXP row_obsSEXP, SEXP row_keySEXP, SEXP row_xSEXP, SEXP nSEXP, SEXP ySEXP, SEXP LSEXP, SEXP daySEXP, SEXP held_inSEXP, SEXP flux_daySEXP, SEXP alphaSEXP, SEXP betaSEXP, SEXP label_betaSEXP, SEXP label_weightSEXP, SEXP slice_daysSEXP, SEXP half_lifeSEXP, SEXP tightSEXP, SEXP flux_tightSEXP, SEXP flux_daysSEXP, SEXP min_massSEXP, SEXP sweepsSEXP, SEXP seedSEXP, SEXP base_strengthSEXP, SEXP split_mergeSEXP, SEXP sm_scansSEXP, SEXP sm_nearSEXP) {
+List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVector row_x, int n, IntegerVector y, int L, NumericVector day, LogicalVector held_in, NumericVector flux_day, double alpha, double beta, double label_beta, double label_weight, double slice_days, double half_life, double tight, double flux_tight, double flux_days, double min_mass, int sweeps, double seed, double base_strength, int split_merge, int sm_scans, double sm_near, int stop_after);
+RcppExport SEXP _lineagedp_dp_temporal_cpp(SEXP row_obsSEXP, SEXP row_keySEXP, SEXP row_xSEXP, SEXP nSEXP, SEXP ySEXP, SEXP LSEXP, SEXP daySEXP, SEXP held_inSEXP, SEXP flux_daySEXP, SEXP alphaSEXP, SEXP betaSEXP, SEXP label_betaSEXP, SEXP label_weightSEXP, SEXP slice_daysSEXP, SEXP half_lifeSEXP, SEXP tightSEXP, SEXP flux_tightSEXP, SEXP flux_daysSEXP, SEXP min_massSEXP, SEXP sweepsSEXP, SEXP seedSEXP, SEXP base_strengthSEXP, SEXP split_mergeSEXP, SEXP sm_scansSEXP, SEXP sm_nearSEXP, SEXP stop_afterSEXP) {
 BEGIN_RCPP
     Rcpp::RObject rcpp_result_gen;
     Rcpp::RNGScope rcpp_rngScope_gen;
@@ -41,7 +41,8 @@ BEGIN_RCPP
     Rcpp::traits::input_parameter< int >::type split_merge(split_mergeSEXP);
     Rcpp::traits::input_parameter< int >::type sm_scans(sm_scansSEXP);
     Rcpp::traits::input_parameter< double >::type sm_near(sm_nearSEXP);
-    rcpp_result_gen = Rcpp::wrap(dp_temporal_cpp(row_obs, row_key, row_x, n, y, L, day, held_in, flux_day, alpha, beta, label_beta, label_weight, slice_days, half_life, tight, flux_tight, flux_days, min_mass, sweeps, seed, base_strength, split_merge, sm_scans, sm_near));
+    Rcpp::traits::input_parameter< int >::type stop_after(stop_afterSEXP);
+    rcpp_result_gen = Rcpp::wrap(dp_temporal_cpp(row_obs, row_key, row_x, n, y, L, day, held_in, flux_day, alpha, beta, label_beta, label_weight, slice_days, half_life, tight, flux_tight, flux_days, min_mass, sweeps, seed, base_strength, split_merge, sm_scans, sm_near, stop_after));
     return rcpp_result_gen;
 END_RCPP
 }
@@ -68,7 +69,7 @@ END_RCPP
 }
 
 static const R_CallMethodDef CallEntries[] = {
-    {"_lineagedp_dp_temporal_cpp", (DL_FUNC) &_lineagedp_dp_temporal_cpp, 25},
+    {"_lineagedp_dp_temporal_cpp", (DL_FUNC) &_lineagedp_dp_temporal_cpp, 26},
     {"_lineagedp_split_variants_cpp", (DL_FUNC) &_lineagedp_split_variants_cpp, 11},
     {NULL, NULL, 0}
 };

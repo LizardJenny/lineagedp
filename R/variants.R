@@ -39,12 +39,16 @@
 #' @param split_near Temporal only: share of split-merge proposals that pair an observation with one of
 #'   its 10 nearest neighbours in the slice, rather than with any observation.
 #' @param split_scans Temporal only: restricted Gibbs scans that set up each split-merge proposal.
+#' @param stop_after Temporal only: a slice's sweeps stop once no observation has moved for this many
+#'   sweeps in a row (0 runs all `sweeps`).
 #' @param slice_days,half_life,beta,min_mass Temporal only: as for [lineage_fit()], within each lineage.
 #' @param init Pooled only: number of variants the sampler starts from (fewer in small lineages).
 #' @param sweeps Gibbs sweeps (per slice for the temporal method, per lineage for the pooled one).
 #' @param min_size Variants with fewer observations are folded into the biggest.
 #' @param seed Seed for the sampler. The temporal method restarts it for each lineage; the pooled method
 #'   uses one stream across lineages, biggest first.
+#' @param cores Temporal only: lineages fitted at once, in forked processes (Unix only; elsewhere one at a
+#'   time). Each lineage is fitted alone with the same seed, so the answer does not depend on `cores`.
 #'
 #' @return An object of class `lineage_variants`, a list with:
 #' \describe{
@@ -84,7 +88,8 @@ lineage_variants <- function(fit,
                              base = 50,
                              split_merge = 5,
                              split_near = 0.9,
-                             split_scans = 5,
+                             split_scans = 2,
+                             stop_after = 3,
                              slice_days = 7,
                              half_life = 7,
                              beta = 0.03,
@@ -92,7 +97,8 @@ lineage_variants <- function(fit,
                              init = 4,
                              sweeps = 30,
                              min_size = 5,
-                             seed = 1) {
+                             seed = 1,
+                             cores = 1) {
   method <- match.arg(method)
   temporal <- method == "temporal"
   if (is.null(carry)) carry <- if (temporal) 500 else 50
@@ -107,7 +113,7 @@ lineage_variants <- function(fit,
       stop("`", arg, "` must be one positive number", call. = FALSE)
     }
   }
-  for (arg in c("base", "split_merge", "split_scans")) {
+  for (arg in c("base", "split_merge", "split_scans", "stop_after")) {
     value <- get(arg)
     if (!(is.numeric(value) && length(value) == 1 && is.finite(value) && value >= 0)) {
       stop("`", arg, "` must be one number, 0 or more", call. = FALSE)
@@ -119,6 +125,9 @@ lineage_variants <- function(fit,
   if (!(is.numeric(seed) && length(seed) == 1 && is.finite(seed) &&
         seed >= 0 && seed < 2^32 && seed == floor(seed))) {
     stop("`seed` must be a whole number from 0 to 2^32 - 1", call. = FALSE)
+  }
+  if (!(is.numeric(cores) && length(cores) == 1 && is.finite(cores) && cores >= 1 && cores == floor(cores))) {
+    stop("`cores` must be a whole number, 1 or more", call. = FALSE)
   }
   item_weights <- check_weights(item_weights, "item_weights")
   part_weights <- check_weights(part_weights, "part_weights")
@@ -140,10 +149,17 @@ lineage_variants <- function(fit,
 
   if (temporal) {
     days <- variant_days(fit, date, ids)
-    split <- lapply(groups, function(members) {
+    # Each lineage is fitted alone with the same seed, so running them in parallel gives the same answer.
+    # Biggest first (the order of `groups`), each handed out as a process frees up.
+    each <- if (cores > 1 && .Platform$OS.type == "unix") {
+      function(x, f) parallel::mclapply(x, f, mc.cores = cores, mc.preschedule = FALSE)
+    } else {
+      lapply
+    }
+    split <- each(groups, function(members) {
       temporal_variants(members, row_obs, token, x, days, alpha = alpha, carry = carry, base = base,
                         split_merge = split_merge, split_near = split_near,
-                        split_scans = split_scans, slice_days = slice_days, half_life = half_life,
+                        split_scans = split_scans, stop_after = stop_after, slice_days = slice_days, half_life = half_life,
                         beta = beta, min_mass = min_mass, sweeps = sweeps, min_size = min_size,
                         seed = seed)
     })
@@ -182,7 +198,7 @@ lineage_variants <- function(fit,
                  min_n = min_n, alpha = alpha, carry = carry, evidence = evidence)
   params <- c(params, if (temporal) {
     list(base = base, split_merge = split_merge, split_near = split_near, split_scans = split_scans,
-         slice_days = slice_days, half_life = half_life, beta = beta, min_mass = min_mass)
+         stop_after = stop_after, slice_days = slice_days, half_life = half_life, beta = beta, min_mass = min_mass)
   } else {
     list(init = init)
   })
@@ -194,7 +210,7 @@ lineage_variants <- function(fit,
 # The temporal variants of one lineage. `members` are the lineage's observations (indices into the
 # observation ids, in data order). Returns a list of index vectors, biggest variant first.
 temporal_variants <- function(members, row_obs, token, x, days, alpha, carry, base, split_merge,
-                              split_near, split_scans, slice_days, half_life, beta, min_mass, sweeps,
+                              split_near, split_scans, stop_after, slice_days, half_life, beta, min_mass, sweeps,
                               min_size, seed) {
   n <- length(members)
   if (n < 2 * min_size) return(list(members))
@@ -230,7 +246,8 @@ temporal_variants <- function(members, row_obs, token, x, days, alpha, carry, ba
     base_strength = base,
     split_merge = as.integer(split_merge),
     sm_scans = as.integer(split_scans),
-    sm_near = split_near
+    sm_near = split_near,
+    stop_after = as.integer(stop_after)
   )
 
   # Variants in order of their first observation, then biggest first (ties keep that order). Small ones

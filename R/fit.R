@@ -233,7 +233,8 @@ lineage_fit <- function(data,
     base_strength = 0,
     split_merge = 0L,
     sm_scans = 0L,
-    sm_near = 0
+    sm_near = 0,
+    stop_after = 0L
   )
 
   # ---- Tidy the output -----------------------------------------------------------------------------

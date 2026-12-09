@@ -18,7 +18,8 @@ lineage_variants(
   base = 50,
   split_merge = 5,
   split_near = 0.9,
-  split_scans = 5,
+  split_scans = 2,
+  stop_after = 3,
   slice_days = 7,
   half_life = 7,
   beta = 0.03,
@@ -26,7 +27,8 @@ lineage_variants(
   init = 4,
   sweeps = 30,
   min_size = 5,
-  seed = 1
+  seed = 1,
+  cores = 1
 )
 }
 \arguments{
@@ -59,6 +61,9 @@ its 10 nearest neighbours in the slice, rather than with any observation.}
 
 \item{split_scans}{Temporal only: restricted Gibbs scans that set up each split-merge proposal.}
 
+\item{stop_after}{Temporal only: a slice's sweeps stop once no observation has moved for this many
+sweeps in a row (0 runs all \code{sweeps}).}
+
 \item{slice_days, half_life, beta, min_mass}{Temporal only: as for \code{\link[=lineage_fit]{lineage_fit()}}, within each lineage.}
 
 \item{init}{Pooled only: number of variants the sampler starts from (fewer in small lineages).}
@@ -69,6 +74,9 @@ its 10 nearest neighbours in the slice, rather than with any observation.}
 
 \item{seed}{Seed for the sampler. The temporal method restarts it for each lineage; the pooled method
 uses one stream across lineages, biggest first.}
+
+\item{cores}{Temporal only: lineages fitted at once, in forked processes (Unix only; elsewhere one at a
+time). Each lineage is fitted alone with the same seed, so the answer does not depend on \code{cores}.}
 }
 \value{
 An object of class \code{lineage_variants}, a list with:

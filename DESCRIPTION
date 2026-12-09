@@ -1,6 +1,6 @@
 Package: lineagedp
 Title: Lineages over Time with a Temporal Dirichlet Process Mixture
-Version: 0.4.0
+Version: 0.4.1
 Authors@R: person("Jenny", "Zappa", role = c("aut", "cre"), email = "jennyzappa63@gmail.com")
 Description: Fits a temporal Dirichlet process mixture (a recurrent Chinese restaurant
     process with a carried item mix of fixed strength) to dated observations, each a
@@ -18,7 +18,7 @@ Encoding: UTF-8
 Roxygen: list(markdown = TRUE)
 RoxygenNote: 7.3.1
 LinkingTo: Rcpp
-Imports: Rcpp
+Imports: Rcpp, parallel
 Suggests: testthat (>= 3.0.0), jsonlite, knitr, rmarkdown
 Config/testthat/edition: 3
 VignetteBuilder: knitr

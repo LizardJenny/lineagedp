@@ -87,7 +87,7 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
                      double label_weight, double slice_days, double half_life, double tight,
                      double flux_tight, double flux_days, double min_mass, int sweeps,
                      double seed, double base_strength, int split_merge, int sm_scans,
-                     double sm_near) {
+                     double sm_near, int stop_after) {
   // ---- Tokenise ------------------------------------------------------------------------------------
   int V = 0;
   std::vector<Obs> obs = tokenise(row_obs, row_key, row_x, n, V);
@@ -223,6 +223,20 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
     return k;
   };
 
+  // Speed, bit for bit (as in the JavaScript, 9 Dec 2026). lgam is most of a fit's time, and the same arguments come
+  // back: an observation taken out of a cluster and put back restores the cluster's counts, and its score for a
+  // cluster computes the lgam its add will need. memo keeps, per token of the last observation handled, (argument,
+  // lgam) pairs from its removal (slot 0) and its last two scores (slots 1 and 2). A value is reused only when the
+  // argument is the same double, so every number is the one lgam would return.
+  struct Memo { std::vector<double> a, g; int i = -1; };
+  Memo memo[3];
+  int mslot = 1;
+  auto memo_for = [&](size_t nnz) {
+    if (memo[0].a.size() < nnz) {
+      for (Memo& m : memo) { m.a.assign(2 * nnz, 0.0); m.g.assign(2 * nnz, 0.0); m.i = -1; }
+    }
+  };
+
   // Add observation i to cluster k with sign s (+1 to assign, -1 to remove).
   auto add = [&](int k, int i, double s) {
     if (s > 0 && !in_list[k]) {
@@ -231,12 +245,36 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
     }
     const Obs& o = obs[i];
     Cluster& c = K[k];
-    for (size_t j = 0; j < o.tok.size(); j++) {
-      const int v = o.tok[j];
-      c.now_tok[v] += s * o.val[j];
-      c.tot[v] += s * o.val[j];
-      c.lgt[v] = lgam(c.tot[v] + b);
-      sync(k, v);
+    memo_for(o.tok.size());
+    if (s < 0) {
+      Memo& m0 = memo[0];
+      m0.i = i;
+      for (size_t j = 0; j < o.tok.size(); j++) {
+        const int v = o.tok[j];
+        m0.a[j] = c.tot[v] + b;
+        m0.g[j] = c.lgt[v];
+        c.now_tok[v] += s * o.val[j];
+        c.tot[v] += s * o.val[j];
+        c.lgt[v] = lgam(c.tot[v] + b);
+        sync(k, v);
+      }
+      memo[1].i = memo[2].i = -1;
+    } else {
+      const Memo* m0 = memo[0].i == i ? &memo[0] : nullptr;
+      const Memo* m1 = memo[1].i == i ? &memo[1] : nullptr;
+      const Memo* m2 = memo[2].i == i ? &memo[2] : nullptr;
+      for (size_t j = 0; j < o.tok.size(); j++) {
+        const int v = o.tok[j];
+        c.now_tok[v] += s * o.val[j];
+        c.tot[v] += s * o.val[j];
+        const double q = c.tot[v] + b;
+        c.lgt[v] = (m1 && m1->a[j] == q) ? m1->g[j]
+                 : (m2 && m2->a[j] == q) ? m2->g[j]
+                 : (m0 && m0->a[j] == q) ? m0->g[j]
+                 : lgam(q);
+        sync(k, v);
+      }
+      memo[0].i = memo[1].i = memo[2].i = -1;
     }
     c.now_total += s * o.total;
     c.lik_total += s * o.total;
@@ -360,14 +398,25 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
   auto score = [&](int k, int i) {
     const Obs& o = obs[i];
     const Cluster& c = K[k];
+    // Records its lgam arguments for add (see memo); reuses a value from the removal when the argument matches.
+    memo_for(o.tok.size());
+    const Memo* m0 = memo[0].i == i ? &memo[0] : nullptr;
+    Memo& rec = memo[mslot];
+    mslot = 3 - mslot;
+    rec.i = i;
     double s = std::log(c.n_now + c.mass) + lgam(c.lik_total + Vb) - lgam(c.lik_total + o.total + Vb);
     for (size_t j = 0; j < o.tok.size(); j++) {
       const int v = o.tok[j];
       const double tv = c.tot[v];
       if (tv == 0) {
         s += czero[i][j];
+        rec.a[j] = R_NaN;
       } else {
-        s += lgam(tv + b + o.val[j]) - c.lgt[v];
+        const double q = tv + b + o.val[j];
+        const double lg = (m0 && m0->a[j] == q) ? m0->g[j] : lgam(q);
+        rec.a[j] = q;
+        rec.g[j] = lg;
+        s += lg - c.lgt[v];
       }
     }
     if (y[i] >= 0 && lam > 0) {
@@ -711,6 +760,10 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
       // split-merge proposals, if any.
       use_near = split_merge > 0 && sm_near > 0 && E.size() > 1;
       if (use_near) nearest(E);
+      // stop_after > 0: the slice's sweeps stop once no observation has moved for that many sweeps in a row.
+      std::vector<int> snap;
+      if (stop_after > 0) for (int i : E) snap.push_back(z[i]);
+      int still = 0;
       for (int sw = 0; sw < sweeps; sw++) {
         for (int q = static_cast<int>(order.size()) - 1; q > 0; q--) {
           const int j = static_cast<int>(std::floor(rng() * (q + 1)));
@@ -724,6 +777,17 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
         }
         for (int r = 0; r < split_merge; r++) sm_move(E);
         compact();
+        if (stop_after > 0) {
+          bool same = true;
+          for (size_t q = 0; q < E.size(); q++) {
+            if (z[E[q]] != snap[q]) {
+              same = false;
+              snap[q] = z[E[q]];
+            }
+          }
+          still = same ? still + 1 : 0;
+          if (still >= stop_after) break;
+        }
       }
     }
 

@@ -53,7 +53,8 @@ temporal_args <- function(opts) {
     base = r$baseStrength %||% 50,
     split_merge = r$splitMerge %||% 5,
     split_near = r$smNear %||% 0.9,
-    split_scans = r$smScans %||% 5,
+    split_scans = r$smScans %||% 2,
+    stop_after = r$stopAfter %||% 3,
     slice_days = r$sliceDays %||% 7,
     half_life = r$halfLifeDays %||% 7,
     beta = r$beta %||% 0.03,
@@ -151,6 +152,18 @@ test_that("temporal variants take dates from a lineage_fit or from `date`", {
   expect_identical(a$obs, b$obs)
   expect_identical(a$params$method, "temporal")
   expect_error(lineage_variants(lin, sim$data), "date")
+})
+
+test_that("temporal variants are the same fitted on two cores", {
+  skip_on_os("windows")
+  sim <- simulate_lineages(weeks = 8, obs_per_week = 30, seed = 2)
+  fit <- lineage_fit(sim$data, sim$info$date, sim$info$label, item_weights = sim$item_weights,
+                     part_weights = sim$part_weights)
+  a <- lineage_variants(fit, sim$data, sim$item_weights, sim$part_weights, min_n = 20)
+  b <- lineage_variants(fit, sim$data, sim$item_weights, sim$part_weights, min_n = 20, cores = 2)
+  expect_identical(a$obs, b$obs)
+  expect_identical(a$variants, b$variants)
+  expect_error(lineage_variants(fit, sim$data, cores = 0), "cores")
 })
 
 test_that("pooled variants of a temporal fit match the JavaScript", {
