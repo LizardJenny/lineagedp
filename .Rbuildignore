@@ -1,0 +1,5 @@
+^tools$
+^\.Rbuildignore$
+^README\.md$
+^LICENSE\.md$
+^\.gitignore$

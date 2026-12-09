@@ -1,0 +1,165 @@
+---
+title: "Lineages over time"
+output: rmarkdown::html_vignette
+vignette: >
+  %\VignetteIndexEntry{Lineages over time}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+```{r, include = FALSE}
+knitr::opts_chunk$set(collapse = TRUE, comment = "#>", fig.width = 7, fig.height = 4)
+```
+
+This vignette fits the temporal Dirichlet process mixture to a small simulated dataset with known lineages, and
+checks what the model finds against the truth: lineages that drift, lineages that are born, and a flux event that
+changes every lineage at once. All item and lineage names are made up.
+
+An observation here is a set of counted items with a date. In a card game it is a decklist (items are cards); in
+legislation, a bill (items are provisions); in malware analysis, a sample (items are features); for software, a
+project's stack (items are dependencies).
+
+## Data
+
+`simulate_lineages()` makes half a year of weekly observations. Six lineages are there at the start and two more
+are born (weeks 6 and 18). In week 10 one lineage gets an offshoot: a new lineage with the parent's items but four
+of them changed, which goes on beside its parent. Each lineage swaps an item now and then, and a flux event in
+week 14 (a ban in a card game, a new law for legislation) makes every lineage swap three items at once.
+
+```{r}
+library(lineagedp)
+sim <- simulate_lineages(weeks = 26, obs_per_week = 60, flux_week = 14, seed = 4)
+head(sim$data, 4)
+head(sim$info, 4)
+```
+
+The model takes observations in this long form, one row per item, with a date per observation. An external label
+per observation is optional. Here about one observation in ten has no label, a few carry the wrong label, and a new
+lineage has no label in its first week.
+
+The simulated observations have two parts, `primary` and `secondary`, and five common low-weight items in each
+(`Base nn`). The simulator returns weights for both, ready to pass on: secondary copies count 0.55 and low-weight
+items 0.3. These are the paper's settings for a card game, where the secondary part is the sideboard and the
+low-weight items are lands.
+
+```{r}
+sim$part_weights
+head(sim$item_weights, 3)
+```
+
+## Fit
+
+```{r}
+fit <- lineage_fit(sim$data, date = sim$info$date, label = sim$info$label,
+                   item_weights = sim$item_weights, part_weights = sim$part_weights,
+                   flux_dates = sim$flux_date)
+fit
+```
+
+The observations are fitted week by week. Each lineage's item mix is carried to the next week as a prior of fixed
+strength (`carry = 500` weighted copies), which is what keeps a lineage the same from one week to the next.
+`flux_dates` gives the date of the flux event: for three weeks after it, the carry is weaker (`flux_carry = 300`),
+so that lineages can follow observations that change several items at once.
+
+```{r}
+lineages(fit, min_n = 5)
+plot(fit)
+```
+
+## Against the truth
+
+```{r}
+adjusted_rand(fit$obs$lineage, sim$info$lineage)
+big <- as.character(lineages(fit, min_n = 5)$lineage)
+table(truth = sim$info$lineage, lineage = fit$obs$lineage)[, big]
+```
+
+Rows are the planted lineages and columns the fitted lineages with five or more observations. Eight of the nine
+planted lineages are one fitted lineage each, through their drift and through the flux event. The ninth, a small
+one, is cut in two at the flux event. New lineages should open a fitted lineage in the week they appear:
+
+```{r}
+born <- tapply(sim$info$date, sim$info$lineage, min)
+found <- lineages(fit, 5)
+first <- tapply(found$first, found$label, min)
+data.frame(lineage = names(born), born = as.Date(born, origin = "1970-01-01"),
+           found_from = as.Date(first[names(born)], origin = "1970-01-01"), row.names = NULL)
+```
+
+## What the parts do
+
+Three fits with one part taken away: without the flux carry, without labels (items only), and with almost no
+carried item mix. One simulated year is a single draw, so the comparison is repeated over a few simulated years.
+
+```{r}
+compare <- function(seed) {
+  s <- simulate_lineages(weeks = 26, obs_per_week = 60, flux_week = 14, seed = seed)
+  one <- function(...) {
+    f <- lineage_fit(s$data, s$info$date,
+                     item_weights = s$item_weights,
+                     part_weights = s$part_weights,
+                     ...)
+    c(adjusted_rand(f$obs$lineage, s$info$lineage), nrow(lineages(f, 5)))
+  }
+  r <- cbind(full = one(label = s$info$label, flux_dates = s$flux_date),
+             no_flux = one(label = s$info$label),
+             items_only = one(flux_dates = s$flux_date),
+             weak_carry = one(label = s$info$label, carry = 1, flux_carry = 1))
+  rownames(r) <- c("ARI", "lineages")
+  r
+}
+runs <- lapply(1:4, compare)
+round(Reduce(`+`, runs) / length(runs), 2)   # mean over 4 simulated years; 9 lineages were planted
+```
+
+These small simulated lineages share few items, so every version groups most observations correctly; the
+differences are in the events. Without the flux carry, more lineages are cut in two at the flux event. Without
+labels, the offshoot tends to stay inside its parent, so a lineage goes missing. With almost no carried item mix,
+the grouping is a little worse. The paper's simulation study makes these comparisons at full size, with decks
+built from real decklists.
+
+## Choosing settings without labels
+
+Real data has no truth to score against. `holdout` leaves observations out of the fit and scores them by their log
+predictive probability, one week ahead (`ahead`) and within their own week (`within`). A carry that is too weak
+forgets each lineage's items; one that is too strong cannot follow a lineage that changes.
+
+```{r}
+hold <- seq_len(nrow(sim$info)) %% 5 == 0
+score <- function(carry) {
+  f <- lineage_fit(sim$data, sim$info$date, sim$info$label,
+                   item_weights = sim$item_weights,
+                   part_weights = sim$part_weights,
+                   carry = carry, flux_carry = carry,
+                   holdout = hold)
+  c(carry = carry, ahead = mean(f$heldout$ahead), within = mean(f$heldout$within))
+}
+round(t(sapply(c(5, 50, 500, 5000), score)), 1)
+```
+
+## Seeds
+
+The fit is a single run of a Gibbs sampler, so it depends on the seed. `lineage_seeds()` refits with several
+seeds and reports how well their lineages agree (adjusted Rand index).
+
+```{r}
+runs <- lineage_seeds(sim$data, sim$info$date, sim$info$label,
+                      item_weights = sim$item_weights,
+                      part_weights = sim$part_weights,
+                      flux_dates = sim$flux_date,
+                      seeds = 1:4)
+round(runs$agreement, 3)
+```
+
+## Other domains
+
+Nothing in the model is specific to card games. The only domain setup is which items and parts to weight, and
+which dates are flux dates. For example, for software stacks with runtime and development dependencies, where a
+few dependencies are in almost every stack:
+
+```{r, eval = FALSE}
+fit <- lineage_fit(stacks, date = stacks_info$date,
+                   item_weights = c(lodash = 0.3, typescript = 0.3),
+                   part_weights = c(dev = 0.5),
+                   flux_dates = "2031-05-01")
+```

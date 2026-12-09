@@ -1,0 +1,24 @@
+Package: lineagedp
+Title: Lineages over Time with a Temporal Dirichlet Process Mixture
+Version: 0.1.0
+Authors@R: person("Jenny", "Zappa", role = c("aut", "cre"), email = "jennyzappa63@gmail.com")
+Description: Fits a temporal Dirichlet process mixture (a recurrent Chinese restaurant
+    process with a carried item mix of fixed strength) to dated observations, each a
+    set of counted items, slice by slice. Clusters keep their identity across slices,
+    so lineages come out of the model without a separate linking step. Observations
+    can be decklists of a trading card game, bills (their provisions), malware samples
+    (their features) or software stacks (their dependencies). Supports per-item and
+    per-part weights, a weaker carry after known dates of sudden change, label-guided
+    placement of observations that share an external label, and held-out predictive
+    scores.
+License: MIT + file LICENSE
+URL: https://github.com/LizardJenny/lineagedp
+BugReports: https://github.com/LizardJenny/lineagedp/issues
+Encoding: UTF-8
+Roxygen: list(markdown = TRUE)
+RoxygenNote: 7.3.1
+LinkingTo: Rcpp
+Imports: Rcpp
+Suggests: testthat (>= 3.0.0), jsonlite, knitr, rmarkdown
+Config/testthat/edition: 3
+VignetteBuilder: knitr
