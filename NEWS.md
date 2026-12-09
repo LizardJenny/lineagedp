@@ -1,3 +1,9 @@
+# lineagedp 0.3.0
+
+* Builds are now called variants, a domain-neutral name: `lineage_builds()` is `lineage_variants()`,
+  `promote_builds()` is `promote_variants()`, and the `build` column and `builds` table are `variant` and
+  `variants`. Results are unchanged.
+
 # lineagedp 0.2.0
 
 * `lineage_builds()` splits each lineage into builds: a second Dirichlet process inside the lineage,

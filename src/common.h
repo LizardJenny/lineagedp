@@ -1,4 +1,4 @@
-// Pieces shared by the two samplers (dptemporal.cpp, builds.cpp): the JavaScript's random number
+// Pieces shared by the two samplers (dptemporal.cpp, variants.cpp): the JavaScript's random number
 // generator and lgamma, sampling from log weights, and the tokeniser. All are bit-for-bit ports, so that
 // fits agree with the JavaScript to the last draw.
 

@@ -1,12 +1,12 @@
-// Builds: a second Dirichlet process run inside each lineage, pooled over time.
+// Variants: a second Dirichlet process run inside each lineage, pooled over time.
 //
 // Port of splitBuilds in the JavaScript (dpcluster.js), kept literal for the same reason as the temporal
-// sampler: same generator, same lgamma, same order of operations, so a seed gives the JavaScript's builds.
+// sampler: same generator, same lgamma, same order of operations, so a seed gives the JavaScript's variants.
 //
-// Within one lineage, each build's item mix has prior Dirichlet(c * m), where m is the lineage's own pooled
-// item mix (smoothed with eps). So builds are variations on the lineage rather than free clusters: an
-// item the lineage never plays is unlikely in any of its builds, and c (`tight`) sets how far a build may
-// stray from the lineage. The lineages themselves are fixed; observations only move between builds.
+// Within one lineage, each variant's item mix has prior Dirichlet(c * m), where m is the lineage's own pooled
+// item mix (smoothed with eps). So variants are variations on the lineage rather than free clusters: an
+// item the lineage never plays is unlikely in any of its variants, and c (`tight`) sets how far a variant may
+// stray from the lineage. The lineages themselves are fixed; observations only move between variants.
 
 #include "common.h"
 
@@ -15,14 +15,14 @@ namespace {
 // Clusters as the JavaScript's clusters(): freed slots go on a stack and are reused (last freed, first
 // reused). The reuse order decides the order candidates are scored in, which decides the draws, so it
 // has to match.
-struct Builds {
+struct Variants {
   int V;
-  std::vector<std::vector<double>> count;  // per build: token counts
-  std::vector<double> total;               // per build: sum of count
-  std::vector<double> size;                // per build: number of observations
+  std::vector<std::vector<double>> count;  // per variant: token counts
+  std::vector<double> total;               // per variant: sum of count
+  std::vector<double> size;                // per variant: number of observations
   std::vector<int> free;
 
-  explicit Builds(int V) : V(V) {}
+  explicit Variants(int V) : V(V) {}
 
   int make() {
     if (!free.empty()) {
@@ -47,10 +47,10 @@ struct Builds {
 }  // namespace
 
 // groups: each lineage's members (0-based observation indices, in observation order). Returns, per
-// lineage, its builds as vectors of observation indices: biggest first, builds under min_size folded into
-// the biggest. A lineage that doesn't split comes back as one build.
+// lineage, its variants as vectors of observation indices: biggest first, variants under min_size folded into
+// the biggest. A lineage that doesn't split comes back as one variant.
 // [[Rcpp::export]]
-List split_builds_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVector row_x, int n,
+List split_variants_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVector row_x, int n,
                       List groups, double alpha, double tight, int init, int sweeps, int min_size,
                       double seed) {
   int V = 0;
@@ -65,7 +65,7 @@ List split_builds_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVec
     const std::vector<int> mem(mem_r.begin(), mem_r.end());
     const int m = static_cast<int>(mem.size());
 
-    // Start with about one build per 2 * min_size observations, at most `init`. Too small to split: done,
+    // Start with about one variant per 2 * min_size observations, at most `init`. Too small to split: done,
     // and no random numbers are used.
     const int K0 = std::max(1, std::min(init, m / std::max(2, min_size)));
     if (K0 < 2) {
@@ -73,7 +73,7 @@ List split_builds_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVec
       continue;
     }
 
-    // The lineage's pooled mix, smoothed and scaled to total c: the prior every build shares.
+    // The lineage's pooled mix, smoothed and scaled to total c: the prior every variant shares.
     std::vector<double> base(V, 0.0);
     double tot = 0;
     for (int i : mem) {
@@ -84,7 +84,7 @@ List split_builds_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVec
     const double den = tot + V * eps;
     for (int v = 0; v < V; v++) base[v] = c * (base[v] + eps) / den;
 
-    Builds B(V);
+    Variants B(V);
     std::vector<int> zb(m);
     std::vector<int> start(K0);
     for (int k = 0; k < K0; k++) start[k] = B.make();
@@ -93,7 +93,7 @@ List split_builds_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVec
       B.add(zb[q], obs[mem[q]], 1);
     }
 
-    // Log marginal likelihood of observation o in build k, and alone in a new build.
+    // Log marginal likelihood of observation o in variant k, and alone in a new variant.
     auto ll = [&](int k, const Obs& o) {
       const std::vector<double>& a = B.count[k];
       double s = lgam(B.total[k] + c) - lgam(B.total[k] + o.total + c);
@@ -146,8 +146,8 @@ List split_builds_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVec
       }
     }
 
-    // Collect the builds in order of first appearance, then biggest first (a stable sort, as in the
-    // JavaScript). Builds smaller than min_size are too small to report and go into the biggest.
+    // Collect the variants in order of first appearance, then biggest first (a stable sort, as in the
+    // JavaScript). Variants smaller than min_size are too small to report and go into the biggest.
     std::unordered_map<int, int> slot;
     std::vector<std::vector<int>> found;
     for (int q = 0; q < m; q++) {

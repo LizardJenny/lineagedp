@@ -68,7 +68,7 @@ for (const c of cases) {
   console.log(c.id, lists.length, 'lists', new Set(fit.z.filter(k => k >= 0)).size, 'clusters', 'flux', fit.flux.join(','));
 }
 
-// ---- Builds (lineage_builds, promote_builds) ---------------------------------------------------------------------
+// ---- Variants (lineage_variants, promote_variants; the JavaScript calls them builds) ----------------------------
 // promoteBuilds runs splitBuilds internally but returns only the new lineages, so the builds are recomputed here
 // exactly as it does (same settings, tokens, lineage order and seed).
 function buildsLike(decks, z, { seed = 1, split = {}, ...opts } = {}) {
@@ -123,12 +123,12 @@ const buildCases = [];
   // The temporal fit of the "names" case, then its builds.
   const { lists, names } = simulate(11, {});
   const fit = dpTemporal(lists, { names });
-  buildCases.push({ id: 'builds-names', decks: lists, z: renumber(fit.z, fit.slice), opts: { min: 20 } });
+  buildCases.push({ id: 'variants-names', decks: lists, z: renumber(fit.z, fit.slice), opts: { min: 20 } });
 }
 {
   const { decks, z } = shells(21);
-  buildCases.push({ id: 'builds-shells', decks, z, opts: {} });
-  buildCases.push({ id: 'builds-settings', decks, z, opts: { seed: 5, min: 30, nmin: 60, sig: 4, hi: 0.7, lo: 0.2,
+  buildCases.push({ id: 'variants-shells', decks, z, opts: {} });
+  buildCases.push({ id: 'variants-settings', decks, z, opts: { seed: 5, min: 30, nmin: 60, sig: 4, hi: 0.7, lo: 0.2,
     split: { splitAlpha: 1, splitTight: 30, splitInit: 3, splitSweeps: 12, minClusterSize: 8, evidence: 0.5 } } });
 }
 for (const c of buildCases) {
