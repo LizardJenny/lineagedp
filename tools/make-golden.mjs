@@ -69,9 +69,9 @@ for (const c of cases) {
 }
 
 // ---- Variants (lineage_variants, promote_variants; the JavaScript calls them builds) ----------------------------
-// promoteBuilds runs splitBuilds internally but returns only the new lineages, so the builds are recomputed here
+// promoteBuilds runs splitBuilds internally but returns only the new lineages, so the variants are recomputed here
 // exactly as it does (same settings, tokens, lineage order and seed).
-function buildsLike(decks, z, { seed = 1, split = {}, ...opts } = {}) {
+function variantsLike(decks, z, { seed = 1, split = {}, ...opts } = {}) {
   const p = { min: 40, ...opts };
   const cfg = { ...DP_DEFAULTS, lands: null, ...split };
   const { docs, V } = tokenise(decks, cfg);
@@ -90,8 +90,8 @@ function renumber(z, slice) {
   return z.map(k => (k < 0 ? -1 : first.indexOf(k) + 1));
 }
 
-// One lineage on a shared shell with two builds that each have their own cards (should be promoted), one whose
-// builds differ only in copy counts (should not), and a small one (not split).
+// One lineage on a shared shell with two variants that each have their own cards (should be promoted), one whose
+// variants differ only in copy counts (should not), and a small one (not split).
 function shells(seed) {
   const rng = mulberry(seed), pick = a => a[Math.floor(rng() * a.length)];
   const pool = Array.from({ length: 90 }, (_, i) => `Card ${String(i + 1).padStart(3, '0')}`);
@@ -118,26 +118,26 @@ function shells(seed) {
   return { decks, z };
 }
 
-const buildCases = [];
+const variantCases = [];
 {
-  // The temporal fit of the "names" case, then its builds.
+  // The temporal fit of the "names" case, then its variants.
   const { lists, names } = simulate(11, {});
   const fit = dpTemporal(lists, { names });
-  buildCases.push({ id: 'variants-names', decks: lists, z: renumber(fit.z, fit.slice), opts: { min: 20 } });
+  variantCases.push({ id: 'variants-names', decks: lists, z: renumber(fit.z, fit.slice), opts: { min: 20 } });
 }
 {
   const { decks, z } = shells(21);
-  buildCases.push({ id: 'variants-shells', decks, z, opts: {} });
-  buildCases.push({ id: 'variants-settings', decks, z, opts: { seed: 5, min: 30, nmin: 60, sig: 4, hi: 0.7, lo: 0.2,
+  variantCases.push({ id: 'variants-shells', decks, z, opts: {} });
+  variantCases.push({ id: 'variants-settings', decks, z, opts: { seed: 5, min: 30, nmin: 60, sig: 4, hi: 0.7, lo: 0.2,
     split: { splitAlpha: 1, splitTight: 30, splitInit: 3, splitSweeps: 12, minClusterSize: 8, evidence: 0.5 } } });
 }
-for (const c of buildCases) {
-  const b = buildsLike(c.decks, c.z, c.opts);
+for (const c of variantCases) {
+  const b = variantsLike(c.decks, c.z, c.opts);
   const pr = promoteBuilds(c.decks, c.z, { lands: null, ...c.opts });
   const rows = c.decks.flatMap((l, i) => l.cards.map(k => [i, k.name, k.qty, k.board === 'side' ? 1 : 0, k.land ? 1 : 0]));
   writeFileSync(new URL(`../tests/testthat/golden/${c.id}.json`, import.meta.url), JSON.stringify({
     opts: c.opts, rows, z: c.z, lineages: b.lineages, builds: b.builds, promoted: pr.z,
     offshoots: pr.offshoots.map(o => ({ id: o.id, parent: o.parent, n: o.n, own: o.own, parentOwn: o.parentOwn })),
   }));
-  console.log(c.id, c.decks.length, 'lists', b.builds.map(x => x.length).join(','), 'builds;', pr.offshoots.length, 'promoted');
+  console.log(c.id, c.decks.length, 'lists', b.builds.map(x => x.length).join(','), 'variants;', pr.offshoots.length, 'promoted');
 }

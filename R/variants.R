@@ -3,7 +3,7 @@
 #' A lineage often holds a few distinct *variants*: versions that share the lineage's core but differ in a
 #' handful of items (two decks on the same shell with different finishers, a malware family with two
 #' payloads). `lineage_variants()` finds them by running a second Dirichlet process mixture inside each
-#' lineage, with all its observations pooled over time. (The paper, about card games, calls them builds.)
+#' lineage, with all its observations pooled over time.
 #'
 #' Each variant's item mix has the prior Dirichlet(`carry` x the lineage's own item mix), so variants are
 #' variations on their lineage rather than free clusters: `carry` sets how far a variant may stray from

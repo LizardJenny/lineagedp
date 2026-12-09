@@ -6,10 +6,10 @@
 
 # lineagedp 0.2.0
 
-* `lineage_builds()` splits each lineage into builds: a second Dirichlet process inside the lineage,
-  pooled over time. A port of the paper's `splitBuilds`, matching it exactly for the same seed.
-* `promote_builds()` makes a build a lineage of its own when it and its lineage's biggest build each have
-  enough signature items (items that count in full: item and part weight 1).
+* Variants (called builds in this release, as `lineage_builds()` and `promote_builds()`): a second
+  Dirichlet process inside each lineage, pooled over time, matching the paper's JavaScript exactly for the
+  same seed; and promotion of a variant to a lineage of its own when it and its lineage's biggest variant
+  each have enough signature items (items that count in full: item and part weight 1).
 
 # lineagedp 0.1.0
 

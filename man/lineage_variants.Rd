@@ -56,7 +56,7 @@ where the lineage is \code{NA}).}
 A lineage often holds a few distinct \emph{variants}: versions that share the lineage's core but differ in a
 handful of items (two decks on the same shell with different finishers, a malware family with two
 payloads). \code{lineage_variants()} finds them by running a second Dirichlet process mixture inside each
-lineage, with all its observations pooled over time. (The paper, about card games, calls them builds.)
+lineage, with all its observations pooled over time.
 }
 \details{
 Each variant's item mix has the prior Dirichlet(\code{carry} x the lineage's own item mix), so variants are
