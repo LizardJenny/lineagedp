@@ -10,8 +10,7 @@ appear, and die out, and the model tracks all of that directly, with no separate
 clusters to the next.
 
 The model is a temporal Dirichlet process mixture, fitted by Gibbs sampling, with the sampler in C++. It
-is the model from the accompanying paper on trading card game metagames, and gives exactly the paper's
-results for the same data and seed.
+is the model from the accompanying paper on trading card game metagames.
 
 ## Installing
 
@@ -163,18 +162,6 @@ and scores each by its log predictive probability, both before its slice is fitt
 forecast) and after (`within`). Compare these across settings: a carry that is too weak forgets what
 each lineage holds, and one that is too strong can't follow a lineage that changes. `lineage_seeds()`
 refits with several seeds and reports how well they agree.
-
-## Reproducibility
-
-The sampler is a literal port of the JavaScript that produced the paper's results (not public): same
-random number generator, same `lgamma`, same order of summation. The
-same data and seed give the same lineages, and held-out scores that agree to 1e-9. The tests check this
-against fits made by the JavaScript (`tests/testthat/golden`, made by `tools/make-golden.mjs`). The JavaScript options
-`rho` and `baseStrength`, which the paper doesn't use, are not ported.
-
-A year of about 14,000 decklists fits in about 4 seconds on one core.
-
-The package and its tests contain no real decklists, community names or player ids.
 
 ## Licence
 
