@@ -91,7 +91,8 @@
 #' }
 #'
 #' @seealso [lineages()] and [lineage_shares()] to summarise a fit, [plot.lineage_fit()] to draw it,
-#'   [lineage_seeds()] to check it against other seeds, [simulate_lineages()] for test data.
+#'   [lineage_seeds()] to check it against other seeds, [lineage_builds()] to split lineages into builds,
+#'   [simulate_lineages()] for test data.
 #'
 #' @examples
 #' sim <- simulate_lineages(weeks = 8, obs_per_week = 30, seed = 1)

@@ -154,13 +154,14 @@ test_that("the package holds no real card names, deck names or player ids", {
   # own simulator, whose cards are "Card nnn" / "Land nn" and decks "Deck X".
   expect_true(all(grepl("^(Item [0-9]{3}|Base [0-9]{2})$", unique(sim$data$item))))
 
-  golden_fields <- c("opts", "rows", "date", "name", "truth", "holdout", "z", "slice", "flux",
-                     "heldout")
+  fit_fields <- c("opts", "rows", "date", "name", "truth", "holdout", "z", "slice", "flux", "heldout")
+  build_fields <- c("opts", "rows", "z", "lineages", "builds", "promoted", "offshoots")
   for (f in list.files(test_path("golden"), full.names = TRUE)) {
     g <- jsonlite::fromJSON(f, simplifyVector = FALSE)
     cards <- unique(vapply(g$rows, function(r) r[[2]], ""))
     expect_true(all(grepl("^(Card [0-9]{3}|Land [0-9]{2})$", cards)))
     expect_true(all(grepl("^(Deck [A-G])?$", unique(unlist(g$name)))))
-    expect_setequal(names(g), golden_fields)
+    fields <- if (startsWith(basename(f), "builds-")) build_fields else fit_fields
+    expect_setequal(names(g), fields)
   }
 })

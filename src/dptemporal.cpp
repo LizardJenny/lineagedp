@@ -27,76 +27,9 @@
 //       per token (Holders), mirroring the per-cluster arrays.
 // The corrections are added in the same order as the JavaScript adds its terms.
 
-#include <Rcpp.h>
-
-#include <cmath>
-#include <cstdint>
-#include <string>
-#include <unordered_map>
-#include <vector>
-
-using namespace Rcpp;
+#include "common.h"
 
 namespace {
-
-// mulberry32, bit for bit as in dpcluster.js. Not a great generator, but it is the one the paper used.
-struct Mulberry {
-  uint32_t a;
-
-  explicit Mulberry(uint32_t seed) : a(seed) {}
-
-  double operator()() {
-    a += 0x6d2b79f5u;
-    uint32_t t = a;
-    t = (t ^ (t >> 15)) * (t | 1u);
-    t ^= t + (t ^ (t >> 7)) * (t | 61u);
-    return static_cast<double>(t ^ (t >> 14)) / 4294967296.0;
-  }
-};
-
-const double HALF_LOG_2PI = 0.5 * std::log(2 * M_PI);
-
-// lgamma as the JavaScript computes it: shift x up to 7 or more, then a Stirling series. std::lgamma
-// differs in the last few bits, which is enough to change draws, so we keep this one.
-inline double lgam(double x) {
-  double shift = 1;
-  while (x < 7) {
-    shift *= x;
-    x += 1;
-  }
-  const double z = 1 / (x * x);
-  const double series = 1.0 / 12 - z * (1.0 / 360 - z * (1.0 / 1260 - z / 1680));
-  const double s = (x - 0.5) * std::log(x) - x + HALF_LOG_2PI + (1 / x) * series;
-  return shift == 1 ? s : s - std::log(shift);
-}
-
-// Draw an index from unnormalised log probabilities lp[0..n). Overwrites lp.
-inline int sample_log(std::vector<double>& lp, int n, Mulberry& rng) {
-  double mx = R_NegInf;
-  for (int k = 0; k < n; k++) {
-    if (lp[k] > mx) mx = lp[k];
-  }
-
-  double total = 0;
-  for (int k = 0; k < n; k++) {
-    lp[k] = std::exp(lp[k] - mx);
-    total += lp[k];
-  }
-
-  double u = rng() * total;
-  for (int k = 0; k < n; k++) {
-    u -= lp[k];
-    if (u <= 0) return k;
-  }
-  return n - 1;  // only reached through rounding
-}
-
-// One observation as a sparse vector of weighted token counts.
-struct Obs {
-  std::vector<int> tok;     // token ids, in the order they first appear in the observation's rows
-  std::vector<double> val;  // weighted count of each token
-  double total = 0;         // sum of val
-};
 
 // One cluster (one lineage). "carry_" fields hold what was carried in from earlier slices (already
 // decayed); "now_" fields hold the observations assigned to it in the current slice.
@@ -141,46 +74,9 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
                      double flux_tight, double flux_days, double min_mass, int sweeps,
                      double seed) {
   // ---- Tokenise ------------------------------------------------------------------------------------
-  // Token ids are handed out in order of first appearance across all rows. Rows with zero weight are
-  // dropped (an item can be given weight 0 to ignore it).
-  std::vector<Obs> obs(n);
-  std::unordered_map<std::string, int> vocab;
-  {
-    std::vector<std::unordered_map<int, int>> where(n);  // token id -> position within obs[i]
-    const R_xlen_t R = row_obs.size();
-    for (R_xlen_t r = 0; r < R; r++) {
-      const double x = row_x[r];
-      if (!(x > 0)) continue;
+  int V = 0;
+  std::vector<Obs> obs = tokenise(row_obs, row_key, row_x, n, V);
 
-      const int i = row_obs[r];
-      const std::string key = as<std::string>(row_key[r]);
-      int t;
-      auto it = vocab.find(key);
-      if (it == vocab.end()) {
-        t = static_cast<int>(vocab.size());
-        vocab.emplace(key, t);
-      } else {
-        t = it->second;
-      }
-
-      // The same token twice in one observation (e.g. an item listed on two rows) is summed.
-      Obs& o = obs[i];
-      auto p = where[i].find(t);
-      if (p == where[i].end()) {
-        where[i].emplace(t, static_cast<int>(o.tok.size()));
-        o.tok.push_back(t);
-        o.val.push_back(x);
-      } else {
-        o.val[p->second] += x;
-      }
-    }
-    for (Obs& o : obs) {
-      o.total = 0;
-      for (double v : o.val) o.total += v;
-    }
-  }
-
-  const int V = static_cast<int>(vocab.size());
   const double b = beta;
   const double Vb = V * b;
   const double lb = label_beta;

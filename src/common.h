@@ -1,0 +1,126 @@
+// Pieces shared by the two samplers (dptemporal.cpp, builds.cpp): the JavaScript's random number
+// generator and lgamma, sampling from log weights, and the tokeniser. All are bit-for-bit ports, so that
+// fits agree with the JavaScript to the last draw.
+
+#ifndef LINEAGEDP_COMMON_H
+#define LINEAGEDP_COMMON_H
+
+#include <Rcpp.h>
+
+#include <cmath>
+#include <cstdint>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+using namespace Rcpp;
+
+namespace {
+
+// mulberry32, bit for bit as in dpcluster.js. Not a great generator, but it is the one the paper used.
+struct Mulberry {
+  uint32_t a;
+
+  explicit Mulberry(uint32_t seed) : a(seed) {}
+
+  double operator()() {
+    a += 0x6d2b79f5u;
+    uint32_t t = a;
+    t = (t ^ (t >> 15)) * (t | 1u);
+    t ^= t + (t ^ (t >> 7)) * (t | 61u);
+    return static_cast<double>(t ^ (t >> 14)) / 4294967296.0;
+  }
+};
+
+const double HALF_LOG_2PI = 0.5 * std::log(2 * M_PI);
+
+// lgamma as the JavaScript computes it: shift x up to 7 or more, then a Stirling series. std::lgamma
+// differs in the last few bits, which is enough to change draws, so we keep this one.
+inline double lgam(double x) {
+  double shift = 1;
+  while (x < 7) {
+    shift *= x;
+    x += 1;
+  }
+  const double z = 1 / (x * x);
+  const double series = 1.0 / 12 - z * (1.0 / 360 - z * (1.0 / 1260 - z / 1680));
+  const double s = (x - 0.5) * std::log(x) - x + HALF_LOG_2PI + (1 / x) * series;
+  return shift == 1 ? s : s - std::log(shift);
+}
+
+// Draw an index from unnormalised log probabilities lp[0..n). Overwrites lp.
+inline int sample_log(std::vector<double>& lp, int n, Mulberry& rng) {
+  double mx = R_NegInf;
+  for (int k = 0; k < n; k++) {
+    if (lp[k] > mx) mx = lp[k];
+  }
+
+  double total = 0;
+  for (int k = 0; k < n; k++) {
+    lp[k] = std::exp(lp[k] - mx);
+    total += lp[k];
+  }
+
+  double u = rng() * total;
+  for (int k = 0; k < n; k++) {
+    u -= lp[k];
+    if (u <= 0) return k;
+  }
+  return n - 1;  // only reached through rounding
+}
+
+// One observation as a sparse vector of weighted token counts.
+struct Obs {
+  std::vector<int> tok;     // token ids, in the order they first appear in the observation's rows
+  std::vector<double> val;  // weighted count of each token
+  double total = 0;         // sum of val
+};
+
+// Turn the rows (observation index, token key, weighted count) into one sparse vector per observation.
+// Token ids are handed out in order of first appearance across all rows; V is set to their number. Rows
+// with zero weight are dropped (an item can be given weight 0 to ignore it).
+inline std::vector<Obs> tokenise(const IntegerVector& row_obs, const CharacterVector& row_key,
+                                 const NumericVector& row_x, int n, int& V) {
+  std::vector<Obs> obs(n);
+  std::unordered_map<std::string, int> vocab;
+  std::vector<std::unordered_map<int, int>> where(n);  // token id -> position within obs[i]
+
+  const R_xlen_t R = row_obs.size();
+  for (R_xlen_t r = 0; r < R; r++) {
+    const double x = row_x[r];
+    if (!(x > 0)) continue;
+
+    const int i = row_obs[r];
+    const std::string key = as<std::string>(row_key[r]);
+    int t;
+    auto it = vocab.find(key);
+    if (it == vocab.end()) {
+      t = static_cast<int>(vocab.size());
+      vocab.emplace(key, t);
+    } else {
+      t = it->second;
+    }
+
+    // The same token twice in one observation (an item listed on two rows) is summed.
+    Obs& o = obs[i];
+    auto p = where[i].find(t);
+    if (p == where[i].end()) {
+      where[i].emplace(t, static_cast<int>(o.tok.size()));
+      o.tok.push_back(t);
+      o.val.push_back(x);
+    } else {
+      o.val[p->second] += x;
+    }
+  }
+
+  for (Obs& o : obs) {
+    o.total = 0;
+    for (double v : o.val) o.total += v;
+  }
+  V = static_cast<int>(vocab.size());
+  return obs;
+}
+
+}  // namespace
+
+#endif
