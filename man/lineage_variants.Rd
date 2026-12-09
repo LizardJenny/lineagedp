@@ -18,7 +18,8 @@ lineage_variants(
   base = 50,
   split_merge = 5,
   split_near = 0.9,
-  split_scans = 5,
+  split_scans = 2,
+  stop_after = 3,
   slice_days = 7,
   half_life = 7,
   beta = 0.03,
@@ -59,6 +60,9 @@ and it can be left out when \code{fit} is a \code{lineage_fit} (which keeps the 
 its 10 nearest neighbours in the slice, rather than with any observation.}
 
 \item{split_scans}{Temporal only: restricted Gibbs scans that set up each split-merge proposal.}
+
+\item{stop_after}{Temporal only: a slice's sweeps stop once no observation has moved for this many
+sweeps in a row (0 runs all \code{sweeps}).}
 
 \item{slice_days, half_life, beta, min_mass}{Temporal only: as for \code{\link[=lineage_fit]{lineage_fit()}}, within each lineage.}
 

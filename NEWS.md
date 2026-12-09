@@ -1,6 +1,12 @@
 # lineagedp 0.4.1
 
-* Faster, with the same results: the sampler reuses lgamma values it has already computed when an
+* Temporal variants are faster by default, with slightly different results: `split_scans` now defaults to
+  2 (was 5), and a new argument `stop_after = 3` ends a slice's sweeps once no observation has moved for 3
+  sweeps in a row. About 6 times less work. Variant recovery is unchanged within seed-to-seed noise on the
+  paper's simulation and hand labels. `split_scans = 5, stop_after = 0` gives the 0.4.0 results. The
+  JavaScript (`rcrpBuilds`) has the same defaults, and the golden tests were regenerated.
+
+* Faster everywhere, with the same results: the sampler reuses lgamma values it has already computed when an
   observation leaves a cluster and is put back, or joins the cluster it was just scored against. Every
   number is still the one lgamma returns, so fits and variants are bit for bit those of 0.4.0 (the golden
   tests are unchanged). About 10% off `lineage_variants()` and `lineage_fit()`.

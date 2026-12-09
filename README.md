@@ -212,7 +212,8 @@ default for each.
 | `base`         | 50                 | temporal: strength of the lineage's previous-slice mix as a new variant's prior | new variants open on noise (raise) or are missed (lower)                  |
 | `split_merge`  | 5                  | temporal: split-merge proposals after each sweep (0: none)          | variants that many observations switch to at once are missed (raise)     |
 | `split_near`   | 0.9                | temporal: share of those proposals that pair near neighbours        | rarely                                                                    |
-| `split_scans`  | 5                  | temporal: restricted Gibbs scans that set up each proposal          | rarely                                                                    |
+| `split_scans`  | 2                  | temporal: restricted Gibbs scans that set up each proposal          | rarely                                                                    |
+| `stop_after`   | 3                  | temporal: a slice stops once nothing moved for this many sweeps     | variants look unsettled (0 runs every sweep)                              |
 | `slice_days`   | 7                  | temporal: length of a slice, in days                                | as for `lineage_fit()`                                                    |
 | `half_life`    | 7                  | temporal: days for a variant's carried size to halve                | as for `lineage_fit()`                                                    |
 | `beta`         | 0.03               | temporal: smoothing of each variant's item mix                      | rarely                                                                    |

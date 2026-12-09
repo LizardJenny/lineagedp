@@ -87,7 +87,7 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
                      double label_weight, double slice_days, double half_life, double tight,
                      double flux_tight, double flux_days, double min_mass, int sweeps,
                      double seed, double base_strength, int split_merge, int sm_scans,
-                     double sm_near) {
+                     double sm_near, int stop_after) {
   // ---- Tokenise ------------------------------------------------------------------------------------
   int V = 0;
   std::vector<Obs> obs = tokenise(row_obs, row_key, row_x, n, V);
@@ -760,6 +760,10 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
       // split-merge proposals, if any.
       use_near = split_merge > 0 && sm_near > 0 && E.size() > 1;
       if (use_near) nearest(E);
+      // stop_after > 0: the slice's sweeps stop once no observation has moved for that many sweeps in a row.
+      std::vector<int> snap;
+      if (stop_after > 0) for (int i : E) snap.push_back(z[i]);
+      int still = 0;
       for (int sw = 0; sw < sweeps; sw++) {
         for (int q = static_cast<int>(order.size()) - 1; q > 0; q--) {
           const int j = static_cast<int>(std::floor(rng() * (q + 1)));
@@ -773,6 +777,17 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
         }
         for (int r = 0; r < split_merge; r++) sm_move(E);
         compact();
+        if (stop_after > 0) {
+          bool same = true;
+          for (size_t q = 0; q < E.size(); q++) {
+            if (z[E[q]] != snap[q]) {
+              same = false;
+              snap[q] = z[E[q]];
+            }
+          }
+          still = same ? still + 1 : 0;
+          if (still >= stop_after) break;
+        }
       }
     }
 
