@@ -164,5 +164,6 @@ lineages(fit)
 }
 \seealso{
 \code{\link[=lineages]{lineages()}} and \code{\link[=lineage_shares]{lineage_shares()}} to summarise a fit, \code{\link[=plot.lineage_fit]{plot.lineage_fit()}} to draw it,
-\code{\link[=lineage_seeds]{lineage_seeds()}} to check it against other seeds, \code{\link[=simulate_lineages]{simulate_lineages()}} for test data.
+\code{\link[=lineage_seeds]{lineage_seeds()}} to check it against other seeds, \code{\link[=lineage_builds]{lineage_builds()}} to split lineages into builds,
+\code{\link[=simulate_lineages]{simulate_lineages()}} for test data.
 }

@@ -10,6 +10,27 @@ Rcpp::Rostream<true>&  Rcpp::Rcout = Rcpp::Rcpp_cout_get();
 Rcpp::Rostream<false>& Rcpp::Rcerr = Rcpp::Rcpp_cerr_get();
 #endif
 
+// split_builds_cpp
+List split_builds_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVector row_x, int n, List groups, double alpha, double tight, int init, int sweeps, int min_size, double seed);
+RcppExport SEXP _lineagedp_split_builds_cpp(SEXP row_obsSEXP, SEXP row_keySEXP, SEXP row_xSEXP, SEXP nSEXP, SEXP groupsSEXP, SEXP alphaSEXP, SEXP tightSEXP, SEXP initSEXP, SEXP sweepsSEXP, SEXP min_sizeSEXP, SEXP seedSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< IntegerVector >::type row_obs(row_obsSEXP);
+    Rcpp::traits::input_parameter< CharacterVector >::type row_key(row_keySEXP);
+    Rcpp::traits::input_parameter< NumericVector >::type row_x(row_xSEXP);
+    Rcpp::traits::input_parameter< int >::type n(nSEXP);
+    Rcpp::traits::input_parameter< List >::type groups(groupsSEXP);
+    Rcpp::traits::input_parameter< double >::type alpha(alphaSEXP);
+    Rcpp::traits::input_parameter< double >::type tight(tightSEXP);
+    Rcpp::traits::input_parameter< int >::type init(initSEXP);
+    Rcpp::traits::input_parameter< int >::type sweeps(sweepsSEXP);
+    Rcpp::traits::input_parameter< int >::type min_size(min_sizeSEXP);
+    Rcpp::traits::input_parameter< double >::type seed(seedSEXP);
+    rcpp_result_gen = Rcpp::wrap(split_builds_cpp(row_obs, row_key, row_x, n, groups, alpha, tight, init, sweeps, min_size, seed));
+    return rcpp_result_gen;
+END_RCPP
+}
 // dp_temporal_cpp
 List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVector row_x, int n, IntegerVector y, int L, NumericVector day, LogicalVector held_in, NumericVector flux_day, double alpha, double beta, double label_beta, double label_weight, double slice_days, double half_life, double tight, double flux_tight, double flux_days, double min_mass, int sweeps, double seed);
 RcppExport SEXP _lineagedp_dp_temporal_cpp(SEXP row_obsSEXP, SEXP row_keySEXP, SEXP row_xSEXP, SEXP nSEXP, SEXP ySEXP, SEXP LSEXP, SEXP daySEXP, SEXP held_inSEXP, SEXP flux_daySEXP, SEXP alphaSEXP, SEXP betaSEXP, SEXP label_betaSEXP, SEXP label_weightSEXP, SEXP slice_daysSEXP, SEXP half_lifeSEXP, SEXP tightSEXP, SEXP flux_tightSEXP, SEXP flux_daysSEXP, SEXP min_massSEXP, SEXP sweepsSEXP, SEXP seedSEXP) {
@@ -43,6 +64,7 @@ END_RCPP
 }
 
 static const R_CallMethodDef CallEntries[] = {
+    {"_lineagedp_split_builds_cpp", (DL_FUNC) &_lineagedp_split_builds_cpp, 11},
     {"_lineagedp_dp_temporal_cpp", (DL_FUNC) &_lineagedp_dp_temporal_cpp, 21},
     {NULL, NULL, 0}
 };

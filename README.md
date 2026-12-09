@@ -115,10 +115,41 @@ Rescaling the carried counts to a fixed total is the main design choice. A linea
 equally firm whether it has 5 observations behind it or 500, so a big lineage does not swallow its
 neighbours and a small one is not forgotten after one quiet week.
 
+## Builds
+
+A lineage often holds a few *builds*: versions that share its core but differ in a handful of items. Two
+decks on the same shell with different finishers, or a malware family with two payloads.
+`lineage_builds()` finds them by running a second Dirichlet process inside each lineage, with its
+observations pooled over time. Each build's prior is the lineage's own item mix, so builds are variations
+on their lineage, and observations never move to another lineage.
+
+```r
+b <- lineage_builds(fit, sim$data, sim$item_weights, sim$part_weights)
+b$builds          # one row per lineage and build
+head(b$obs)       # the build of each observation (1 = the lineage's biggest)
+```
+
+Two lineages that share a large core can end up as one lineage however the temporal model is tuned,
+because the shared items outweigh the few that differ. `promote_builds()` gives such a build a lineage of
+its own when it and the lineage's biggest build each have enough *signature items*: items in most of one
+build's observations and few of the other's. Only items that count in full (item weight and part weight
+both 1) can be signature items, so in a card game lands and sideboard cards don't count. Builds that
+differ only in how many copies they hold are never promoted.
+
+```r
+p <- promote_builds(b, sim$data, sim$item_weights, sim$part_weights)
+p$offshoots       # the promoted builds, their parents and their signature items
+p$obs             # lineages after promotion
+```
+
+Pass both functions the same weights as the fit. Their results match the paper's JavaScript exactly for
+the same seed.
+
 ## Choosing settings
 
-Every setting is an argument of `lineage_fit()`. The defaults are the paper's, tuned on weekly card-game
-data; the last column says when you might change one.
+The settings below are arguments of `lineage_fit()`, then of `lineage_builds()` and `promote_builds()`.
+The defaults are the paper's, tuned on weekly card-game data; the last column says when you might change
+one.
 
 **Domain setup** (no defaults to speak of: these describe your data)
 
@@ -156,6 +187,28 @@ data; the last column says when you might change one.
 |----------------|---------|----------------------------------------------------------------|-----------------------------------------------------------------------|
 | `sweeps`       | 30      | Gibbs sweeps per slice                                         | seeds disagree (raise)                                                |
 | `seed`         | 1       | seed of the sampler; same data and seed, same fit              | checking stability with `lineage_seeds()`                             |
+
+**Builds** (`lineage_builds()`)
+
+| argument       | default | what it does                                                   | change it when                                                        |
+|----------------|---------|----------------------------------------------------------------|-----------------------------------------------------------------------|
+| `min_n`        | 40      | only lineages with at least this many observations are split   | you want builds of smaller lineages (lower)                           |
+| `alpha`        | 0.5     | how readily a new build opens                                  | too many builds (lower) or distinct builds are missed (raise)         |
+| `carry`        | 50      | strength of the lineage's item mix as each build's prior       | builds stray too far from the lineage (raise) or can't separate (lower) |
+| `min_size`     | 5       | builds smaller than this are folded into the biggest           | small builds are noise in your data (raise)                           |
+| `evidence`     | 0.25    | every weighted copy counts this much (copies aren't independent) | lineages split into too many builds (lower)                         |
+| `init`         | 4       | builds the sampler starts from                                 | rarely                                                                |
+| `sweeps`       | 30      | Gibbs sweeps per lineage                                       | seeds disagree (raise)                                                |
+| `seed`         | 1       | seed of the builds sampler                                     | checking stability                                                    |
+
+**Promotion** (`promote_builds()`)
+
+| argument       | default | what it does                                                   | change it when                                                        |
+|----------------|---------|----------------------------------------------------------------|-----------------------------------------------------------------------|
+| `min_n`        | 100     | a build needs this many observations to be promoted            | your data is small (lower)                                            |
+| `signature`    | 5       | signature items each side needs                                | promotions vary by seed (raise) or real splits are missed (lower)     |
+| `hi`           | 0.75    | share of one build an item must reach to be a signature item   | rarely                                                                |
+| `lo`           | 0.15    | share of the other build it must stay under                    | rarely                                                                |
 
 With no ground truth to score against, use held-out prediction. `holdout` leaves some observations out
 and scores each by its log predictive probability, both before its slice is fitted (`ahead`, a

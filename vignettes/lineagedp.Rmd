@@ -137,6 +137,28 @@ score <- function(carry) {
 round(t(sapply(c(5, 50, 500, 5000), score)), 1)
 ```
 
+## Builds
+
+`lineage_builds()` splits each lineage of 40 or more observations into builds: groups that share the
+lineage's core but differ in a few items. It pools the lineage's observations over time, so in this
+simulation, where lineages drift by swapping one item at a time, the builds of a lineage are mostly its
+eras: what it looked like before and after a run of swaps.
+
+```{r}
+b <- lineage_builds(fit, sim$data, sim$item_weights, sim$part_weights)
+b
+biggest <- b$obs$lineage == lineages(fit)$lineage[1]
+table(build = b$obs$build[biggest], month = format(sim$info$date[biggest], "%Y-%m"))
+```
+
+`promote_builds()` would make a build a lineage of its own if it and the lineage's biggest build each had
+five or more signature items. Builds that are eras of one drifting lineage don't qualify, because each
+era differs from the next by only a few items:
+
+```{r}
+nrow(promote_builds(b, sim$data, sim$item_weights, sim$part_weights)$offshoots)
+```
+
 ## Seeds
 
 The fit is a single run of a Gibbs sampler, so it depends on the seed. `lineage_seeds()` refits with several
