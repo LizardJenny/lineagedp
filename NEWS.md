@@ -1,3 +1,16 @@
+# lineagedp 0.4.0
+
+* `lineage_variants()` has a new default method, `"temporal"`: each lineage is fitted by the temporal model
+  itself, one level down, with a base measure centred on the lineage's previous-slice item mix and
+  split-merge moves (Jain and Neal 2004). A lineage that only drifts stays one variant. It matches the paper's
+  JavaScript (`rcrpBuilds`) exactly for the same seed. The earlier pass is `method = "pooled"`.
+* New arguments of `lineage_variants()`: `method`, `date`, `base`, `split_merge`, `split_near`,
+  `split_scans`, `slice_days`, `half_life`, `beta` and `min_mass`. `carry` and `evidence` now default by
+  method (500 and 0.35 temporal, 50 and 0.25 pooled, as before).
+* `promote_variants()` also takes a fit, and then runs the pooled pass first, as the JavaScript does. A new
+  `seed` argument seeds that pass.
+* `lineage_fit()` results are unchanged.
+
 # lineagedp 0.3.0
 
 * Builds are now called variants, a domain-neutral name: `lineage_builds()` is `lineage_variants()`,

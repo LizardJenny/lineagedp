@@ -3,28 +3,48 @@
 #' A lineage often holds a few distinct *variants*: versions that share the lineage's core but differ in a
 #' handful of items (two decks on the same shell with different finishers, a malware family with two
 #' payloads). `lineage_variants()` finds them by running a second Dirichlet process mixture inside each
-#' lineage, with all its observations pooled over time.
-#'
-#' Each variant's item mix has the prior Dirichlet(`carry` x the lineage's own item mix), so variants are
-#' variations on their lineage rather than free clusters: `carry` sets how far a variant may stray from
-#' it. The lineages are fixed; observations only move between the variants of their own lineage.
+#' lineage. The lineages are fixed; observations only move between the variants of their own lineage.
 #' Variants smaller than `min_size` are folded into the lineage's biggest variant.
 #'
-#' The counts are tempered: every weighted copy counts `evidence` (0.25 by default), because copies in
-#' one observation are not independent draws, and counting them in full splits lineages into variants too
-#' readily.
+#' @section Methods:
+#' `method = "temporal"` (the default) fits each lineage's observations with the same temporal model as
+#' [lineage_fit()], one level down. Each variant carries its item mix forward slice by slice, so it can
+#' follow its lineage as the lineage drifts, and a lineage that only drifts stays one variant. A new
+#' variant's prior is centred on the lineage's own mix of the slice before (at strength `base`), so only
+#' the items that set it apart count as evidence for it. Split-merge moves (Jain and Neal 2004) let a
+#' variant that many observations switch to at once open in one step. No labels are used. Lineages with
+#' fewer than `2 * min_size` observations are left whole.
+#'
+#' `method = "pooled"` is the earlier pass: all of a lineage's observations are pooled over time and
+#' each variant's item mix has the prior Dirichlet(`carry` x the lineage's own item mix), so `carry` sets
+#' how far a variant may stray from its lineage. Because it ignores time, it tends to cut a long-lived,
+#' drifting lineage into eras. [promote_variants()] uses this pass when it is given a fit.
+#'
+#' Either way the counts are tempered: every weighted copy counts `evidence`, because copies in one
+#' observation are not independent draws, and counting them in full splits lineages too readily.
 #'
 #' @param fit A `lineage_fit`, or a data frame with columns `obs` and `lineage`.
 #' @param data The data the fit was made from, as for [lineage_fit()].
 #' @param item_weights,part_weights As for [lineage_fit()]; use the same weights as the fit.
+#' @param method `"temporal"` or `"pooled"`; see the Methods section.
+#' @param date The date of each observation, as for [lineage_fit()]. Only the temporal method uses it,
+#'   and it can be left out when `fit` is a `lineage_fit` (which keeps the dates) or has a `date` column.
 #' @param min_n Only lineages with at least this many observations are split.
 #' @param alpha Concentration of the variants' Dirichlet process: how readily a new variant opens.
-#' @param carry Strength of the lineage's item mix as the prior of each variant.
-#' @param init Number of variants the sampler starts from (fewer in small lineages).
-#' @param sweeps Gibbs sweeps per lineage.
+#' @param carry Temporal: strength of a variant's carried item mix as its prior in the next slice
+#'   (default 500). Pooled: strength of the lineage's item mix as the prior of each variant (default 50).
+#' @param evidence Every weighted copy counts this much (default 0.35 temporal, 0.25 pooled).
+#' @param base Temporal only: strength of the lineage's previous-slice item mix as a new variant's prior.
+#' @param split_merge Temporal only: split-merge proposals after each sweep (0 turns them off).
+#' @param split_near Temporal only: share of split-merge proposals that pair an observation with one of
+#'   its 10 nearest neighbours in the slice, rather than with any observation.
+#' @param split_scans Temporal only: restricted Gibbs scans that set up each split-merge proposal.
+#' @param slice_days,half_life,beta,min_mass Temporal only: as for [lineage_fit()], within each lineage.
+#' @param init Pooled only: number of variants the sampler starts from (fewer in small lineages).
+#' @param sweeps Gibbs sweeps (per slice for the temporal method, per lineage for the pooled one).
 #' @param min_size Variants with fewer observations are folded into the biggest.
-#' @param evidence Every weighted copy counts this much.
-#' @param seed Seed for the sampler.
+#' @param seed Seed for the sampler. The temporal method restarts it for each lineage; the pooled method
+#'   uses one stream across lineages, biggest first.
 #'
 #' @return An object of class `lineage_variants`, a list with:
 #' \describe{
@@ -32,8 +52,12 @@
 #'     variant, 2 for the next, and so on; 1 for every observation of a lineage that isn't split; `NA`
 #'     where the lineage is `NA`).}
 #'   \item{`variants`}{One row per lineage and variant: `lineage`, `variant` and `n`.}
-#'   \item{`params`}{The settings.}
+#'   \item{`params`}{The settings, including `method`.}
 #' }
+#'
+#' @references
+#' Jain, S. and Neal, R. M. (2004). A split-merge Markov chain Monte Carlo procedure for the Dirichlet
+#' process mixture model. *Journal of Computational and Graphical Statistics*, 13(1), 158-182.
 #'
 #' @seealso [promote_variants()] to make distinct variants lineages of their own.
 #'
@@ -41,28 +65,56 @@
 #' sim <- simulate_lineages(weeks = 10, obs_per_week = 40, seed = 3)
 #' fit <- lineage_fit(sim$data, sim$info$date, sim$info$label,
 #'                    item_weights = sim$item_weights, part_weights = sim$part_weights)
-#' b <- lineage_variants(fit, sim$data, sim$item_weights, sim$part_weights)
-#' b$variants
+#' v <- lineage_variants(fit, sim$data, sim$item_weights, sim$part_weights)
+#' v$variants
+#'
+#' # The earlier pass, which pools each lineage over time:
+#' pooled <- lineage_variants(fit, sim$data, sim$item_weights, sim$part_weights, method = "pooled")
 #' @export
 lineage_variants <- function(fit,
-                           data,
-                           item_weights = NULL,
-                           part_weights = NULL,
-                           min_n = 40,
-                           alpha = 0.5,
-                           carry = 50,
-                           init = 4,
-                           sweeps = 30,
-                           min_size = 5,
-                           evidence = 0.25,
-                           seed = 1) {
+                             data,
+                             item_weights = NULL,
+                             part_weights = NULL,
+                             method = c("temporal", "pooled"),
+                             date = NULL,
+                             min_n = 40,
+                             alpha = 0.5,
+                             carry = NULL,
+                             evidence = NULL,
+                             base = 50,
+                             split_merge = 5,
+                             split_near = 0.9,
+                             split_scans = 5,
+                             slice_days = 7,
+                             half_life = 7,
+                             beta = 0.03,
+                             min_mass = 0.05,
+                             init = 4,
+                             sweeps = 30,
+                             min_size = 5,
+                             seed = 1) {
+  method <- match.arg(method)
+  temporal <- method == "temporal"
+  if (is.null(carry)) carry <- if (temporal) 500 else 50
+  if (is.null(evidence)) evidence <- if (temporal) 0.35 else 0.25
+
   lin <- lineage_table(fit)
   stopifnot(is.data.frame(data), all(c("obs", "item", "count") %in% names(data)))
-  for (arg in c("alpha", "carry", "evidence")) {
+  positive <- c("alpha", "carry", "evidence", "slice_days", "half_life", "beta", "min_mass")
+  for (arg in positive) {
     value <- get(arg)
     if (!(is.numeric(value) && length(value) == 1 && is.finite(value) && value > 0)) {
       stop("`", arg, "` must be one positive number", call. = FALSE)
     }
+  }
+  for (arg in c("base", "split_merge", "split_scans")) {
+    value <- get(arg)
+    if (!(is.numeric(value) && length(value) == 1 && is.finite(value) && value >= 0)) {
+      stop("`", arg, "` must be one number, 0 or more", call. = FALSE)
+    }
+  }
+  if (!(is.numeric(split_near) && length(split_near) == 1 && split_near >= 0 && split_near <= 1)) {
+    stop("`split_near` must be a number from 0 to 1", call. = FALSE)
   }
   if (!(is.numeric(seed) && length(seed) == 1 && is.finite(seed) &&
         seed >= 0 && seed < 2^32 && seed == floor(seed))) {
@@ -74,36 +126,49 @@ lineage_variants <- function(fit,
   ids <- unique(as.character(data$obs))
   lineage <- lin$lineage[match(ids, lin$obs)]
 
-  # Lineages to split: big enough, biggest first, ties by lineage id. The sampler uses one random stream
-  # across lineages, so this order is part of what a seed means.
+  # Lineages to split: big enough, biggest first, ties by lineage id. The pooled sampler uses one random
+  # stream across lineages, so for it this order is part of what a seed means.
   sizes <- table(lineage)
   big <- as.integer(names(sizes)[sizes >= min_n])
   big <- big[order(-as.integer(sizes[as.character(big)]), big)]
-  groups <- lapply(big, function(k) which(lineage == k) - 1L)
+  groups <- lapply(big, function(k) which(lineage == k))
 
   # Tempering multiplies after the weights, the order the JavaScript multiplies in.
   x <- row_weights(data, item_weights, part_weights) * evidence
   token <- paste(row_parts(data), as.character(data$item), sep = "\r")
+  row_obs <- match(as.character(data$obs), ids)
 
-  split <- split_variants_cpp(
-    row_obs = match(as.character(data$obs), ids) - 1L,
-    row_key = token,
-    row_x = x,
-    n = length(ids),
-    groups = groups,
-    alpha = alpha,
-    tight = carry,
-    init = as.integer(init),
-    sweeps = as.integer(sweeps),
-    min_size = as.integer(min_size),
-    seed = seed
-  )
+  if (temporal) {
+    days <- variant_days(fit, date, ids)
+    split <- lapply(groups, function(members) {
+      temporal_variants(members, row_obs, token, x, days, alpha = alpha, carry = carry, base = base,
+                        split_merge = split_merge, split_near = split_near,
+                        split_scans = split_scans, slice_days = slice_days, half_life = half_life,
+                        beta = beta, min_mass = min_mass, sweeps = sweeps, min_size = min_size,
+                        seed = seed)
+    })
+  } else {
+    split <- split_variants_cpp(
+      row_obs = row_obs - 1L,
+      row_key = token,
+      row_x = x,
+      n = length(ids),
+      groups = lapply(groups, function(members) members - 1L),
+      alpha = alpha,
+      tight = carry,
+      init = as.integer(init),
+      sweeps = as.integer(sweeps),
+      min_size = as.integer(min_size),
+      seed = seed
+    )
+    split <- lapply(split, function(variants) lapply(variants, function(members) members + 1L))
+  }
 
   # Number variants within each lineage, biggest first. Lineages that weren't split are all variant 1.
   variant <- ifelse(is.na(lineage), NA_integer_, 1L)
   for (g in seq_along(split)) {
     members <- split[[g]]
-    for (b in seq_along(members)) variant[members[[b]] + 1L] <- b
+    for (b in seq_along(members)) variant[members[[b]]] <- b
   }
 
   obs_table <- data.frame(obs = ids, lineage = lineage, variant = variant, stringsAsFactors = FALSE)
@@ -113,16 +178,88 @@ lineage_variants <- function(fit,
   counts <- counts[order(counts$lineage, counts$variant), c("lineage", "variant", "n")]
   rownames(counts) <- NULL
 
-  structure(
-    list(
-      obs = obs_table,
-      variants = counts,
-      params = list(item_weights = item_weights, part_weights = part_weights, min_n = min_n,
-                    alpha = alpha, carry = carry, init = init, sweeps = sweeps, min_size = min_size,
-                    evidence = evidence, seed = seed, split = big)
-    ),
-    class = "lineage_variants"
+  params <- list(method = method, item_weights = item_weights, part_weights = part_weights,
+                 min_n = min_n, alpha = alpha, carry = carry, evidence = evidence)
+  params <- c(params, if (temporal) {
+    list(base = base, split_merge = split_merge, split_near = split_near, split_scans = split_scans,
+         slice_days = slice_days, half_life = half_life, beta = beta, min_mass = min_mass)
+  } else {
+    list(init = init)
+  })
+  params <- c(params, list(sweeps = sweeps, min_size = min_size, seed = seed, split = big))
+
+  structure(list(obs = obs_table, variants = counts, params = params), class = "lineage_variants")
+}
+
+# The temporal variants of one lineage. `members` are the lineage's observations (indices into the
+# observation ids, in data order). Returns a list of index vectors, biggest variant first.
+temporal_variants <- function(members, row_obs, token, x, days, alpha, carry, base, split_merge,
+                              split_near, split_scans, slice_days, half_life, beta, min_mass, sweeps,
+                              min_size, seed) {
+  n <- length(members)
+  if (n < 2 * min_size) return(list(members))
+
+  # The lineage's rows, observation by observation in the lineage's order, so that tokens are numbered as
+  # the JavaScript numbers them (sums in the sampler run in token order).
+  local <- match(row_obs, members)
+  rows <- which(!is.na(local))
+  rows <- rows[order(local[rows])]
+
+  out <- dp_temporal_cpp(
+    row_obs = local[rows] - 1L,
+    row_key = token[rows],
+    row_x = x[rows],
+    n = n,
+    y = rep(-1L, n),
+    L = 0L,
+    day = days[members],
+    held_in = logical(0),
+    flux_day = numeric(0),
+    alpha = alpha,
+    beta = beta,
+    label_beta = 0.5,
+    label_weight = 0,
+    slice_days = slice_days,
+    half_life = half_life,
+    tight = carry,
+    flux_tight = carry,
+    flux_days = 21,
+    min_mass = min_mass,
+    sweeps = as.integer(sweeps),
+    seed = seed,
+    base_strength = base,
+    split_merge = as.integer(split_merge),
+    sm_scans = as.integer(split_scans),
+    sm_near = split_near
   )
+
+  # Variants in order of their first observation, then biggest first (ties keep that order). Small ones
+  # go to the biggest.
+  found <- unname(split(members, factor(out$z, levels = unique(out$z))))
+  found <- found[order(-lengths(found))]
+  keep <- found[lengths(found) >= min_size]
+  if (length(keep) == 0) return(list(members))
+  for (g in found[lengths(found) < min_size]) keep[[1]] <- c(keep[[1]], g)
+  keep[order(-lengths(keep))]
+}
+
+# Day numbers of the observations, for the temporal variants: from `date` if given, else from the fit.
+variant_days <- function(fit, date, ids) {
+  if (is.null(date)) {
+    known <- if (inherits(fit, "lineage_fit")) fit$obs else fit
+    if (!("date" %in% names(known))) {
+      stop("the temporal method needs `date` (or a `date` column in `fit`)", call. = FALSE)
+    }
+    dates <- known$date[match(ids, as.character(known$obs))]
+  } else {
+    dates <- per_obs(date, ids, "date")
+  }
+  dates <- tryCatch(
+    as.Date(dates),
+    error = function(e) stop("`date` must be dates or \"YYYY-MM-DD\" strings", call. = FALSE)
+  )
+  if (anyNA(dates)) stop("every observation needs a date", call. = FALSE)
+  as.numeric(dates)
 }
 
 #' Promote distinct variants to lineages of their own
@@ -138,13 +275,17 @@ lineage_variants <- function(fit,
 #' count observations holding the item, not copies, so variants that differ only in how many copies they
 #' hold are never promoted.
 #'
-#' @param variants A `lineage_variants` from [lineage_variants()].
+#' @param variants A `lineage_variants` from [lineage_variants()], or a `lineage_fit` (or data frame
+#'   with columns `obs` and `lineage`), in which case the pooled variants pass is run first with its
+#'   default settings and `seed`. That is what the JavaScript implementation does, and what the
+#'   promotion settings were chosen with.
 #' @param data The data, as for [lineage_fit()].
 #' @param item_weights,part_weights As for [lineage_fit()]; they decide which items can be signature
 #'   items.
 #' @param min_n A variant needs at least this many observations to be promoted.
 #' @param signature Signature items each side needs.
 #' @param hi,lo Shares that make an item a signature item (see Details).
+#' @param seed Seed for the pooled variants pass, when `variants` is a fit.
 #'
 #' @return A list with:
 #' \describe{
@@ -160,18 +301,21 @@ lineage_variants <- function(fit,
 #' sim <- simulate_lineages(weeks = 10, obs_per_week = 40, seed = 3)
 #' fit <- lineage_fit(sim$data, sim$info$date, sim$info$label,
 #'                    item_weights = sim$item_weights, part_weights = sim$part_weights)
-#' b <- lineage_variants(fit, sim$data, sim$item_weights, sim$part_weights)
-#' promote_variants(b, sim$data, sim$item_weights, sim$part_weights)$offshoots
+#' promote_variants(fit, sim$data, sim$item_weights, sim$part_weights)$offshoots
 #' @export
 promote_variants <- function(variants,
-                           data,
-                           item_weights = NULL,
-                           part_weights = NULL,
-                           min_n = 100,
-                           signature = 5,
-                           hi = 0.75,
-                           lo = 0.15) {
-  stopifnot(inherits(variants, "lineage_variants"))
+                             data,
+                             item_weights = NULL,
+                             part_weights = NULL,
+                             min_n = 100,
+                             signature = 5,
+                             hi = 0.75,
+                             lo = 0.15,
+                             seed = 1) {
+  if (!inherits(variants, "lineage_variants")) {
+    variants <- lineage_variants(variants, data, item_weights, part_weights, method = "pooled",
+                                 seed = seed)
+  }
   item_weights <- check_weights(item_weights, "item_weights")
   part_weights <- check_weights(part_weights, "part_weights")
 

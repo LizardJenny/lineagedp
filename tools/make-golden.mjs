@@ -9,6 +9,7 @@ import { writeFileSync } from 'node:fs';
 import { dpTemporal } from '../../core/lib/dptemporal.js';
 import { mulberry, splitBuilds, tokenise, DP_DEFAULTS } from '../../core/lib/dpcluster.js';
 import { promoteBuilds } from '../../core/lib/promote.js';
+import { lineageBuilds } from '../../core/lib/buildsrcrp.js';
 
 function simulate(seed, { weeks = 14, perWeek = 36, nDecks = 5, births = [[4, 'Deck F'], [8, 'Deck G']], shockWeek = null } = {}) {
   const rng = mulberry(seed), pick = a => a[Math.floor(rng() * a.length)];
@@ -140,4 +141,64 @@ for (const c of variantCases) {
     offshoots: pr.offshoots.map(o => ({ id: o.id, parent: o.parent, n: o.n, own: o.own, parentOwn: o.parentOwn })),
   }));
   console.log(c.id, c.decks.length, 'lists', b.builds.map(x => x.length).join(','), 'variants;', pr.offshoots.length, 'promoted');
+}
+
+// ---- Temporal variants (lineage_variants(method = "temporal"); the JavaScript's rcrpBuilds) --------------------
+// Same lineage selection as above; each lineage fitted by the temporal model one level down.
+function temporalLike(decks, z, { seed = 1, min = 40, rcrp = {} } = {}) {
+  const members = new Map();
+  z.forEach((k, i) => { if (k < 0) return; if (!members.has(k)) members.set(k, []); members.get(k).push(i); });
+  const lineages = [...members].filter(([, m]) => m.length >= min).sort((a, b) => b[1].length - a[1].length || a[0] - b[0]);
+  const builds = lineageBuilds(decks, lineages.map(([, m]) => m), { method: 'rcrp', lands: null, seed, rcrp });
+  return { lineages: lineages.map(([k]) => k), builds };
+}
+
+// A lineage of 20 four-ofs that swaps one card every 2 weeks for 30 weeks, as in core/test/buildsrcrp.test.js;
+// with `two`, from week 8 about 40% of lists play a second variant (4 cards swapped). A second, smaller lineage
+// with its own cards runs alongside.
+function drift(seed, two) {
+  const rng = mulberry(seed);
+  let core = Array.from({ length: 20 }, (_, j) => `Card ${String(j).padStart(3, '0')}`), next = 100;
+  const decks = [], z = [];
+  for (let w = 0; w < 30; w++) {
+    if (w > 0 && w % 2 === 0) { core = core.slice(); core[Math.floor(rng() * 16)] = `Card ${next++}`; }
+    for (let n = 0; n < 14; n++) {
+      const other = n >= 12;
+      const b = !other && two && w >= 8 && rng() < 0.4;
+      const names = other ? Array.from({ length: 15 }, (_, j) => `Card ${300 + j}`) : b ? [...core.slice(0, 16), 'Card 201', 'Card 202', 'Card 203', 'Card 204'] : core;
+      const qty = new Map(names.map(c => [c, 3]));
+      for (let m = 0; m < 2; m++) { const a = names[Math.floor(rng() * names.length)], c = names[Math.floor(rng() * names.length)]; if (qty.get(a) > 1) { qty.set(a, qty.get(a) - 1); qty.set(c, qty.get(c) + 1); } }
+      const cards = [...qty].map(([name, q]) => ({ board: 'main', name, qty: q }));
+      if (rng() < 0.5) cards.push({ board: 'side', name: `Card ${400 + Math.floor(rng() * 8)}`, qty: 2 });
+      if (rng() < 0.7) cards.push({ board: 'main', name: 'Land 01', qty: 8, land: true });
+      const date = new Date(Date.UTC(2026, 0, 5) + (7 * w + Math.floor(rng() * 7)) * 864e5).toISOString().slice(0, 10);
+      decks.push({ date, cards }); z.push(other ? 2 : 1);
+    }
+  }
+  return { decks, z };
+}
+
+const temporalCases = [];
+{
+  const { lists, names } = simulate(11, {});
+  const fit = dpTemporal(lists, { names });
+  temporalCases.push({ id: 'variants-temporal-names', decks: lists, z: renumber(fit.z, fit.slice), opts: { min: 20 } });
+}
+{
+  const one = drift(7, false), two = drift(8, true);
+  temporalCases.push({ id: 'variants-temporal-drift', decks: one.decks, z: one.z, opts: {} });
+  temporalCases.push({ id: 'variants-temporal-two', decks: two.decks, z: two.z, opts: {} });
+  temporalCases.push({ id: 'variants-temporal-settings', decks: two.decks, z: two.z, opts: { seed: 5, min: 30,
+    rcrp: { alpha: 1, baseStrength: 20, tight: 300, splitMerge: 3, smNear: 0, smScans: 3, sweeps: 12, minSize: 8,
+      evidence: 0.5, sliceDays: 5, halfLifeDays: 14, beta: 0.05, minMass: 0.1 } } });
+  temporalCases.push({ id: 'variants-temporal-plain', decks: two.decks, z: two.z, opts: { seed: 2,
+    rcrp: { baseStrength: 0, splitMerge: 0 } } });
+}
+for (const c of temporalCases) {
+  const b = temporalLike(c.decks, c.z, c.opts);
+  const rows = c.decks.flatMap((l, i) => l.cards.map(k => [i, k.name, k.qty, k.board === 'side' ? 1 : 0, k.land ? 1 : 0]));
+  writeFileSync(new URL(`../tests/testthat/golden/${c.id}.json`, import.meta.url), JSON.stringify({
+    opts: c.opts, rows, date: c.decks.map(d => d.date), z: c.z, lineages: b.lineages, builds: b.builds,
+  }));
+  console.log(c.id, c.decks.length, 'lists', b.builds.map(x => x.map(g => g.length).join('+')).join(' | '), 'variants');
 }

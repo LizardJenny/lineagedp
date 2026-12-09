@@ -1,5 +1,5 @@
-# lineage_variants() and promote_variants() against the JavaScript (splitBuilds and promoteBuilds), on the
-# golden files made by tools/make-golden.mjs.
+# lineage_variants() and promote_variants() against the JavaScript (rcrpBuilds for the temporal method,
+# splitBuilds and promoteBuilds for the pooled one), on the golden files made by tools/make-golden.mjs.
 skip_if_not_installed("jsonlite")
 
 read_variants_golden <- function(id) {
@@ -22,6 +22,7 @@ read_variants_golden <- function(id) {
   z <- unlist(g$z)
   z[z < 0] <- NA
   g$fit <- data.frame(obs = as.character(seq_along(z) - 1L), lineage = as.integer(z))
+  if (!is.null(g$date)) g$fit$date <- as.Date(unlist(g$date))
   g
 }
 
@@ -29,6 +30,7 @@ read_variants_golden <- function(id) {
 variants_args <- function(opts) {
   split <- opts$split
   args <- list(
+    method = "pooled",
     min_n = opts$min %||% 40,
     alpha = split$splitAlpha %||% 0.5,
     carry = split$splitTight %||% 50,
@@ -40,21 +42,36 @@ variants_args <- function(opts) {
   )
   args
 }
+temporal_args <- function(opts) {
+  r <- opts$rcrp
+  list(
+    method = "temporal",
+    min_n = opts$min %||% 40,
+    alpha = r$alpha %||% 0.5,
+    carry = r$tight %||% 500,
+    evidence = r$evidence %||% 0.35,
+    base = r$baseStrength %||% 50,
+    split_merge = r$splitMerge %||% 5,
+    split_near = r$smNear %||% 0.9,
+    split_scans = r$smScans %||% 5,
+    slice_days = r$sliceDays %||% 7,
+    half_life = r$halfLifeDays %||% 7,
+    beta = r$beta %||% 0.03,
+    min_mass = r$minMass %||% 0.05,
+    sweeps = r$sweeps %||% 30,
+    min_size = r$minSize %||% 5,
+    seed = opts$seed %||% 1
+  )
+}
 promote_args <- function(opts) {
   list(min_n = opts$nmin %||% 100, signature = opts$sig %||% 5, hi = opts$hi %||% 0.75,
        lo = opts$lo %||% 0.15)
 }
 `%||%` <- function(a, b) if (is.null(a)) b else a
 
-check_variants <- function(id) {
-  g <- read_variants_golden(id)
-  b <- do.call(lineage_variants, c(list(g$fit, g$data, g$item_weights, g$part_weights),
-                                 variants_args(g$opts)))
-
-  # Same lineages split, in the same order.
+# Same lineages split, in the same order, into the same variants, numbered the same way (biggest first).
+expect_same_variants <- function(b, g) {
   expect_identical(b$params$split, as.integer(unlist(g$lineages)))
-
-  # Same variants, numbered the same way (biggest first).
   for (li in seq_along(g$builds)) {
     k <- b$params$split[li]
     js <- g$builds[[li]]
@@ -65,6 +82,21 @@ check_variants <- function(id) {
       expect_identical(ours, sort(as.integer(unlist(js[[j]]))))
     }
   }
+}
+
+check_temporal <- function(id) {
+  g <- read_variants_golden(id)
+  b <- do.call(lineage_variants, c(list(g$fit, g$data, g$item_weights, g$part_weights),
+                                   temporal_args(g$opts)))
+  expect_same_variants(b, g)
+  invisible(b)
+}
+
+check_variants <- function(id) {
+  g <- read_variants_golden(id)
+  b <- do.call(lineage_variants, c(list(g$fit, g$data, g$item_weights, g$part_weights),
+                                 variants_args(g$opts)))
+  expect_same_variants(b, g)
 
   # Same promotions, with the same signature items.
   p <- do.call(promote_variants, c(list(b, g$data, g$item_weights, g$part_weights), promote_args(g$opts)))
@@ -89,7 +121,39 @@ check_variants <- function(id) {
   invisible(list(variants = b, promoted = p))
 }
 
-test_that("variants of a temporal fit match the JavaScript", {
+test_that("temporal variants of a temporal fit match the JavaScript", {
+  check_temporal("variants-temporal-names")
+})
+
+test_that("a drifting lineage stays one temporal variant, as in the JavaScript", {
+  b <- check_temporal("variants-temporal-drift")
+  expect_equal(max(b$obs$variant), 1)
+})
+
+test_that("two variants side by side are found, as in the JavaScript", {
+  b <- check_temporal("variants-temporal-two")
+  expect_equal(max(b$obs$variant[b$obs$lineage == 1]), 2)
+})
+
+test_that("other temporal settings match, with and without the base measure and split-merge", {
+  check_temporal("variants-temporal-settings")
+  check_temporal("variants-temporal-plain")
+})
+
+test_that("temporal variants take dates from a lineage_fit or from `date`", {
+  sim <- simulate_lineages(weeks = 8, obs_per_week = 30, seed = 2)
+  fit <- lineage_fit(sim$data, sim$info$date, sim$info$label, item_weights = sim$item_weights,
+                     part_weights = sim$part_weights)
+  a <- lineage_variants(fit, sim$data, sim$item_weights, sim$part_weights, min_n = 20)
+  lin <- fit$obs[, c("obs", "lineage")]
+  b <- lineage_variants(lin, sim$data, sim$item_weights, sim$part_weights, min_n = 20,
+                        date = stats::setNames(fit$obs$date, fit$obs$obs))
+  expect_identical(a$obs, b$obs)
+  expect_identical(a$params$method, "temporal")
+  expect_error(lineage_variants(lin, sim$data), "date")
+})
+
+test_that("pooled variants of a temporal fit match the JavaScript", {
   check_variants("variants-names")
 })
 
@@ -109,13 +173,16 @@ test_that("variants that differ only in copy counts are not promoted", {
   a <- sprintf("a %d", 1:6)
   data <- do.call(rbind, c(lapply(1:150, function(o) one(o, a, 4)), lapply(151:270, function(o) one(o, a, 1))))
   lin <- data.frame(obs = as.character(1:270), lineage = 1L)
-  b <- lineage_variants(lin, data)
+  b <- lineage_variants(lin, data, method = "pooled")
   p <- promote_variants(b, data)
+  expect_identical(promote_variants(lin, data), p)
   expect_equal(nrow(p$offshoots), 0)
   expect_true(all(p$obs$lineage == 1))
 })
 
 test_that("bad input is refused", {
   expect_error(lineage_variants(list(), data.frame(obs = 1, item = "x", count = 1)), "lineage")
-  expect_error(promote_variants(list(), data.frame()), "lineage_variants")
+  expect_error(promote_variants(list(), data.frame()), "lineage")
+  expect_error(lineage_variants(data.frame(obs = "1", lineage = 1L), data.frame(obs = 1, item = "x", count = 1),
+                                method = "other"), "should be one of")
 })

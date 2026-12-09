@@ -229,7 +229,11 @@ lineage_fit <- function(data,
     flux_days = flux_days,
     min_mass = min_mass,
     sweeps = as.integer(sweeps),
-    seed = seed
+    seed = seed,
+    base_strength = 0,
+    split_merge = 0L,
+    sm_scans = 0L,
+    sm_near = 0
   )
 
   # ---- Tidy the output -----------------------------------------------------------------------------
