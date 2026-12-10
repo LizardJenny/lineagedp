@@ -90,7 +90,8 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
                      double sm_near, int stop_after, double t0_in, int merge = 0,
                      int merge_window = 3, int merge_min_weeks = 2, int merge_min_lists = 3,
                      double merge_cos = 0.8, double merge_margin = 0, double merge_evidence = 0.5,
-                     double merge_names = NA_REAL, int merge_names_min_lists = 10) {
+                     double merge_names = NA_REAL, int merge_names_min_lists = 10,
+                     int group_start = 1) {
   // ---- Tokenise ------------------------------------------------------------------------------------
   int V = 0;
   std::vector<Obs> obs = tokenise(row_obs, row_key, row_x, n, V);
@@ -823,6 +824,14 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
           } else {
             k = make();
           }
+          z[i] = k;
+          add(k, i, 1);
+        }
+      } else if (!group_start) {
+        // group_start off (groupStart: false in the JavaScript): every observation is drawn one at a time
+        // from its conditional given the carried clusters, labels or not.
+        for (int i : order) {
+          const int k = draw(i);
           z[i] = k;
           add(k, i, 1);
         }

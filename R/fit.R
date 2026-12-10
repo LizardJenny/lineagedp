@@ -42,7 +42,11 @@
 #' the cluster (a categorical with Dirichlet smoothing `label_beta`, its log likelihood multiplied by
 #' `label_weight`). Labels also set where the sampler starts in each slice: observations that share a
 #' label are first placed together, in the carried cluster that fits them best or in a new one. The
-#' Gibbs sweeps can then move any of them.
+#' Gibbs sweeps can then move any of them. With `group_start = FALSE`, every slice after the first places
+#' its observations one at a time instead, each drawn from its conditional given the clusters so far (the
+#' first slice still starts with one cluster per label). One observation rarely outweighs a large carried
+#' cluster, so this seldom opens a lineage for a new deck in its first week; it is there to measure what
+#' the grouped placement adds.
 #'
 #' @section Flux:
 #' Some dates bring sudden change: a ban or a set release in a card game, a new parliament, a major
@@ -92,6 +96,8 @@
 #'   still guide the starting placement).
 #' @param label_beta Dirichlet smoothing of a cluster's label mix.
 #' @param min_label A label needs at least this many observations to be used.
+#' @param group_start Place each slice's observations that share a label together, as a group, before the
+#'   sweeps (the default). `FALSE` places them one at a time after the first slice (see the Labels section).
 #' @param min_mass A cluster whose carried mass falls below this is closed.
 #' @param sweeps Gibbs sweeps per slice.
 #' @param seed Seed for the sampler. The same data and seed always give the same fit.
@@ -154,6 +160,7 @@ lineage_fit <- function(data,
                         label_weight = 1,
                         label_beta = 0.5,
                         min_label = 5,
+                        group_start = TRUE,
                         min_mass = 0.05,
                         sweeps = 30,
                         seed = 1,
@@ -191,6 +198,9 @@ lineage_fit <- function(data,
     stop("`seed` must be a whole number from 0 to 2^32 - 1", call. = FALSE)
   }
   if (!(isTRUE(merge) || isFALSE(merge))) stop("`merge` must be TRUE or FALSE", call. = FALSE)
+  if (!(isTRUE(group_start) || isFALSE(group_start))) {
+    stop("`group_start` must be TRUE or FALSE", call. = FALSE)
+  }
   for (arg in c("merge_window", "merge_min_weeks", "merge_min_obs", "merge_names_min")) {
     value <- get(arg)
     if (!(is.numeric(value) && length(value) == 1 && is.finite(value) && value >= 1 && value == floor(value))) {
@@ -317,7 +327,8 @@ lineage_fit <- function(data,
     merge_margin = merge_margin,
     merge_evidence = merge_evidence,
     merge_names = names_guard,
-    merge_names_min_lists = as.integer(merge_names_min)
+    merge_names_min_lists = as.integer(merge_names_min),
+    group_start = as.integer(group_start)
   )
 
   # ---- Tidy the output -----------------------------------------------------------------------------
@@ -396,6 +407,7 @@ lineage_fit <- function(data,
     label_weight = label_weight,
     label_beta = label_beta,
     min_label = min_label,
+    group_start = group_start,
     item_weights = item_weights,
     part_weights = part_weights,
     min_mass = min_mass,
