@@ -35,7 +35,15 @@ lineage_fit(
   merge_margin = 0,
   merge_evidence = 0.5,
   merge_names = "never",
-  merge_names_min = 10
+  merge_names_min = 10,
+  split_merge = 0,
+  split_near = 0.9,
+  split_scans = 5,
+  split_guard = TRUE,
+  split_guard_parts = NULL,
+  split_guard_drop = NULL,
+  anneal = 0,
+  anneal_temp = 4
 )
 }
 \arguments{
@@ -105,6 +113,21 @@ cosine, log Bayes factor margin, and the weight of each copy in the test.}
 
 \item{merge_names, merge_names_min}{Name guard of the merge test: \code{"never"}, a label-overlap share, or
 \code{NULL} (off); and the observations in the window that make a lineage large enough for it.}
+
+\item{split_merge}{Split-merge proposals after each sweep (see the Split-merge section). 0, the
+default, turns them off and gives the plain Gibbs fit.}
+
+\item{split_near, split_scans}{Share of split-merge pairs drawn from nearest neighbours, and restricted
+Gibbs scans that build each proposal.}
+
+\item{split_guard}{Split guard: a vector with \code{sig}, \code{hi} and \code{lo} (any left out take the defaults 5,
+0.75 and 0.15), \code{TRUE} for those defaults, or \code{NULL} for no guard.}
+
+\item{split_guard_parts, split_guard_drop}{Parts whose items the guard reads, and items it ignores.
+\code{NULL} (the defaults): the parts not given a weight below 1 in \code{part_weights}, and the items given a
+weight below 1 in \code{item_weights}.}
+
+\item{anneal, anneal_temp}{Sweeps of each slice that are annealed (0: none), and the starting temperature.}
 }
 \value{
 An object of class \code{lineage_fit}, a list with:
@@ -117,6 +140,8 @@ id, numbered in order of first appearance; \code{NA} for held-out observations).
 and \code{carried} (its decayed mass coming into the slice).}
 \item{\code{merges}}{With \code{merge = TRUE}, one row per merge: \code{slice} (the first slice the two go on as
 one), \code{merged} (the lineage that joined), \code{into}, \code{cos} and \code{log_bf}. \code{NULL} otherwise.}
+\item{\code{split_merge}}{With \code{split_merge} above 0, one row per kind of proposal (\code{split}, \code{merge},
+\code{realloc}): \code{tried}, \code{taken}, and \code{guarded} (splits the guard refused). \code{NULL} otherwise.}
 \item{\code{heldout}}{With \code{holdout}, one row per held-out observation: \code{obs}, and its log predictive
 probability \code{ahead} (before its slice is fitted, as a forecast) and \code{within} (after).}
 \item{\code{params}}{The settings, the labels used, the vocabulary size and the per-slice decay.}
@@ -202,6 +227,29 @@ in the window, most of them labelled, are never merged (\code{merge_names = "nev
 label shares overlap by at least \code{merge_names} (a number from 0 to 1); \code{merge_names = NULL} turns the
 guard off. Labels say whether two big, named lineages are one deck, and without the guard lineages
 that share a large common core (as Pokemon decks share trainer cards) can merge across decks.
+}
+
+\section{Split-merge}{
+
+Gibbs moves of single observations also rarely open a new cluster that a third of a lineage moves to
+at once. With \code{split_merge} above 0, each sweep is followed by that many split-merge proposals within
+the slice (Jain and Neal 2004, with a restricted Gibbs launch of \code{split_scans} scans): split a cluster
+in two, merge a cluster opened this slice into another, or reshuffle two clusters' observations. A
+share \code{split_near} of the pairs is drawn from each observation's 10 nearest observations in the slice.
+Paper 1 reports the plain Gibbs fit and uses guarded split-merge (\code{split_merge = 20}) as a check on it.
+
+Split guard: an unguarded sampler cuts a lineage with two builds into two lineages whenever the
+likelihood prefers it. With \code{split_guard} (on by default), a split is accepted only if both parts pass
+the signature test that promotes a variant to a lineage: each part has \code{sig} or more signature items
+held by a share \code{hi} or more of its observations and by at most \code{lo} of the other part's. An
+observation's signature items are its distinct items with a positive count, leaving out
+\code{split_guard_drop} and items in parts other than \code{split_guard_parts}; by default the items and parts
+given a weight below 1 (lands and the sideboard in the card-game setup). \code{split_guard = NULL} turns the
+guard off.
+
+Annealing: with \code{anneal} above 0, the first \code{anneal} sweeps of each slice run at a temperature falling
+geometrically from \code{anneal_temp} to 1 (the Gibbs conditionals and the split-merge acceptance use the log
+target divided by it).
 }
 
 \examples{

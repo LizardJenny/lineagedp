@@ -197,6 +197,9 @@ one.
 |----------------|---------|----------------------------------------------------------------|-----------------------------------------------------------------------|
 | `sweeps`       | 30      | Gibbs sweeps per slice                                         | seeds disagree (raise)                                                |
 | `seed`         | 1       | seed of the sampler; same data and seed, same fit              | checking stability with `lineage_seeds()`                             |
+| `split_merge`  | 0       | split-merge proposals after each sweep (0: plain Gibbs)        | checking the fit: the paper's check uses 20                           |
+| `split_guard`  | `TRUE`  | a split is kept only if both parts pass the signature test     | `NULL` lets split-merge cut a lineage's builds into lineages          |
+| `anneal`       | 0       | sweeps of each slice annealed from `anneal_temp` (4) down to 1 | the sampler sticks in a poor partition                                |
 
 **Variants** (`lineage_variants()`). Some settings apply to one method only; `carry` and `evidence` have a
 default for each.

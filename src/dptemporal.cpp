@@ -4,9 +4,10 @@
 // random number generator and lgamma of dpcluster.js). The port is deliberately literal: same generator, same lgamma, same order of
 // summation, so that a given seed gives exactly the lineages the JavaScript gives. Keep it that way when
 // editing. Reordering a sum changes the last bits of a log probability, which is enough to change a draw.
-// The JavaScript option `rho` is off in the paper and is not ported. `base_strength` and the split-merge
-// moves are off for lineage_fit() and on for lineage_variants() (the JavaScript's rcrpBuilds), which runs
-// this same sampler inside each lineage.
+// The JavaScript option `rho` is off in the paper and is not ported. `base_strength` is off for lineage_fit()
+// and on for lineage_variants() (the JavaScript's rcrpBuilds), which runs this same sampler inside each lineage.
+// Split-merge moves are on for lineage_variants() and an option of lineage_fit() (off by default), with the
+// split guard and annealing of the JavaScript's guarded split-merge sampler.
 //
 // Vocabulary used below:
 //   observation  one dated set of counted items (a decklist, a bill, a malware sample)
@@ -37,6 +38,17 @@
 // of the slice at once: split a cluster in two, merge a cluster opened this slice into another, or
 // reshuffle two clusters' observations between them. Single-observation moves rarely open a cluster
 // that a third of a lineage switches to at once; these can.
+//
+// Split guard (the JavaScript's smGuard, Paper 1, 10 Dec 2026; off unless `guard`). A split is accepted only
+// if its two parts are different decks by build promotion's signature test: each part has guard_sig or more
+// signature items held by guard_hi or more of its observations and by at most guard_lo of the other's. An
+// observation's signature items are given by (sig_obs, sig_item), distinct per observation (in a card game,
+// the non-land main-deck cards). A split that fails would be two builds of one lineage, which is the variants'
+// job, not a new lineage. The guard draws no random number.
+//
+// Annealing (the JavaScript's anneal and temp0; off unless anneal > 0). The first `anneal` sweeps of each slice
+// run at a temperature falling geometrically from temp0 to 1: the Gibbs conditionals and the split-merge
+// acceptance use the log target divided by it.
 
 #include "common.h"
 
@@ -91,6 +103,9 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
                      int merge_window = 3, int merge_min_weeks = 2, int merge_min_lists = 3,
                      double merge_cos = 0.8, double merge_margin = 0, double merge_evidence = 0.5,
                      double merge_names = NA_REAL, int merge_names_min_lists = 10,
+                     IntegerVector sig_obs = IntegerVector(), IntegerVector sig_item = IntegerVector(),
+                     int guard = 0, int guard_sig = 5, double guard_hi = 0.75, double guard_lo = 0.15,
+                     int anneal = 0, double temp0 = 1,
                      int group_start = 1) {
   // ---- Tokenise ------------------------------------------------------------------------------------
   int V = 0;
@@ -352,6 +367,8 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
     return mx + std::log(a) - std::log(W);
   };
 
+  double temp = 1;  // annealing temperature of the current sweep
+
   // Draw a cluster for observation i (already removed from its old one). Returns a new cluster's index
   // if the draw is "new".
   std::vector<int> z(n, -1);
@@ -395,12 +412,40 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
     }
     lp[c] = std::log(alpha) + new_ll[i] + (y[i] >= 0 ? lam * lab_new : 0);
     cand[c++] = -1;
+    if (temp != 1) {
+      for (int q = 0; q < c; q++) lp[q] /= temp;
+    }
 
     const int k = cand[sample_log(lp, c, rng)];
     return k < 0 ? make() : k;
   };
 
   // ---- Split-merge moves ---------------------------------------------------------------------------
+  // Signature items per observation, for the split guard.
+  std::vector<std::vector<int>> sig(n);
+  int n_sig_items = 0;
+  for (R_xlen_t r = 0; r < sig_obs.size(); r++) {
+    sig[sig_obs[r]].push_back(sig_item[r]);
+    if (sig_item[r] + 1 > n_sig_items) n_sig_items = sig_item[r] + 1;
+  }
+  std::vector<int> rate_p(n_sig_items, 0), rate_q(n_sig_items, 0);
+  // True if the observations P and Q are different lineages by the signature test.
+  auto distinct = [&](const std::vector<int>& P, const std::vector<int>& Q) {
+    for (int i : P) for (int c : sig[i]) rate_p[c]++;
+    for (int i : Q) for (int c : sig[i]) rate_q[c]++;
+    const double np = static_cast<double>(P.size()), nq = static_cast<double>(Q.size());
+    int own_p = 0, own_q = 0;
+    for (int c = 0; c < n_sig_items; c++) {
+      if (rate_p[c] > 0 && rate_p[c] >= guard_hi * np && rate_q[c] <= guard_lo * nq) own_p++;
+      if (rate_q[c] > 0 && rate_q[c] >= guard_hi * nq && rate_p[c] <= guard_lo * np) own_q++;
+    }
+    for (int i : P) for (int c : sig[i]) rate_p[c] = 0;
+    for (int i : Q) for (int c : sig[i]) rate_q[c] = 0;
+    return own_p >= guard_sig && own_q >= guard_sig;
+  };
+  // Proposals and acceptances by type (split, merge, reallocation), and splits refused by the guard.
+  int sm_tried[3] = {0, 0, 0}, sm_taken[3] = {0, 0, 0}, sm_guarded = 0;
+
   // Log score of observation i in cluster k, as one term of `draw` (the split-merge moves score two
   // clusters at a time, so they skip draw's all-clusters trick). Note the sum tv + beta + x runs in
   // another order than draw's tv + (beta + x), as in the JavaScript.
@@ -578,9 +623,20 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
       lq_fwd = scan(nullptr);
     }
     const double after = log_slice(A) + log_slice(B);
-    const double accept = after - before + lq_rev - lq_fwd;
+    const double accept = (after - before) / temp + lq_rev - lq_fwd;
 
-    if (std::log(rng()) < accept) {
+    sm_tried[type]++;
+    bool ok = std::log(rng()) < accept;
+    if (ok && type == SPLIT && guard) {
+      std::vector<int> P{i}, Q{j};
+      for (int s : S) (z[s] == A ? P : Q).push_back(s);
+      if (!distinct(P, Q)) {
+        ok = false;
+        sm_guarded++;
+      }
+    }
+    if (ok) {
+      sm_taken[type]++;
       if (type == SPLIT) spare = -1;
       if (type == MERGE) spare = B;
       return;
@@ -932,6 +988,7 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
       if (stop_after > 0) for (int i : E) snap.push_back(z[i]);
       int still = 0;
       for (int sw = 0; sw < sweeps; sw++) {
+        temp = anneal > 0 && sw < anneal ? std::pow(temp0, 1 - static_cast<double>(sw) / anneal) : 1;
         for (int q = static_cast<int>(order.size()) - 1; q > 0; q--) {
           const int j = static_cast<int>(std::floor(rng() * (q + 1)));
           std::swap(order[q], order[j]);
@@ -956,6 +1013,7 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
           if (still >= stop_after) break;
         }
       }
+      temp = 1;
     }
 
     for (int i : held_by_slice[t]) within[i] = predict(i);
@@ -1026,5 +1084,8 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
       _["within"] = within, _["V"] = V, _["delta"] = delta,
       _["merges"] = List::create(_["slice"] = wrap(mg_slice), _["merged"] = wrap(mg_from),
                                  _["into"] = wrap(mg_into), _["cos"] = wrap(mg_cos),
-                                 _["log_bf"] = wrap(mg_bf)));
+                                 _["log_bf"] = wrap(mg_bf)),
+      _["split_merge"] = List::create(_["tried"] = IntegerVector(sm_tried, sm_tried + 3),
+                                      _["taken"] = IntegerVector(sm_taken, sm_taken + 3),
+                                      _["guarded"] = sm_guarded));
 }

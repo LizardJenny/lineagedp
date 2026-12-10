@@ -1,5 +1,16 @@
 # lineagedp (development version)
 
+* `lineage_fit()` gains guarded split-merge, off by default (`split_merge = 0`), as in Paper 1's check on the
+  reported fit and the JavaScript (`SAMPLER=sm-guard`). With `split_merge = 20`, each sweep is followed by 20
+  split-merge proposals (pairs from nearest neighbours `split_near = 0.9` of the time, `split_scans = 5`
+  launch scans). The split guard (`split_guard`, on by default once split-merge is on) keeps a split only if
+  both parts pass build promotion's signature test: each has `sig` (5) items in `hi` (0.75) of its
+  observations and at most `lo` (0.15) of the other's. A lineage with two builds, like Landfall, then stays
+  one lineage. Signature items leave out the items and parts weighted below 1 (`split_guard_drop`,
+  `split_guard_parts`); `split_guard = NULL` turns the guard off. Optional annealing (`anneal`,
+  `anneal_temp`). The fit gains `split_merge`, proposals tried, taken and refused by the guard. Golden tests
+  check the lineages and counts against the JavaScript. Fits without `split_merge` are unchanged.
+
 * `lineage_fit()` gains `group_start`, the name-grouping switch of Paper 1's model (`groupStart` in the
   JavaScript). On by default, as before: in each slice after the first, observations that share a label are
   placed together, as a group, in the carried cluster with the best joint marginal likelihood or in a new one.
