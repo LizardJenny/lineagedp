@@ -1,0 +1,922 @@
+#' Tune the settings of a fit on your own data
+#'
+#' Fits a model at many settings and scores each fit by criteria that need no ground truth, then
+#' recommends a configuration. It works for the lineages ([lineage_fit()]) and for the variants inside them
+#' ([lineage_variants()]), on any data the two functions take.
+#'
+#' @section Search:
+#' `space` says which settings to move and over what values. Each entry is named after an argument of the
+#' model (or one of the extra settings below) and is either a vector of values to try or a [tune_range()].
+#' With `search = "random"` (the default), `n` configurations are drawn at random from the whole space at
+#' once, so every setting moves together: a random joint search, which covers a space of many settings far
+#' better than a grid of the same size. A range is drawn uniformly (on the log scale if `log = TRUE`) and
+#' rounded to two significant figures; a vector of values is drawn from evenly. With `search = "grid"`,
+#' every combination is fitted, and a range contributes `grid_points` evenly spaced values. The model's
+#' current settings (its defaults, or the values given in `...`) are always fitted too, as configuration 0,
+#' so each score can be read as a change from them.
+#'
+#' `space = NULL` uses [tune_space()]: for lineages, `alpha` from 1 to 10, `carry` from 100 to 2000,
+#' `half_life` from 3.5 to 14 days and `beta` from 0.01 to 0.1, all on the log scale, plus `label_weight`
+#' from 0 to 2 when there are labels and `flux_carry` from 100 to 500 when there are `flux_dates`. These are
+#' the ranges of the sensitivity analysis of Paper 1. There, on decklists, `alpha`, `label_weight` and the
+#' item and part weights barely mattered; `carry`, `beta`, the half-life and the tempering mattered at the
+#' ends of their ranges. For variants: `evidence` from 0.2 to 0.6, `alpha` from 0.1 to 2, `carry` from 100
+#' to 2000, `base` from 10 to 200 and `min_size` of 3, 5, 8 or 10. `evidence`, the tempering of the
+#' variants pass, is the setting that decides how readily a lineage is cut into variants.
+#'
+#' Three extra settings can be tuned for lineages. `item_weight` gives every item named in `item_weights`
+#' that weight (for example the weight of lands), `part_weight` does the same for `part_weights` (for example
+#' the weight of the sideboard), and `evidence` multiplies every copy by a number, the tempering of the
+#' fit (1 by default; Paper 1 found values below 1 cost lineages).
+#'
+#' @section Criteria:
+#' Real data has no truth to score against, so the default criteria need none. Each is computed for every
+#' seed in `seeds` and averaged, and on each one higher is better.
+#'
+#' * `"heldout"`: the mean log predictive probability of a fixed share `holdout` of the observations, left
+#'   out of every fit (the same ones for every configuration). By default each is scored before its own
+#'   slice is fitted, a forecast one slice ahead (`heldout_type = "ahead"`). It rewards a model that
+#'   remembers each lineage's exact item mix, so on its own it favours a strong carry, little smoothing and
+#'   more, finer lineages. Log predictives are only comparable between fits that count copies the same
+#'   way, so it cannot be used when `item_weight`, `part_weight` or `evidence` is tuned. Lineages only.
+#' * `"stability"`: agreement between the fits at different seeds (adjusted Rand index between every pair
+#'   of seeds, averaged). A sampler that settles in the same lineages from any seed has found structure in
+#'   the data, not in one run. It rewards coarser fits, so it pulls the other way from `"heldout"`. For
+#'   variants it is the agreement within each lineage that either fit splits, weighted by size, and `NA`
+#'   for a configuration that splits nothing, since agreeing on no split says nothing.
+#' * `"halves"`: agreement of a fit to a random half of each slice's observations with the fit to all of
+#'   them, on the half (one half per seed). This is the half-sample check of Paper 1; it costs a second fit
+#'   per seed.
+#' * `"labels"`: agreement (adjusted Rand index) with `truth`, reference labels you trust, such as hand
+#'   labels of a sample. Labels passed as `label` also steer the fit, so scoring against them is circular;
+#'   use labels that were not given to the fit where you can.
+#' * A function: any scoring function of your own, given in a named list such as
+#'   `criteria = list("stability", spread = function(fit) ...)`. It is called with each fit (a
+#'   `lineage_fit` or `lineage_variants`) and must return one number, higher better.
+#'
+#' The default is `c("heldout", "stability")` for lineages and `"stability"` for variants, with
+#' `"labels"` added when `truth` is given. Every result also reports `lineages`, the number of lineages with
+#' 5 or more observations (for variants, `variants`: the variants of 5 or more in the lineages that are
+#' split), as a check on what a criterion is rewarding.
+#'
+#' @section The recommendation:
+#' With `select = "balanced"` (the default), the recommended configuration is the one, among those not
+#' beaten on every criterion at once (the Pareto front), with the best mean percentile rank over the
+#' criteria; ties go to the one closest to the current settings. Because `"heldout"` and `"stability"` pull
+#' in opposite directions, this picks a compromise rather than the extreme either prefers. With
+#' `select = "first"` it is the best on the first criterion, ties broken by the next. `select` can also be a
+#' function of the results table that returns a row number. Read the recommendation as a starting point:
+#' `summary()` shows which settings move the scores at all, and where a setting is flat, the current value
+#' is as good as any.
+#'
+#' @section Parallel fits:
+#' Every configuration and seed is a separate fit, and fits run in parallel. With `backend = "auto"`, the
+#' fits go through \pkg{future.apply} when a parallel `future::plan()` is set; otherwise `cores` above 1
+#' uses forked processes on Linux and macOS and a socket cluster on Windows. Each fit has its own seed and
+#' the configurations are drawn before any fit, so the results do not depend on the backend or the number
+#' of cores. Socket-cluster workers do not see your global variables, so a scoring function there must
+#' carry what it needs; the future backend finds globals itself.
+#'
+#' @param data A long data frame as for [lineage_fit()].
+#' @param date,label The dates and optional labels of the observations, as for [lineage_fit()]. For
+#'   variants, `date` can be left out when `fit` is a `lineage_fit`, and `label` is not used.
+#' @param ... Other arguments of the model, held fixed across configurations (for example `item_weights`,
+#'   `part_weights`, `flux_dates` or `sweeps`). A setting given here and also in `space` is tuned, and the
+#'   value given here is the one configuration 0 uses.
+#' @param model `"fit"` to tune [lineage_fit()], or `"variants"` to tune [lineage_variants()] inside the
+#'   lineages of `fit`.
+#' @param fit For `model = "variants"`: the `lineage_fit` (or data frame with `obs` and `lineage`) whose
+#'   lineages are split.
+#' @param space The settings to tune: a named list of value vectors and [tune_range()]s. `NULL` uses
+#'   [tune_space()].
+#' @param search `"random"` or `"grid"`; see the Search section.
+#' @param n Random search: number of configurations drawn (besides configuration 0).
+#' @param grid_points Grid search: values taken from each [tune_range()].
+#' @param criteria What to score each fit by: a character vector of `"heldout"`, `"stability"`, `"halves"`
+#'   and `"labels"`, or a named list that can also hold functions. `NULL` picks the defaults (see the
+#'   Criteria section).
+#' @param truth Optional reference labels for the `"labels"` criterion, laid out like `date`. `NA` and `""`
+#'   count as unknown.
+#' @param holdout For `"heldout"`: the share of observations held out (drawn with `seed`), or a logical vector
+#'   laid out like `date`.
+#' @param heldout_type `"ahead"` (scored before the observation's slice is fitted) or `"within"`.
+#' @param seeds Seeds of the sampler; every configuration is fitted with each. `"stability"` needs two or
+#'   more.
+#' @param select How to pick the recommended configuration: `"balanced"`, `"first"` or a function; see
+#'   the recommendation section.
+#' @param cores Fits run at once; see the Parallel fits section.
+#' @param backend `"auto"`, `"future"`, `"multicore"`, `"cluster"` or `"sequential"`.
+#' @param seed Seed for drawing the configurations, the held-out observations and the halves. The global
+#'   random number stream is left as it was.
+#' @param verbose Print a line saying how many fits will be run.
+#'
+#' @return An object of class `lineage_tune`, a list with:
+#' \describe{
+#'   \item{`results`}{One row per configuration: `config` (0 for the current settings), one column per tuned
+#'     setting, one per criterion, `lineages` (or `variants`), `pareto` (on the Pareto front), `score` (the mean percentile
+#'     rank used by `select = "balanced"`), `seconds` (summed over its fits) and `error` (the first error any
+#'     of its fits gave, if one failed).}
+#'   \item{`recommended`}{The arguments given in `...` with the recommended settings in place, a named list
+#'     ready for [do.call()] with the model (see the examples).}
+#'   \item{`best`}{The row of `results` recommended.}
+#'   \item{`criteria`, `space`, `model`, `search`, `seeds`, `select`}{The settings of the search.}
+#' }
+#'
+#' @seealso [tune_space()] and [tune_range()] to set up the search; [summary.lineage_tune()] and
+#'   [plot.lineage_tune()] to read the results.
+#'
+#' @examples
+#' sim <- simulate_lineages(weeks = 8, obs_per_week = 30, seed = 1)
+#' tuned <- lineage_tune(sim$data, sim$info$date, sim$info$label,
+#'                       item_weights = sim$item_weights, part_weights = sim$part_weights,
+#'                       n = 6, seeds = 1:2)
+#' tuned
+#' summary(tuned)
+#'
+#' # A grid over two settings, scored also against labels kept out of the fit:
+#' tuned <- lineage_tune(sim$data, sim$info$date,
+#'                       space = list(carry = c(100, 500, 2000), beta = tune_range(0.01, 0.1, log = TRUE)),
+#'                       search = "grid", truth = sim$info$lineage)
+#' tuned$recommended
+#'
+#' # Refit with the recommendation:
+#' fit <- do.call(lineage_fit, c(list(sim$data, sim$info$date), tuned$recommended))
+#' @export
+lineage_tune <- function(data,
+                         date = NULL,
+                         label = NULL,
+                         ...,
+                         model = c("fit", "variants"),
+                         fit = NULL,
+                         space = NULL,
+                         search = c("random", "grid"),
+                         n = 30,
+                         grid_points = 3,
+                         criteria = NULL,
+                         truth = NULL,
+                         holdout = 0.2,
+                         heldout_type = c("ahead", "within"),
+                         seeds = 1:2,
+                         select = c("balanced", "first"),
+                         cores = 1,
+                         backend = c("auto", "future", "multicore", "cluster", "sequential"),
+                         seed = 1,
+                         verbose = FALSE) {
+  model <- match.arg(model)
+  search <- match.arg(search)
+  heldout_type <- match.arg(heldout_type)
+  backend <- match.arg(backend)
+  if (!is.function(select)) select <- match.arg(select)
+  fixed <- list(...)
+  reserved <- c("data", "date", "label", "seed", "holdout", "fit", "cores")
+  if (any(names(fixed) %in% reserved)) {
+    stop("pass ", paste(intersect(names(fixed), reserved), collapse = ", "),
+         " as arguments of lineage_tune(), not in `...`", call. = FALSE)
+  }
+  if (length(fixed) > 0 && (is.null(names(fixed)) || any(names(fixed) == ""))) {
+    stop("arguments in `...` must be named", call. = FALSE)
+  }
+
+  stopifnot(is.data.frame(data), all(c("obs", "item", "count") %in% names(data)))
+  ids <- unique(as.character(data$obs))
+  if (!(is.numeric(seeds) && length(seeds) >= 1 && !anyNA(seeds))) stop("`seeds` must be numbers", call. = FALSE)
+  if (!(is.numeric(n) && length(n) == 1 && n >= 1)) stop("`n` must be 1 or more", call. = FALSE)
+  if (!(is.numeric(cores) && length(cores) == 1 && cores >= 1 && cores == floor(cores))) {
+    stop("`cores` must be a whole number, 1 or more", call. = FALSE)
+  }
+
+  # ---- The model and its fixed arguments -----------------------------------------------------------
+  if (model == "fit") {
+    target <- lineage_fit
+    if (is.null(date)) stop("`date` is needed to fit lineages", call. = FALSE)
+    dates <- stats::setNames(as.Date(per_obs(date, ids, "date")), ids)
+    labs <- if (is.null(label)) NULL else stats::setNames(per_obs(label, ids, "label"), ids)
+  } else {
+    target <- lineage_variants
+    if (is.null(fit)) stop("`model = \"variants\"` needs the `fit` whose lineages are split", call. = FALSE)
+    lin <- lineage_table(fit)
+    known <- if (inherits(fit, "lineage_fit")) fit$obs else fit
+    dates <- if (!is.null(date)) {
+      as.Date(per_obs(date, ids, "date"))
+    } else if ("date" %in% names(known)) {
+      as.Date(known$date[match(ids, as.character(known$obs))])
+    } else {
+      rep(as.Date(NA), length(ids))
+    }
+    dates <- stats::setNames(dates, ids)
+    fit_df <- data.frame(obs = ids, lineage = lin$lineage[match(ids, lin$obs)], date = dates,
+                         stringsAsFactors = FALSE)
+    labs <- NULL
+  }
+
+  # ---- The space and the criteria ------------------------------------------------------------------
+  if (is.null(space)) {
+    space <- tune_space(model, labels = !is.null(labs), flux = !is.null(fixed$flux_dates))
+  }
+  space <- check_space(space, target, model, fixed)
+  if (length(space) == 0) stop("`space` has no settings to tune", call. = FALSE)
+
+  if (is.null(criteria)) {
+    criteria <- if (model == "fit") c("heldout", "stability") else "stability"
+    if (!is.null(truth)) criteria <- c(criteria, "labels")
+    if (length(seeds) < 2) criteria <- setdiff(criteria, "stability")
+    if (length(criteria) == 0) criteria <- "halves"
+  }
+  criteria <- check_criteria(criteria, model, seeds, truth, space)
+
+  if (!is.null(truth)) {
+    truth <- as.character(per_obs(truth, ids, "truth"))
+    truth[!is.na(truth) & trimws(truth) == ""] <- NA
+    names(truth) <- ids
+  }
+
+  # ---- Held-out observations and halves: drawn once, shared by every configuration -----------------
+  held <- NULL
+  if ("heldout" %in% criteria) {
+    if (is.logical(holdout)) {
+      held <- as.logical(per_obs(holdout, ids, "holdout"))
+      if (anyNA(held)) stop("`holdout` must be TRUE or FALSE for every observation", call. = FALSE)
+    } else {
+      if (!(is.numeric(holdout) && length(holdout) == 1 && holdout > 0 && holdout < 1)) {
+        stop("`holdout` must be a share between 0 and 1, or a logical vector", call. = FALSE)
+      }
+      held <- with_seed(seed, seq_along(ids) %in% sample.int(length(ids), round(holdout * length(ids))))
+    }
+    if (!any(held)) stop("no observation is held out", call. = FALSE)
+  }
+  halves <- NULL
+  if ("halves" %in% criteria) {
+    slice_days <- if (is.null(fixed$slice_days)) 7 else fixed$slice_days
+    stratum <- if (anyNA(dates)) rep(1, length(ids)) else floor(as.numeric(dates - min(dates)) / slice_days)
+    pool <- if (is.null(held)) rep(TRUE, length(ids)) else !held
+    halves <- lapply(seq_along(seeds), function(k) {
+      with_seed(seed + k, {
+        pick <- logical(length(ids))
+        for (s in split(which(pool), stratum[pool])) {
+          take <- if (length(s) == 1) s[stats::runif(1) < 0.5] else sample(s, round(length(s) / 2))
+          pick[take] <- TRUE
+        }
+        ids[pick]
+      })
+    })
+  }
+
+  # ---- Configurations -------------------------------------------------------------------------------
+  baseline <- baseline_config(space, target, fixed, model)
+  configs <- if (search == "grid") {
+    grid_configs(space, grid_points)
+  } else {
+    with_seed(seed, random_configs(space, n))
+  }
+  configs <- rbind(baseline, configs)
+  configs <- configs[!duplicated(configs), , drop = FALSE]
+  configs <- cbind(config = seq_len(nrow(configs)) - 1L, configs)
+  rownames(configs) <- NULL
+
+  # ---- One job per configuration, seed and role ----------------------------------------------------
+  roles <- c("main", if ("halves" %in% criteria) "half")
+  jobs <- expand.grid(role = roles, seed_index = seq_along(seeds), config = configs$config,
+                      stringsAsFactors = FALSE)
+  jobs <- jobs[, c("config", "seed_index", "role")]
+  if (verbose) {
+    message(nrow(configs), " configurations x ", length(seeds), " seeds: ", nrow(jobs), " fits")
+  }
+
+  custom <- Filter(is.function, criteria)
+  heldout_wanted <- "heldout" %in% criteria
+  min_size_report <- 5
+
+  run_one <- function(j) {
+    job <- jobs[j, ]
+    config <- as.list(configs[configs$config == job$config, names(space), drop = FALSE])
+    s <- seeds[job$seed_index]
+    started <- proc.time()[["elapsed"]]
+    out <- tryCatch({
+      if (model == "fit") {
+        keep_ids <- if (job$role == "half") halves[[job$seed_index]] else ids
+        rows <- if (job$role == "half") as.character(data$obs) %in% keep_ids else rep(TRUE, nrow(data))
+        args <- fit_args(config, fixed, data[rows, , drop = FALSE])
+        args$date <- dates[keep_ids]
+        if (!is.null(labs)) args$label <- labs[keep_ids]
+        if (heldout_wanted && job$role == "main") args$holdout <- stats::setNames(held, ids)
+        args$seed <- s
+        f <- do.call(lineage_fit, args)
+        part <- stats::setNames(f$obs$lineage, f$obs$obs)
+        sizes <- table(part)
+        list(
+          partition = part,
+          heldout = if (!is.null(f$heldout)) mean(f$heldout[[heldout_type]]) else NA_real_,
+          lineages = sum(sizes >= min_size_report),
+          custom = vapply(custom, function(g) as.numeric(g(f))[1], numeric(1))
+        )
+      } else {
+        keep_ids <- if (job$role == "half") halves[[job$seed_index]] else ids
+        rows <- as.character(data$obs) %in% keep_ids
+        args <- fit_args(config, fixed, data[rows, , drop = FALSE], tempering = FALSE)
+        args$fit <- fit_df[fit_df$obs %in% keep_ids, , drop = FALSE]
+        if (!is.null(date)) args$date <- dates[keep_ids]
+        args$seed <- s
+        v <- do.call(lineage_variants, args)
+        part <- stats::setNames(ifelse(is.na(v$obs$lineage), NA, paste(v$obs$lineage, v$obs$variant)), v$obs$obs)
+        split_lineages <- v$variants$lineage[v$variants$variant > 1]
+        big <- v$variants[v$variants$lineage %in% split_lineages & v$variants$n >= min_size_report, ]
+        list(
+          partition = part,
+          lineage = stats::setNames(v$obs$lineage, v$obs$obs),
+          heldout = NA_real_,
+          lineages = nrow(big),
+          custom = vapply(custom, function(g) as.numeric(g(v))[1], numeric(1))
+        )
+      }
+    }, error = function(e) list(error = conditionMessage(e)))
+    out$seconds <- proc.time()[["elapsed"]] - started
+    out
+  }
+
+  fits <- run_jobs(seq_len(nrow(jobs)), run_one, cores, backend)
+  fits <- lapply(fits, function(x) {
+    if (is.list(x) && !is.null(x$seconds)) x else list(error = "the worker running this fit failed", seconds = 0)
+  })
+
+  # ---- Score each configuration --------------------------------------------------------------------
+  crit_names <- names(criteria)
+  scores <- matrix(NA_real_, nrow(configs), length(criteria), dimnames = list(NULL, crit_names))
+  n_lineages <- rep(NA_real_, nrow(configs))
+  seconds <- numeric(nrow(configs))
+  errors <- rep(NA_character_, nrow(configs))
+
+  for (r in seq_len(nrow(configs))) {
+    mine <- which(jobs$config == configs$config[r])
+    seconds[r] <- sum(vapply(fits[mine], function(x) x$seconds, numeric(1)))
+    failed <- Filter(function(x) !is.null(x$error), fits[mine])
+    if (length(failed) > 0) {
+      errors[r] <- failed[[1]]$error
+      next
+    }
+    main <- fits[mine[jobs$role[mine] == "main"]]
+    half <- fits[mine[jobs$role[mine] == "half"]]
+    n_lineages[r] <- mean(vapply(main, function(x) x$lineages, numeric(1)))
+
+    for (k in seq_along(criteria)) {
+      crit <- criteria[[k]]
+      scores[r, k] <- if (is.function(crit)) {
+        mean(vapply(main, function(x) x$custom[[crit_names[k]]], numeric(1)))
+      } else if (crit == "heldout") {
+        mean(vapply(main, function(x) x$heldout, numeric(1)))
+      } else if (crit == "labels") {
+        mean(vapply(main, function(x) adjusted_rand(x$partition, truth[names(x$partition)]), numeric(1)))
+      } else if (crit == "stability") {
+        pairs <- utils::combn(length(main), 2)
+        mean(apply(pairs, 2, function(p) agreement(main[[p[1]]], main[[p[2]]], model)))
+      } else if (crit == "halves") {
+        mean(vapply(seq_along(main), function(k2) agreement(main[[k2]], half[[k2]], model), numeric(1)),
+             na.rm = model == "variants")
+      }
+    }
+  }
+  scores[is.nan(scores)] <- NA_real_
+  if (all(!is.na(errors))) {
+    stop("every fit failed; the first error was: ", errors[1], call. = FALSE)
+  }
+  if (any(!is.na(errors))) {
+    warning(sum(!is.na(errors)), " of ", nrow(configs), " configurations failed; see `error` in the results",
+            call. = FALSE)
+  }
+
+  results <- cbind(configs, as.data.frame(scores))
+  results[[count_name(model)]] <- n_lineages
+  results$pareto <- pareto_front(scores)
+  results$score <- rank_score(scores)
+  results$seconds <- seconds
+  results$error <- errors
+
+  best <- pick_best(results, scores, select, space, configs[1, , drop = FALSE])
+  recommended <- recommended_args(as.list(results[best, names(space), drop = FALSE]), fixed, model)
+
+  structure(
+    list(
+      results = results,
+      recommended = recommended,
+      best = best,
+      criteria = criteria,
+      space = space,
+      model = model,
+      search = search,
+      seeds = seeds,
+      select = select,
+      fixed = fixed
+    ),
+    class = "lineage_tune"
+  )
+}
+
+#' Ranges and default search spaces for lineage_tune()
+#'
+#' `tune_range()` marks a setting to be drawn from a continuous range. `tune_space()` gives the default
+#' space of [lineage_tune()], taken from the sensitivity analysis of Paper 1; edit it to add or drop
+#' settings.
+#'
+#' @param lower,upper The ends of the range.
+#' @param log Draw on the log scale (for settings that act multiplicatively, such as a carry strength).
+#' @param integer Round draws to whole numbers.
+#' @param model `"fit"` for [lineage_fit()] or `"variants"` for [lineage_variants()].
+#' @param labels Include `label_weight` (lineages only; set it when the fit has labels).
+#' @param flux Include `flux_carry` (lineages only; set it when the fit has `flux_dates`).
+#'
+#' @return `tune_range()`: an object of class `tune_range`. `tune_space()`: a named list of them.
+#'
+#' @examples
+#' tune_space()
+#' space <- tune_space(labels = FALSE)
+#' space$half_life <- NULL             # keep the half-life fixed
+#' space$merge <- c(FALSE, TRUE)       # and try merges on and off
+#' names(space)
+#' @export
+tune_range <- function(lower, upper, log = FALSE, integer = FALSE) {
+  if (!(is.numeric(lower) && is.numeric(upper) && length(lower) == 1 && length(upper) == 1 &&
+        is.finite(lower) && is.finite(upper) && lower <= upper)) {
+    stop("a range needs two numbers, `lower` no more than `upper`", call. = FALSE)
+  }
+  if (log && lower <= 0) stop("a log range needs a positive `lower`", call. = FALSE)
+  structure(list(lower = lower, upper = upper, log = isTRUE(log), integer = isTRUE(integer)),
+            class = "tune_range")
+}
+
+#' @export
+print.tune_range <- function(x, ...) {
+  cat("<range ", format(x$lower), " to ", format(x$upper), if (x$log) ", log scale",
+      if (x$integer) ", whole numbers", ">\n", sep = "")
+  invisible(x)
+}
+
+#' @rdname tune_range
+#' @export
+tune_space <- function(model = c("fit", "variants"), labels = TRUE, flux = FALSE) {
+  model <- match.arg(model)
+  if (model == "fit") {
+    space <- list(
+      alpha = tune_range(1, 10, log = TRUE),
+      carry = tune_range(100, 2000, log = TRUE),
+      half_life = tune_range(3.5, 14, log = TRUE),
+      beta = tune_range(0.01, 0.1, log = TRUE)
+    )
+    if (labels) space$label_weight <- tune_range(0, 2)
+    if (flux) space$flux_carry <- tune_range(100, 500, log = TRUE)
+  } else {
+    space <- list(
+      evidence = tune_range(0.2, 0.6),
+      alpha = tune_range(0.1, 2, log = TRUE),
+      carry = tune_range(100, 2000, log = TRUE),
+      base = tune_range(10, 200, log = TRUE),
+      min_size = c(3, 5, 8, 10)
+    )
+  }
+  space
+}
+
+# ---- Methods ---------------------------------------------------------------------------------------
+
+#' @export
+print.lineage_tune <- function(x, ...) {
+  r <- x$results
+  ok <- is.na(r$error)
+  what <- if (x$model == "fit") "lineage_fit()" else "lineage_variants()"
+  cat("Tuning ", what, ": ", nrow(r) - 1, " configurations (", x$search, " search) and the current settings, ",
+      length(x$seeds), " seed", if (length(x$seeds) > 1) "s", " each\n", sep = "")
+  cat("  criteria:", paste(names(x$criteria), collapse = ", "), "(higher is better)\n")
+  if (any(!ok)) cat("  ", sum(!ok), " configurations failed\n", sep = "")
+  show <- unique(c(1, x$best))
+  tab <- r[show, c(names(x$space), names(x$criteria), count_name(x$model)), drop = FALSE]
+  rownames(tab) <- c("current", "recommended")[seq_along(show)]
+  if (length(show) == 1) rownames(tab) <- "current (recommended)"
+  print(format_table(tab), right = TRUE)
+  invisible(x)
+}
+
+#' Summarise and plot a tuning run
+#'
+#' `summary()` lists the best configurations and, for each setting and criterion, how much the criterion
+#' moves across the setting's range: the spread of its mean between the lowest, middle and highest third of
+#' the values tried (or between the values, for a setting with a few values), and the rank correlation.
+#' Settings with a small spread are flat: any value in the range does about as well. `plot()` draws each
+#' setting against a criterion (`type = "settings"`), or the first two criteria against each other
+#' (`type = "criteria"`), with the Pareto front joined up.
+#'
+#' @param object,x A `lineage_tune` from [lineage_tune()].
+#' @param top Number of configurations to list, best `score` first.
+#' @param type `"settings"` or `"criteria"`.
+#' @param criterion For `type = "settings"`: the criterion on the vertical axis (a name or number).
+#' @param ... Passed on to [graphics::plot()].
+#'
+#' @return `summary()`: an object of class `summary.lineage_tune`, a list with `top` (the best
+#'   configurations), `effects` (one row per setting and criterion: `setting`, `criterion`, `spread` and
+#'   `rho`) and `recommended`. `plot()`: `x`, invisibly.
+#'
+#' @examples
+#' sim <- simulate_lineages(weeks = 8, obs_per_week = 30, seed = 1)
+#' tuned <- lineage_tune(sim$data, sim$info$date, sim$info$label, n = 8)
+#' summary(tuned)
+#' plot(tuned)
+#' plot(tuned, type = "criteria")
+#' @export
+summary.lineage_tune <- function(object, top = 5, ...) {
+  r <- object$results[is.na(object$results$error), , drop = FALSE]
+  crit <- names(object$criteria)
+  ordered <- r[order(-r$score, r$config), , drop = FALSE]
+  top_rows <- utils::head(ordered[, c("config", names(object$space), crit, count_name(object$model), "pareto",
+                                      "score")], top)
+
+  effects <- do.call(rbind, lapply(names(object$space), function(s) {
+    do.call(rbind, lapply(crit, function(k) {
+      e <- setting_effect(r[[s]], r[[k]])
+      data.frame(setting = s, criterion = k, spread = e[["spread"]], rho = e[["rho"]], stringsAsFactors = FALSE)
+    }))
+  }))
+  first <- effects$criterion == crit[1]
+  order_by <- stats::setNames(effects$spread[first], effects$setting[first])
+  effects <- effects[order(-order_by[effects$setting], match(effects$criterion, crit)), ]
+  rownames(effects) <- NULL
+
+  structure(list(top = top_rows, effects = effects, recommended = object$recommended,
+                 criteria = crit, n = nrow(r)),
+            class = "summary.lineage_tune")
+}
+
+#' @export
+print.summary.lineage_tune <- function(x, ...) {
+  cat("Best ", nrow(x$top), " of ", x$n, " configurations (by mean percentile rank over ",
+      paste(x$criteria, collapse = ", "), "):\n", sep = "")
+  print(format_table(x$top), row.names = FALSE, right = TRUE)
+  cat("\nHow much each criterion moves across each setting's range (spread of the mean between thirds;\n",
+      "rho: rank correlation). Biggest effect on ", x$criteria[1], " first:\n", sep = "")
+  e <- x$effects
+  e$rho <- round(e$rho, 2)
+  print(e, row.names = FALSE, right = TRUE, digits = 3)
+  cat("\nRecommended:\n")
+  rec <- x$recommended
+  shown <- vapply(rec, show_value, character(1))
+  cat(paste0("  ", names(rec), " = ", shown, collapse = "\n"), "\n")
+  invisible(x)
+}
+
+#' @rdname summary.lineage_tune
+#' @export
+plot.lineage_tune <- function(x, type = c("settings", "criteria"), criterion = 1, ...) {
+  type <- match.arg(type)
+  r <- x$results[is.na(x$results$error), , drop = FALSE]
+  crit <- names(x$criteria)
+  best <- r$config == x$results$config[x$best]
+  current <- r$config == 0
+  col <- ifelse(best, "#C0392B", ifelse(r$pareto, "grey20", "grey60"))
+  pch <- ifelse(current, 1, 16)
+  cex <- ifelse(best | current, 1.8, 1.2)
+
+  if (type == "criteria") {
+    if (length(crit) < 2) stop("`type = \"criteria\"` needs two or more criteria", call. = FALSE)
+    a <- r[[crit[1]]]
+    b <- r[[crit[2]]]
+    graphics::plot(a, b, col = col, pch = pch, cex = cex, xlab = crit[1], ylab = crit[2], ...)
+    front <- which(r$pareto & !is.na(a) & !is.na(b))
+    front <- front[order(a[front])]
+    graphics::lines(a[front], b[front], col = "grey20", lty = 2)
+    graphics::legend("bottomleft", c("recommended", "current settings", "Pareto front", "other"),
+                     col = c("#C0392B", "grey20", "grey20", "grey60"), pch = c(16, 1, 16, 16), bty = "n",
+                     cex = 0.8)
+    return(invisible(x))
+  }
+
+  if (is.numeric(criterion)) criterion <- crit[criterion]
+  if (!(criterion %in% crit)) stop("`criterion` must be one of ", paste(crit, collapse = ", "), call. = FALSE)
+  settings <- names(x$space)
+  k <- length(settings)
+  cols <- ceiling(sqrt(k))
+  old <- graphics::par(mfrow = c(ceiling(k / cols), cols), mar = c(4, 4, 1, 1))
+  on.exit(graphics::par(old))
+  for (s in settings) {
+    v <- r[[s]]
+    is_range <- inherits(x$space[[s]], "tune_range")
+    log_axis <- if (is_range && x$space[[s]]$log) "x" else ""
+    if (!is.numeric(v)) v <- factor(v)
+    graphics::plot(as.numeric(v), r[[criterion]], col = col, pch = pch, cex = cex, log = log_axis,
+                   xlab = s, ylab = criterion, xaxt = if (is.factor(v)) "n" else "s", ...)
+    if (is.factor(v)) graphics::axis(1, at = seq_along(levels(v)), labels = levels(v))
+  }
+  invisible(x)
+}
+
+# ---- Helpers ---------------------------------------------------------------------------------------
+
+# Run code with a seed, leaving the global random number stream as it was.
+with_seed <- function(seed, code) {
+  had <- exists(".Random.seed", envir = globalenv(), inherits = FALSE)
+  if (had) old <- get(".Random.seed", envir = globalenv(), inherits = FALSE)
+  on.exit(if (had) assign(".Random.seed", old, envir = globalenv()) else
+    rm(list = ".Random.seed", envir = globalenv()))
+  set.seed(seed)
+  code
+}
+
+# The results column counting groups of 5 or more observations.
+count_name <- function(model) if (model == "fit") "lineages" else "variants"
+
+pseudo_settings <- function(model) if (model == "fit") c("item_weight", "part_weight", "evidence") else character(0)
+
+check_space <- function(space, target, model, fixed) {
+  if (!is.list(space) || inherits(space, "tune_range") || (length(space) > 0 && is.null(names(space)))) {
+    stop("`space` must be a named list of value vectors and tune_range()s", call. = FALSE)
+  }
+  allowed <- setdiff(c(names(formals(target)), pseudo_settings(model)),
+                     c("data", "date", "label", "seed", "holdout", "fit", "cores", "..."))
+  unknown <- setdiff(names(space), allowed)
+  if (length(unknown) > 0) {
+    stop("can't tune ", paste(unknown, collapse = ", "), ": not a setting of ",
+         if (model == "fit") "lineage_fit()" else "lineage_variants()", call. = FALSE)
+  }
+  for (s in names(space)) {
+    v <- space[[s]]
+    if (!(inherits(v, "tune_range") || (is.atomic(v) && length(v) >= 1 && !anyNA(v)))) {
+      stop("`space$", s, "` must be a vector of values or a tune_range()", call. = FALSE)
+    }
+  }
+  if ("item_weight" %in% names(space) && is.null(fixed$item_weights)) {
+    stop("tuning `item_weight` needs `item_weights` naming the items it applies to", call. = FALSE)
+  }
+  if ("part_weight" %in% names(space) && is.null(fixed$part_weights)) {
+    stop("tuning `part_weight` needs `part_weights` naming the parts it applies to", call. = FALSE)
+  }
+  space
+}
+
+check_criteria <- function(criteria, model, seeds, truth, space) {
+  if (is.character(criteria)) criteria <- as.list(criteria)
+  if (!is.list(criteria) || length(criteria) == 0) {
+    stop("`criteria` must be a character vector or a list", call. = FALSE)
+  }
+  nm <- names(criteria)
+  if (is.null(nm)) nm <- rep("", length(criteria))
+  builtin <- c("heldout", "stability", "halves", "labels")
+  for (k in seq_along(criteria)) {
+    crit <- criteria[[k]]
+    if (is.function(crit)) {
+      if (nm[k] == "") stop("scoring functions in `criteria` need names", call. = FALSE)
+    } else if (is.character(crit) && length(crit) == 1 && crit %in% builtin) {
+      nm[k] <- if (nm[k] == "") crit else nm[k]
+    } else {
+      stop("each criterion must be one of ", paste0("\"", builtin, "\"", collapse = ", "), " or a function",
+           call. = FALSE)
+    }
+  }
+  if (anyDuplicated(nm)) stop("criteria need different names", call. = FALSE)
+  if (any(nm %in% c("config", "lineages", "variants", "pareto", "score", "seconds", "error", names(space)))) {
+    stop("a criterion can't share its name with a setting or a results column", call. = FALSE)
+  }
+  names(criteria) <- nm
+  kinds <- vapply(criteria, function(x) if (is.function(x)) "" else x, character(1))
+  if ("heldout" %in% kinds && model == "variants") {
+    stop("`\"heldout\"` is for lineages only; lineage_variants() has no held-out score", call. = FALSE)
+  }
+  if ("heldout" %in% kinds && any(c("item_weight", "part_weight", "evidence") %in% names(space))) {
+    stop("`\"heldout\"` can't compare fits that weight copies differently; drop it from `criteria` to ",
+         "tune item_weight, part_weight or evidence", call. = FALSE)
+  }
+  if ("stability" %in% kinds && length(seeds) < 2) stop("`\"stability\"` needs two or more `seeds`", call. = FALSE)
+  if ("labels" %in% kinds && is.null(truth)) stop("`\"labels\"` needs `truth`", call. = FALSE)
+  criteria
+}
+
+# The current value of each tuned setting: from `...`, else the model's default.
+baseline_config <- function(space, target, fixed, model) {
+  defaults <- formals(target)
+  out <- lapply(names(space), function(s) {
+    if (!is.null(fixed[[s]])) return(fixed[[s]])
+    if (s == "evidence" && model == "fit") return(1)
+    if (s == "item_weight" || s == "part_weight") {
+      w <- unique(fixed[[if (s == "item_weight") "item_weights" else "part_weights"]])
+      return(if (length(w) == 1) w else NA_real_)
+    }
+    d <- defaults[[s]]
+    if (is.call(d)) d <- eval(d)
+    if (is.null(d) && model == "variants") {
+      temporal <- is.null(fixed$method) || fixed$method[1] == "temporal"
+      d <- switch(s, carry = if (temporal) 500 else 50, evidence = if (temporal) 0.35 else 0.25, NA)
+    }
+    if (length(d) > 1) d <- d[1]  # a choice like method = c("temporal", "pooled")
+    if (is.null(d)) NA else d
+  })
+  names(out) <- names(space)
+  as.data.frame(out, stringsAsFactors = FALSE)
+}
+
+draw_one <- function(v, k) {
+  if (!inherits(v, "tune_range")) return(v[sample.int(length(v), k, replace = TRUE)])
+  x <- if (v$log) exp(stats::runif(k, log(v$lower), log(v$upper))) else stats::runif(k, v$lower, v$upper)
+  if (v$integer) round(x) else signif(x, 2)
+}
+
+random_configs <- function(space, n) {
+  out <- lapply(space, draw_one, k = n)
+  as.data.frame(out, stringsAsFactors = FALSE)
+}
+
+grid_configs <- function(space, points) {
+  values <- lapply(space, function(v) {
+    if (!inherits(v, "tune_range")) return(v)
+    x <- if (v$log) exp(seq(log(v$lower), log(v$upper), length.out = points)) else
+      seq(v$lower, v$upper, length.out = points)
+    unique(if (v$integer) round(x) else signif(x, 2))
+  })
+  expand.grid(values, stringsAsFactors = FALSE, KEEP.OUT.ATTRS = FALSE)
+}
+
+# The arguments of one fit: the fixed ones, the configuration's settings, and the extra settings turned
+# into weights.
+fit_args <- function(config, fixed, data, tempering = TRUE) {
+  config <- config[!vapply(config, function(v) length(v) == 1 && is.na(v), logical(1))]
+  args <- utils::modifyList(fixed, config[setdiff(names(config), c("item_weight", "part_weight", "evidence"))])
+  if (!is.null(config$item_weight)) args$item_weights[] <- config$item_weight
+  if (!is.null(config$part_weight)) args$part_weights[] <- config$part_weight
+  if (tempering && !is.null(config$evidence)) {
+    # Tempering multiplies every copy. Scaling the counts does that without touching the weights, which
+    # also say what the split guard reads.
+    data$count <- as.numeric(data$count) * config$evidence
+  } else if (!tempering && !is.null(config$evidence)) {
+    args$evidence <- config$evidence
+  }
+  args$data <- data
+  args
+}
+
+# The recommended settings as model arguments.
+recommended_args <- function(rec, fixed, model) {
+  rec <- rec[!vapply(rec, function(v) length(v) == 1 && is.na(v), logical(1))]
+  if (model == "fit") {
+    if (!is.null(rec$item_weight)) {
+      fixed$item_weights[] <- rec$item_weight
+      rec$item_weight <- NULL
+    }
+    if (!is.null(rec$part_weight)) {
+      fixed$part_weights[] <- rec$part_weight
+      rec$part_weight <- NULL
+    }
+    if (!is.null(rec$evidence)) {
+      if (rec$evidence != 1) {
+        warning("the recommended `evidence` is ", rec$evidence, "; lineage_fit() has no such argument, so ",
+                "multiply `count` in the data by it before refitting", call. = FALSE)
+      }
+      rec$evidence <- NULL
+    }
+  }
+  utils::modifyList(fixed, rec)
+}
+
+# Agreement of two fits' partitions on the observations both fitted. For variants: within each lineage
+# that either fit splits, weighted by its size; NA if neither splits any.
+agreement <- function(a, b, model) {
+  shared <- intersect(names(a$partition)[!is.na(a$partition)], names(b$partition)[!is.na(b$partition)])
+  if (model == "fit") return(adjusted_rand(a$partition[shared], b$partition[shared]))
+
+  lin <- a$lineage[shared]
+  split_a <- tapply(a$partition[shared], lin, function(p) length(unique(p)) > 1)
+  split_b <- tapply(b$partition[shared], lin, function(p) length(unique(p)) > 1)
+  either <- names(split_a)[split_a | split_b[names(split_a)]]
+  if (length(either) == 0) return(NA_real_)
+  per <- vapply(either, function(l) {
+    o <- shared[lin == l]
+    adjusted_rand(a$partition[o], b$partition[o])
+  }, numeric(1))
+  size <- vapply(either, function(l) sum(lin == l), numeric(1))
+  sum(per * size) / sum(size)
+}
+
+# Rows not beaten on every criterion at once (higher is better). Rows with a missing score are left out.
+pareto_front <- function(scores) {
+  ok <- stats::complete.cases(scores)
+  front <- rep(FALSE, nrow(scores))
+  for (i in which(ok)) {
+    beaten <- FALSE
+    for (j in which(ok)) {
+      if (j != i && all(scores[j, ] >= scores[i, ]) && any(scores[j, ] > scores[i, ])) {
+        beaten <- TRUE
+        break
+      }
+    }
+    front[i] <- !beaten
+  }
+  front
+}
+
+# Mean percentile rank over the criteria (0 the worst on all, 1 the best on all). NA with any score missing.
+rank_score <- function(scores) {
+  ranks <- apply(scores, 2, function(s) {
+    r <- rank(s, na.last = "keep", ties.method = "average")
+    k <- sum(!is.na(s))
+    if (k <= 1) ifelse(is.na(s), NA, 1) else (r - 1) / (k - 1)
+  })
+  ranks <- matrix(ranks, nrow = nrow(scores))
+  rowMeans(ranks)
+}
+
+# Distance of each configuration from the current settings, to break ties: log ratio for positive numbers.
+distance_from <- function(results, baseline, settings) {
+  d <- numeric(nrow(results))
+  for (s in settings) {
+    v <- results[[s]]
+    b <- baseline[[s]]
+    if (is.na(b)) next
+    d <- d + if (is.numeric(v) && all(v > 0) && b > 0) abs(log(v / b)) else
+      if (is.numeric(v)) abs(v - b) / max(1e-12, diff(range(v))) else as.numeric(v != b)
+  }
+  d
+}
+
+pick_best <- function(results, scores, select, space, baseline) {
+  ok <- is.na(results$error) & stats::complete.cases(scores)
+  if (!any(ok)) {
+    ok <- is.na(results$error)
+    warning("no configuration has every criterion; recommending by those it has", call. = FALSE)
+  }
+  if (is.function(select)) {
+    best <- select(results)
+    if (!(is.numeric(best) && length(best) == 1 && best >= 1 && best <= nrow(results))) {
+      stop("`select` must return one row number of the results", call. = FALSE)
+    }
+    return(as.integer(best))
+  }
+  dist <- distance_from(results, baseline, names(space))
+  if (select == "balanced") {
+    cand <- which(ok & results$pareto)
+    if (length(cand) == 0) cand <- which(ok)
+    s <- results$score[cand]
+    s[is.na(s)] <- -Inf
+    cand <- cand[order(-s, dist[cand])]
+    return(cand[1])
+  }
+  cand <- which(ok)
+  keys <- c(lapply(seq_len(ncol(scores)), function(k) -scores[cand, k]), list(dist[cand]))
+  cand[do.call(order, keys)][1]
+}
+
+# How much a criterion moves across a setting: spread of its mean between thirds of the values (or between
+# the values, when there are 3 or fewer), and Spearman's rho for numbers.
+setting_effect <- function(v, y) {
+  ok <- !is.na(y) & !is.na(v)
+  v <- v[ok]
+  y <- y[ok]
+  if (length(y) < 2 || length(unique(v)) < 2) return(c(spread = 0, rho = NA_real_))
+  if (is.numeric(v) && length(unique(v)) > 3) {
+    bins <- cut(rank(v, ties.method = "first"), 3, labels = FALSE)
+  } else {
+    bins <- as.character(v)
+  }
+  means <- tapply(y, bins, mean)
+  rho <- if (is.numeric(v) && stats::sd(y) > 0) suppressWarnings(stats::cor(v, y, method = "spearman")) else NA_real_
+  c(spread = diff(range(means)), rho = rho)
+}
+
+show_value <- function(v) {
+  if (!is.atomic(v)) return(paste0("<", class(v)[1], ">"))
+  if (is.null(names(v))) return(paste(format(v), collapse = ", "))
+  shown <- paste0(names(v), " = ", format(v))
+  if (length(v) > 3) shown <- c(shown[1:3], paste("...", length(v) - 3, "more"))
+  paste0("c(", paste(shown, collapse = ", "), ")")
+}
+
+format_table <- function(tab) {
+  for (k in names(tab)) {
+    if (is.numeric(tab[[k]])) tab[[k]] <- signif(tab[[k]], 4)
+  }
+  tab
+}
+
+# Run fn over xs: through future.apply when a parallel plan is set, else forked or socket workers.
+run_jobs <- function(xs, fn, cores, backend) {
+  if (backend == "auto") {
+    backend <- if (requireNamespace("future.apply", quietly = TRUE) && requireNamespace("future", quietly = TRUE) &&
+                   future::nbrOfWorkers() > 1) {
+      "future"
+    } else if (cores > 1) {
+      if (.Platform$OS.type == "unix") "multicore" else "cluster"
+    } else {
+      "sequential"
+    }
+  }
+  switch(backend,
+    sequential = lapply(xs, fn),
+    multicore = {
+      if (.Platform$OS.type != "unix") stop("`backend = \"multicore\"` needs Linux or macOS", call. = FALSE)
+      parallel::mclapply(xs, fn, mc.cores = cores, mc.preschedule = FALSE)
+    },
+    cluster = {
+      cl <- parallel::makePSOCKcluster(cores)
+      on.exit(parallel::stopCluster(cl))
+      parallel::clusterEvalQ(cl, library(lineagedp))
+      parallel::parLapplyLB(cl, xs, fn)
+    },
+    future = {
+      if (!requireNamespace("future.apply", quietly = TRUE)) {
+        stop("`backend = \"future\"` needs the future.apply package", call. = FALSE)
+      }
+      future.apply::future_lapply(xs, fn, future.seed = TRUE)
+    }
+  )
+}
