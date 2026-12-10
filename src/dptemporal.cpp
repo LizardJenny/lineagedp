@@ -106,7 +106,8 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
                      IntegerVector sig_obs = IntegerVector(), IntegerVector sig_item = IntegerVector(),
                      int guard = 0, int guard_sig = 5, double guard_hi = 0.75, double guard_lo = 0.15,
                      int anneal = 0, double temp0 = 1,
-                     int group_start = 1) {
+                     int group_start = 1,
+                     IntegerVector lab_ptr = IntegerVector(), IntegerVector lab_idx = IntegerVector()) {
   // ---- Tokenise ------------------------------------------------------------------------------------
   int V = 0;
   std::vector<Obs> obs = tokenise(row_obs, row_key, row_x, n, V);
@@ -157,6 +158,33 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
 
   // A new cluster has no label counts, so every label is equally likely under it.
   const double lab_new = L ? std::log(1.0 / L) : 0;
+
+  // Each observation's names (a bag of distinct label indices). Without lab_ptr every observation has its
+  // one label y[i], or none. y[i] is the first name of the bag: it decides the label-guided start only.
+  // Every name in the bag is a further noisy observation of the cluster: they are scored one after
+  // another (each sees the ones before it), so a bag of one is exactly the single-label model.
+  std::vector<std::vector<int>> bag(n);
+  if (lab_ptr.size() == n + 1) {
+    for (int i = 0; i < n; i++)
+      for (int e = lab_ptr[i]; e < lab_ptr[i + 1]; e++) bag[i].push_back(lab_idx[e]);
+  } else {
+    for (int i = 0; i < n; i++) if (y[i] >= 0) bag[i].push_back(y[i]);
+  }
+  // Log predictive of observation i's names under a cluster with label counts cl (and total tot).
+  auto lab_pred = [&](int i, const std::vector<double>& carry, const std::vector<double>& now, double tot) {
+    double s = 0;
+    const std::vector<int>& B = bag[i];
+    for (size_t j = 0; j < B.size(); j++) {
+      const double num = carry[B[j]] + now[B[j]] + lb;
+      const double den = tot + L * lb;
+      s += std::log(num / (j ? den + j : den));
+    }
+    return s;
+  };
+  // The same under a new cluster: lab_new for the first name, then lb / (L lb + j).
+  std::vector<double> bag_new(n, 0.0);
+  for (int i = 0; i < n; i++)
+    for (size_t j = 0; j < bag[i].size(); j++) bag_new[i] += j ? std::log(lb / (L * lb + j)) : lab_new;
 
   // ---- Slices --------------------------------------------------------------------------------------
   // Slice 0 starts on t0_in, which must be on or before the earliest date; NaN means the earliest
@@ -303,8 +331,8 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
     c.now_total += s * o.total;
     c.lik_total += s * o.total;
     c.n_now += s;
-    if (y[i] >= 0) {
-      c.now_lab[y[i]] += s;
+    for (int l : bag[i]) {
+      c.now_lab[l] += s;
       c.now_lab_total += s;
     }
   };
@@ -402,15 +430,13 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
       double s = std::log(cl.n_now + cl.mass) + lgam(cl.lik_total + Vb) -
                  lgam(cl.lik_total + o.total + Vb) + acc[k];
       // The label, if any, is a second observation of the cluster, tempered by label_weight.
-      if (y[i] >= 0 && lam > 0) {
-        const double num = cl.carry_lab[y[i]] + cl.now_lab[y[i]] + lb;
-        const double den = cl.carry_lab_total + cl.now_lab_total + L * lb;
-        s += lam * std::log(num / den);
+      if (!bag[i].empty() && lam > 0) {
+        s += lam * lab_pred(i, cl.carry_lab, cl.now_lab, cl.carry_lab_total + cl.now_lab_total);
       }
       lp[c] = s;
       cand[c++] = k;
     }
-    lp[c] = std::log(alpha) + new_ll[i] + (y[i] >= 0 ? lam * lab_new : 0);
+    lp[c] = std::log(alpha) + new_ll[i] + (!bag[i].empty() ? lam * bag_new[i] : 0);
     cand[c++] = -1;
     if (temp != 1) {
       for (int q = 0; q < c; q++) lp[q] /= temp;
@@ -473,9 +499,8 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
         s += lg - c.lgt[v];
       }
     }
-    if (y[i] >= 0 && lam > 0) {
-      s += lam * std::log((c.carry_lab[y[i]] + c.now_lab[y[i]] + lb) /
-                          (c.carry_lab_total + c.now_lab_total + L * lb));
+    if (!bag[i].empty() && lam > 0) {
+      s += lam * lab_pred(i, c.carry_lab, c.now_lab, c.carry_lab_total + c.now_lab_total);
     }
     return s;
   };
@@ -704,12 +729,12 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
           if (jt == g.ti.end()) { g.ti.emplace(o.tok[j], static_cast<int>(g.tok.size())); g.tok.push_back(o.tok[j]); g.x.push_back(merge_evidence * o.val[j]); }
           else g.x[jt->second] += merge_evidence * o.val[j];
         }
-        if (y[i] >= 0) {
-          auto lt = g.li.find(y[i]);
-          if (lt == g.li.end()) { g.li.emplace(y[i], static_cast<int>(g.lab.size())); g.lab.push_back(y[i]); g.lc.push_back(1); }
+        for (int l : bag[i]) {
+          auto lt = g.li.find(l);
+          if (lt == g.li.end()) { g.li.emplace(l, static_cast<int>(g.lab.size())); g.lab.push_back(l); g.lc.push_back(1); }
           else g.lc[lt->second] += 1;
-          g.named++;
         }
+        if (!bag[i].empty()) g.named++;
       }
     }
     std::vector<MGroup*> G;

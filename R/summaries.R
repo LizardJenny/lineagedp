@@ -47,7 +47,7 @@ lineages <- function(fit, min_n = 1) {
   }
 
   one_row <- function(g) {
-    labs <- g$label[!is.na(g$label) & g$label != ""]
+    labs <- unlist(strsplit(g$label[!is.na(g$label) & g$label != ""], "|", fixed = TRUE))
     data.frame(
       lineage = g$lineage[1],
       n = nrow(g),
