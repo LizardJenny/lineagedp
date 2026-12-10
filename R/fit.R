@@ -15,7 +15,8 @@
 #' its own weight through `part_weights`.
 #'
 #' @section The model:
-#' Time is cut into slices of `slice_days` days. Within a slice the observations are clustered by a
+#' Time is cut into slices of `slice_days` days, starting on the first date in the data, or lined up
+#' with `origin` if given. Within a slice the observations are clustered by a
 #' Dirichlet process mixture of Dirichlet-multinomials, fitted by Gibbs sampling. What links the slices
 #' is the prior: each cluster's item counts from earlier slices are decayed (half-life `half_life`
 #' days), rescaled to a fixed total of `carry` weighted copies, and used as that cluster's prior in the
@@ -64,6 +65,12 @@
 #' @param flux_days Length of the weaker carry after each flux date.
 #' @param half_life Half-life, in days, of a cluster's carried mass.
 #' @param slice_days Length of a slice in days.
+#' @param origin Optional date that starts a slice: a `Date` or `"YYYY-MM-DD"`. Slices are lined up so
+#'   that one starts on `origin`, every `slice_days` days before and after it; the date can fall before,
+#'   inside or after the data. The first slice is the one holding the earliest observation, so it can
+#'   start before that observation and hold only a few days of data; no observation is dropped. For
+#'   weeks running Monday to Sunday, pass any Monday. `NULL` (the default) starts the first slice on
+#'   the earliest date.
 #' @param alpha Concentration: the prior weight of a new cluster in each slice.
 #' @param beta Dirichlet smoothing of a cluster's item mix.
 #' @param label_weight Weight of the label as evidence (0 turns the label likelihood off, but labels
@@ -118,6 +125,7 @@ lineage_fit <- function(data,
                         flux_days = 21,
                         half_life = 7,
                         slice_days = 7,
+                        origin = NULL,
                         alpha = 3,
                         beta = 0.03,
                         label_weight = 1,
@@ -193,6 +201,15 @@ lineage_fit <- function(data,
   }
   if (anyNA(flux_day)) stop("`flux_dates` must be dates or \"YYYY-MM-DD\" strings", call. = FALSE)
 
+  # Slice 0 starts on the last day lined up with `origin` that is on or before the earliest date.
+  t0 <- min(as.numeric(dates))
+  if (!is.null(origin)) {
+    origin_day <- if (length(origin) == 1) as.numeric(tryCatch(as.Date(origin), error = function(e) NA)) else NA
+    if (is.na(origin_day)) stop("`origin` must be one date or \"YYYY-MM-DD\" string", call. = FALSE)
+    origin <- as.Date(origin_day, origin = "1970-01-01")
+    t0 <- origin_day + floor((t0 - origin_day) / slice_days) * slice_days
+  }
+
   # ---- One value per row ---------------------------------------------------------------------------
   part <- row_parts(data)
   item <- as.character(data$item)
@@ -234,7 +251,8 @@ lineage_fit <- function(data,
     split_merge = 0L,
     sm_scans = 0L,
     sm_near = 0,
-    stop_after = 0L
+    stop_after = 0L,
+    t0_in = t0
   )
 
   # ---- Tidy the output -----------------------------------------------------------------------------
@@ -248,7 +266,7 @@ lineage_fit <- function(data,
   cluster_id <- match(out$cl_id, first_seen)
 
   n_slices <- length(out$slice_n)
-  origin <- as.Date(out$t0, origin = "1970-01-01")
+  first_day <- as.Date(out$t0, origin = "1970-01-01")
 
   obs_table <- data.frame(
     obs = ids,
@@ -260,7 +278,7 @@ lineage_fit <- function(data,
   )
   slice_table <- data.frame(
     slice = seq_len(n_slices),
-    from = origin + (seq_len(n_slices) - 1) * slice_days,
+    from = first_day + (seq_len(n_slices) - 1) * slice_days,
     n = out$slice_n,
     flux = out$flux
   )
@@ -287,6 +305,7 @@ lineage_fit <- function(data,
     flux_days = flux_days,
     half_life = half_life,
     slice_days = slice_days,
+    origin = origin,
     alpha = alpha,
     beta = beta,
     label_weight = label_weight,

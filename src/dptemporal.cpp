@@ -87,7 +87,7 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
                      double label_weight, double slice_days, double half_life, double tight,
                      double flux_tight, double flux_days, double min_mass, int sweeps,
                      double seed, double base_strength, int split_merge, int sm_scans,
-                     double sm_near, int stop_after) {
+                     double sm_near, int stop_after, double t0_in) {
   // ---- Tokenise ------------------------------------------------------------------------------------
   int V = 0;
   std::vector<Obs> obs = tokenise(row_obs, row_key, row_x, n, V);
@@ -140,10 +140,15 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
   const double lab_new = L ? std::log(1.0 / L) : 0;
 
   // ---- Slices --------------------------------------------------------------------------------------
-  // Slice 0 starts on the earliest date. Empty slices are kept: the clusters still decay through them.
+  // Slice 0 starts on t0_in, which must be on or before the earliest date; NaN means the earliest
+  // date. Empty slices are kept: the clusters still decay through them.
   double t0 = R_PosInf;
   for (int i = 0; i < n; i++) {
     if (day[i] < t0) t0 = day[i];
+  }
+  if (!ISNAN(t0_in)) {
+    if (t0_in > t0) Rcpp::stop("t0_in is after the earliest date");
+    t0 = t0_in;
   }
 
   std::vector<int> slice(n);
