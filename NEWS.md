@@ -1,5 +1,19 @@
 # lineagedp (development version)
 
+* Plots and a summary for fits. `plot()` on a `lineage_fit` gains `type`, with six views: `"shares"` (the
+  default, as before, now also `style = "stacked"`), `"timeline"` (births, splits, merges, returns and deaths per
+  lineage), `"variants"` (a lineage's variants, or builds, over time), `"signature"` (the items that set each
+  lineage or variant apart), `"drift"` (one lineage's item mix slice by slice) and `"diagnostics"` (per-slice
+  counts and held-out scores). `autoplot()` draws the same views with ggplot2 (in Suggests). `plot_seeds()` draws
+  the agreement between the seeds of `lineage_seeds()`.
+
+* `summary()` on a `lineage_fit`: lineages and variants, events, the biggest lineages with their share, peak
+  share and signature items, the settings and diagnostics, with a print method.
+
+* New functions behind the plots: `lineage_events()` lists the events of each lineage, with a split being a new
+  lineage close (Hellinger distance `near`, 0.65) to a lineage of the slice before; `signature_items()`,
+  `item_drift()`, `variant_shares()` and `slice_diagnostics()`.
+
 * `lineage_fit()` gains guarded split-merge, off by default (`split_merge = 0`), as in Paper 1's check on the
   reported fit and the JavaScript (`SAMPLER=sm-guard`). With `split_merge = 20`, each sweep is followed by 20
   split-merge proposals (pairs from nearest neighbours `split_near = 0.9` of the time, `split_scans = 5`

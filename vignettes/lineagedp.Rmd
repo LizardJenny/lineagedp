@@ -182,6 +182,78 @@ runs <- lineage_seeds(sim$data, sim$info$date, sim$info$label,
 round(runs$agreement, 3)
 ```
 
+## Summary and plots
+
+`summary()` puts what the fit found in one place: lineages and variants, the events of their history, the
+biggest lineages with their signature items (given the data), the settings and some diagnostics.
+
+```{r}
+summary(fit, data = sim$data, variants = v)
+```
+
+The events come from `lineage_events()`. A lineage that appears after the first slice is a `split` if its first
+observations are close to a lineage of the slice before (Hellinger distance of the item mixes at most `near`,
+0.65 by default), and a `birth` otherwise. The offshoot planted in week 10 should come out as a split of its
+parent, and the lineages born in weeks 6 and 18 as births. The small lineage that is cut in two at the flux
+event shows as a death and a second birth:
+
+```{r}
+ev <- lineage_events(fit, sim$data)
+ev[ev$event != "present", ]
+```
+
+`plot()` draws six views of a fit with base graphics, chosen by `type`. `"shares"` (the default) is the share of
+each lineage over time, as lines or stacked:
+
+```{r}
+plot(fit, style = "stacked")
+```
+
+`"timeline"` has one row per lineage, with births, splits (an arrow from the parent), merges, returns and deaths
+marked. Flux slices are shaded:
+
+```{r, fig.height = 4.5}
+plot(fit, "timeline", data = sim$data)
+```
+
+`"variants"` shows how a lineage's observations are shared between its variants (builds) over time, here for the
+biggest lineage that was split. `"signature"` shows the items that set each of the biggest lineages apart (blue:
+share of the lineage's observations holding the item; grey: share of the others'), or with `variants`, the items
+that set each variant apart from the lineage's other variants. Items and parts weighted below 1 are left out.
+
+```{r}
+plot(fit, "variants", variants = v)
+```
+
+```{r, fig.height = 6}
+plot(fit, "signature", data = sim$data)
+```
+
+`"drift"` follows one lineage's item mix slice by slice, with its Hellinger distance from its first slice and from
+the slice before. Each swapped item shows as a step, and the flux event as a bigger one:
+
+```{r, fig.height = 5}
+plot(fit, "drift", data = sim$data)
+```
+
+`"diagnostics"` shows per-slice counts: observations, lineages (and new ones), the share of the biggest lineage and
+of small lineages, and held-out scores for a fit with `holdout`. `plot_seeds()` draws the agreement between the
+seeds of `lineage_seeds()`.
+
+```{r, fig.height = 5}
+plot(fit, "diagnostics")
+plot_seeds(runs)
+```
+
+The tables behind the plots are functions of their own: `lineage_events()`, `signature_items()`, `item_drift()`,
+`variant_shares()` and `slice_diagnostics()`. With ggplot2 installed, `autoplot()` draws the same views as ggplot
+objects, which can be themed and saved like any other:
+
+```{r, eval = requireNamespace("ggplot2", quietly = TRUE)}
+library(ggplot2)
+autoplot(fit, "timeline", data = sim$data) + ggtitle("Lineages of the simulated half year")
+```
+
 ## Other domains
 
 Nothing in the model is specific to card games. The only domain setup is which items and parts to weight, and

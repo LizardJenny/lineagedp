@@ -1,0 +1,165 @@
+# Plots, events, signature items and summary(). The plots are checked by drawing them to a null device
+# (and, with ggplot2, by building them); the tables behind them are checked against the simulation.
+
+sim_p <- simulate_lineages(weeks = 14, obs_per_week = 60, births = 6, offshoots = 10, flux_week = 12, seed = 4)
+fit_p <- lineage_fit(sim_p$data, sim_p$info$date, sim_p$info$label,
+                     item_weights = sim_p$item_weights, part_weights = sim_p$part_weights,
+                     flux_dates = sim_p$flux_date,
+                     holdout = seq_len(nrow(sim_p$info)) %% 6 == 0)
+var_p <- lineage_variants(fit_p, sim_p$data, sim_p$item_weights, sim_p$part_weights)
+
+# The fitted lineage that holds most of a planted lineage's observations.
+fitted_as <- function(planted) {
+  l <- fit_p$obs$lineage[sim_p$info$lineage == planted]
+  as.integer(names(which.max(table(l))))
+}
+
+draws <- function(expr) {
+  grDevices::pdf(NULL)
+  on.exit(grDevices::dev.off())
+  force(expr)
+}
+
+test_that("events find the birth, the offshoot's split from its parent, and nothing before slice 1", {
+  ev <- lineage_events(fit_p, sim_p$data)
+  expect_named(ev, c("slice", "date", "event", "lineage", "other", "distance", "label"))
+  expect_true(all(ev$event %in% c("present", "birth", "split", "merge", "return", "death")))
+  expect_true(all(ev$slice >= 1 & ev$slice <= nrow(fit_p$slices)))
+  expect_equal(ev$date, fit_p$slices$from[ev$slice])
+  expect_false(is.unsorted(ev$slice))
+
+  # Two lineages are planted after the start: one born from nothing (week 6), then the offshoot of a
+  # live lineage (week 10). The offshoot is a split, close to its parent; the other is a plain birth.
+  first_seen <- sort(tapply(sim_p$info$date, sim_p$info$lineage, min))
+  born <- fitted_as(names(first_seen)[length(first_seen) - 1])
+  offshoot <- fitted_as(names(first_seen)[length(first_seen)])
+  expect_equal(ev$event[ev$lineage == born & ev$event %in% c("birth", "split")], "birth")
+  split <- ev[ev$lineage == offshoot & ev$event %in% c("birth", "split"), ]
+  expect_equal(split$event, "split")
+  expect_lte(split$distance, 0.65)
+  expect_true(split$other %in% fit_p$obs$lineage[fit_p$obs$slice == split$slice - 1])
+
+  # Every big lineage appears once as present, birth or split.
+  starts <- ev[ev$event %in% c("present", "birth", "split"), ]
+  expect_false(anyDuplicated(starts$lineage) > 0)
+  expect_setequal(starts$lineage, lineages(fit_p, min_n = 5)$lineage)
+
+  # Without data the same events come out, splits found by label instead.
+  no_data <- lineage_events(fit_p)
+  expect_setequal(no_data$lineage[no_data$event %in% c("birth", "split")],
+                  ev$lineage[ev$event %in% c("birth", "split")])
+})
+
+test_that("merges of a fit come out as merge events, and the timeline draws them", {
+  skip_if_not_installed("jsonlite")
+  g <- read_golden("merge-off")
+  merged <- lineage_fit(g$data, g$date, label = g$name, item_weights = g$item_weights,
+                        part_weights = g$part_weights, merge = TRUE, merge_names = NULL)
+  expect_gt(nrow(merged$merges), 0)
+  ev <- lineage_events(merged, min_n = 1)
+  m <- ev[ev$event == "merge", ]
+  expect_equal(nrow(m), nrow(merged$merges))
+  expect_setequal(paste(m$slice, m$lineage, m$other),
+                  paste(merged$merges$slice, merged$merges$merged, merged$merges$into))
+  expect_identical(draws(plot(merged, "timeline", min_n = 1)), merged)
+  expect_match(capture.output(print(summary(merged))), "merges", all = FALSE)
+})
+
+test_that("signature items set a lineage apart and leave out low-weight items and parts", {
+  sig <- signature_items(fit_p, sim_p$data, top = 4)
+  expect_named(sig, c("lineage", "item", "share", "others", "score"))
+  expect_true(all(sig$score > 0))
+  expect_equal(sig$score, sig$share - sig$others)
+  expect_true(all(sig$share >= 0 & sig$share <= 1 & sig$others >= 0 & sig$others <= 1))
+  expect_true(all(table(sig$lineage) <= 4))
+  expect_false(any(sig$item %in% names(sim_p$item_weights)))
+  expect_false(any(grepl("secondary", sig$item)))
+  # Biggest lineage first.
+  expect_equal(sig$lineage[1], lineages(fit_p)$lineage[1])
+
+  # The share is the share of the lineage's observations that hold the item.
+  l <- sig$lineage[1]
+  ids <- fit_p$obs$obs[!is.na(fit_p$obs$lineage) & fit_p$obs$lineage == l]
+  rows <- sim_p$data[sim_p$data$obs %in% ids & sim_p$data$item == sig$item[1] & sim_p$data$count > 0, ]
+  expect_equal(sig$share[1], length(unique(rows$obs)) / length(ids))
+
+  by_variant <- signature_items(fit_p, sim_p$data, variants = var_p, top = 3)
+  expect_true("variant" %in% names(by_variant))
+  split <- var_p$variants$lineage[var_p$variants$variant > 1]
+  expect_true(all(by_variant$lineage %in% split))
+})
+
+test_that("item drift and variant shares are well formed", {
+  l <- lineages(fit_p)$lineage[1]
+  d <- item_drift(fit_p, sim_p$data, l, top = 6)
+  expect_equal(ncol(d$mix), 6)
+  expect_equal(nrow(d$mix), length(d$from_first))
+  expect_true(is.na(d$from_first[1]) && is.na(d$from_last[1]))
+  expect_true(all(d$from_first[-1] >= 0 & d$from_first[-1] <= 1))
+  expect_equal(sum(d$n), sum(fit_p$obs$lineage == l, na.rm = TRUE))
+  expect_error(item_drift(fit_p, sim_p$data, 9999), "no observations")
+
+  v <- variant_shares(fit_p, var_p, l)
+  expect_equal(nrow(v), nrow(fit_p$slices))
+  live <- attr(v, "n") > 0
+  expect_equal(unname(rowSums(v)[live]), rep(1, sum(live)))
+  expect_equal(unname(rowSums(v)[!live]), rep(0, sum(!live)))
+})
+
+test_that("slice diagnostics add up", {
+  d <- slice_diagnostics(fit_p)
+  expect_equal(nrow(d), nrow(fit_p$slices))
+  expect_equal(sum(d$new), length(unique(stats::na.omit(fit_p$obs$lineage))))
+  expect_true(all(d$top_share > 0 & d$top_share <= 1, na.rm = TRUE))
+  expect_equal(mean(d$ahead, na.rm = TRUE) > -Inf, TRUE)
+  expect_null(slice_diagnostics(lineage_fit(sim_p$data, sim_p$info$date))$ahead)
+})
+
+test_that("every view draws with base graphics", {
+  for (args in list(list(), list(style = "stacked"), list("timeline"), list("timeline", data = sim_p$data),
+                    list("variants", variants = var_p), list("signature", data = sim_p$data),
+                    list("signature", data = sim_p$data, variants = var_p),
+                    list("drift", data = sim_p$data), list("diagnostics"))) {
+    expect_identical(draws(do.call(plot, c(list(fit_p), args))), fit_p)
+  }
+  runs <- lineage_seeds(sim_p$data, sim_p$info$date, sim_p$info$label, seeds = 1:2)
+  expect_identical(draws(plot_seeds(runs)), runs)
+  expect_error(plot(fit_p, "drift"), "`data` is needed")
+  expect_error(plot(fit_p, "variants"), "`variants` is needed")
+})
+
+test_that("every view builds with ggplot2", {
+  skip_if_not_installed("ggplot2")
+  for (args in list(list(), list(style = "stacked"), list("timeline", data = sim_p$data),
+                    list("variants", variants = var_p), list("signature", data = sim_p$data),
+                    list("signature", data = sim_p$data, variants = var_p),
+                    list("drift", data = sim_p$data), list("diagnostics"))) {
+    p <- do.call(ggplot2::autoplot, c(list(fit_p), args))
+    expect_s3_class(p, "ggplot")
+    expect_no_error(draws(ggplot2::ggplot_build(p)))
+  }
+  shares <- ggplot2::autoplot(fit_p)
+  expect_equal(length(unique(shares$data$group)), min(8, nrow(lineages(fit_p))))
+})
+
+test_that("summary() reports lineages, events, top lineages, settings and diagnostics", {
+  s <- summary(fit_p, data = sim_p$data, variants = var_p, top = 3)
+  expect_s3_class(s, "summary.lineage_fit")
+  expect_equal(s$overview$lineages, nrow(lineages(fit_p)))
+  expect_equal(s$overview$held_out, nrow(fit_p$heldout))
+  expect_equal(s$overview$variants, sum(tapply(var_p$variants$variant, var_p$variants$lineage, max)))
+  expect_equal(nrow(s$top), 3)
+  expect_equal(s$top$lineage, utils::head(lineages(fit_p)$lineage, 3))
+  expect_true(all(nzchar(s$top$signature)))
+  expect_equal(sum(s$event_counts), sum(s$events$event != "present"))
+  expect_equal(s$settings$carry, 500)
+  expect_named(s$diagnostics$heldout, c("ahead", "within"))
+
+  out <- capture.output(print(s))
+  expect_true(any(grepl("^Events", out)))
+  expect_true(any(grepl("^Signature items", out)))
+  expect_true(any(grepl("held out: mean log predictive", out)))
+
+  plain <- capture.output(print(summary(lineage_fit(sim_p$data, sim_p$info$date))))
+  expect_false(any(grepl("Signature", plain)))
+})
