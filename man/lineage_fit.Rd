@@ -22,6 +22,7 @@ lineage_fit(
   label_weight = 1,
   label_beta = 0.5,
   min_label = 5,
+  group_start = TRUE,
   min_mass = 0.05,
   sweeps = 30,
   seed = 1,
@@ -90,6 +91,9 @@ still guide the starting placement).}
 \item{label_beta}{Dirichlet smoothing of a cluster's label mix.}
 
 \item{min_label}{A label needs at least this many observations to be used.}
+
+\item{group_start}{Place each slice's observations that share a label together, as a group, before the
+sweeps (the default). \code{FALSE} places them one at a time after the first slice (see the Labels section).}
 
 \item{min_mass}{A cluster whose carried mass falls below this is closed.}
 
@@ -193,7 +197,11 @@ name, an antivirus family name. With \code{label}, the label is modelled as a se
 the cluster (a categorical with Dirichlet smoothing \code{label_beta}, its log likelihood multiplied by
 \code{label_weight}). Labels also set where the sampler starts in each slice: observations that share a
 label are first placed together, in the carried cluster that fits them best or in a new one. The
-Gibbs sweeps can then move any of them.
+Gibbs sweeps can then move any of them. With \code{group_start = FALSE}, every slice after the first places
+its observations one at a time instead, each drawn from its conditional given the clusters so far (the
+first slice still starts with one cluster per label). One observation rarely outweighs a large carried
+cluster, so this seldom opens a lineage for a new deck in its first week; it is there to measure what
+the grouped placement adds.
 }
 
 \section{Flux}{

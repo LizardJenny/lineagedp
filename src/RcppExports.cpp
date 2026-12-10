@@ -11,8 +11,8 @@ Rcpp::Rostream<false>& Rcpp::Rcerr = Rcpp::Rcpp_cerr_get();
 #endif
 
 // dp_temporal_cpp
-List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVector row_x, int n, IntegerVector y, int L, NumericVector day, LogicalVector held_in, NumericVector flux_day, double alpha, double beta, double label_beta, double label_weight, double slice_days, double half_life, double tight, double flux_tight, double flux_days, double min_mass, int sweeps, double seed, double base_strength, int split_merge, int sm_scans, double sm_near, int stop_after, double t0_in, int merge, int merge_window, int merge_min_weeks, int merge_min_lists, double merge_cos, double merge_margin, double merge_evidence, double merge_names, int merge_names_min_lists, IntegerVector sig_obs, IntegerVector sig_item, int guard, int guard_sig, double guard_hi, double guard_lo, int anneal, double temp0);
-RcppExport SEXP _lineagedp_dp_temporal_cpp(SEXP row_obsSEXP, SEXP row_keySEXP, SEXP row_xSEXP, SEXP nSEXP, SEXP ySEXP, SEXP LSEXP, SEXP daySEXP, SEXP held_inSEXP, SEXP flux_daySEXP, SEXP alphaSEXP, SEXP betaSEXP, SEXP label_betaSEXP, SEXP label_weightSEXP, SEXP slice_daysSEXP, SEXP half_lifeSEXP, SEXP tightSEXP, SEXP flux_tightSEXP, SEXP flux_daysSEXP, SEXP min_massSEXP, SEXP sweepsSEXP, SEXP seedSEXP, SEXP base_strengthSEXP, SEXP split_mergeSEXP, SEXP sm_scansSEXP, SEXP sm_nearSEXP, SEXP stop_afterSEXP, SEXP t0_inSEXP, SEXP mergeSEXP, SEXP merge_windowSEXP, SEXP merge_min_weeksSEXP, SEXP merge_min_listsSEXP, SEXP merge_cosSEXP, SEXP merge_marginSEXP, SEXP merge_evidenceSEXP, SEXP merge_namesSEXP, SEXP merge_names_min_listsSEXP, SEXP sig_obsSEXP, SEXP sig_itemSEXP, SEXP guardSEXP, SEXP guard_sigSEXP, SEXP guard_hiSEXP, SEXP guard_loSEXP, SEXP annealSEXP, SEXP temp0SEXP) {
+List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVector row_x, int n, IntegerVector y, int L, NumericVector day, LogicalVector held_in, NumericVector flux_day, double alpha, double beta, double label_beta, double label_weight, double slice_days, double half_life, double tight, double flux_tight, double flux_days, double min_mass, int sweeps, double seed, double base_strength, int split_merge, int sm_scans, double sm_near, int stop_after, double t0_in, int merge, int merge_window, int merge_min_weeks, int merge_min_lists, double merge_cos, double merge_margin, double merge_evidence, double merge_names, int merge_names_min_lists, IntegerVector sig_obs, IntegerVector sig_item, int guard, int guard_sig, double guard_hi, double guard_lo, int anneal, double temp0, int group_start);
+RcppExport SEXP _lineagedp_dp_temporal_cpp(SEXP row_obsSEXP, SEXP row_keySEXP, SEXP row_xSEXP, SEXP nSEXP, SEXP ySEXP, SEXP LSEXP, SEXP daySEXP, SEXP held_inSEXP, SEXP flux_daySEXP, SEXP alphaSEXP, SEXP betaSEXP, SEXP label_betaSEXP, SEXP label_weightSEXP, SEXP slice_daysSEXP, SEXP half_lifeSEXP, SEXP tightSEXP, SEXP flux_tightSEXP, SEXP flux_daysSEXP, SEXP min_massSEXP, SEXP sweepsSEXP, SEXP seedSEXP, SEXP base_strengthSEXP, SEXP split_mergeSEXP, SEXP sm_scansSEXP, SEXP sm_nearSEXP, SEXP stop_afterSEXP, SEXP t0_inSEXP, SEXP mergeSEXP, SEXP merge_windowSEXP, SEXP merge_min_weeksSEXP, SEXP merge_min_listsSEXP, SEXP merge_cosSEXP, SEXP merge_marginSEXP, SEXP merge_evidenceSEXP, SEXP merge_namesSEXP, SEXP merge_names_min_listsSEXP, SEXP sig_obsSEXP, SEXP sig_itemSEXP, SEXP guardSEXP, SEXP guard_sigSEXP, SEXP guard_hiSEXP, SEXP guard_loSEXP, SEXP annealSEXP, SEXP temp0SEXP, SEXP group_startSEXP) {
 BEGIN_RCPP
     Rcpp::RObject rcpp_result_gen;
     Rcpp::RNGScope rcpp_rngScope_gen;
@@ -60,7 +60,8 @@ BEGIN_RCPP
     Rcpp::traits::input_parameter< double >::type guard_lo(guard_loSEXP);
     Rcpp::traits::input_parameter< int >::type anneal(annealSEXP);
     Rcpp::traits::input_parameter< double >::type temp0(temp0SEXP);
-    rcpp_result_gen = Rcpp::wrap(dp_temporal_cpp(row_obs, row_key, row_x, n, y, L, day, held_in, flux_day, alpha, beta, label_beta, label_weight, slice_days, half_life, tight, flux_tight, flux_days, min_mass, sweeps, seed, base_strength, split_merge, sm_scans, sm_near, stop_after, t0_in, merge, merge_window, merge_min_weeks, merge_min_lists, merge_cos, merge_margin, merge_evidence, merge_names, merge_names_min_lists, sig_obs, sig_item, guard, guard_sig, guard_hi, guard_lo, anneal, temp0));
+    Rcpp::traits::input_parameter< int >::type group_start(group_startSEXP);
+    rcpp_result_gen = Rcpp::wrap(dp_temporal_cpp(row_obs, row_key, row_x, n, y, L, day, held_in, flux_day, alpha, beta, label_beta, label_weight, slice_days, half_life, tight, flux_tight, flux_days, min_mass, sweeps, seed, base_strength, split_merge, sm_scans, sm_near, stop_after, t0_in, merge, merge_window, merge_min_weeks, merge_min_lists, merge_cos, merge_margin, merge_evidence, merge_names, merge_names_min_lists, sig_obs, sig_item, guard, guard_sig, guard_hi, guard_lo, anneal, temp0, group_start));
     return rcpp_result_gen;
 END_RCPP
 }
@@ -87,7 +88,7 @@ END_RCPP
 }
 
 static const R_CallMethodDef CallEntries[] = {
-    {"_lineagedp_dp_temporal_cpp", (DL_FUNC) &_lineagedp_dp_temporal_cpp, 44},
+    {"_lineagedp_dp_temporal_cpp", (DL_FUNC) &_lineagedp_dp_temporal_cpp, 45},
     {"_lineagedp_split_variants_cpp", (DL_FUNC) &_lineagedp_split_variants_cpp, 11},
     {NULL, NULL, 0}
 };

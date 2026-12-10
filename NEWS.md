@@ -11,6 +11,14 @@
   `anneal_temp`). The fit gains `split_merge`, proposals tried, taken and refused by the guard. Golden tests
   check the lineages and counts against the JavaScript. Fits without `split_merge` are unchanged.
 
+* `lineage_fit()` gains `group_start`, the name-grouping switch of Paper 1's model (`groupStart` in the
+  JavaScript). On by default, as before: in each slice after the first, observations that share a label are
+  placed together, as a group, in the carried cluster with the best joint marginal likelihood or in a new one.
+  `group_start = FALSE` places them one at a time instead, each drawn from its conditional, as unlabelled
+  observations already are; the first slice still starts with one cluster per label. The minimum count for a
+  label to be used was already `min_label` (default 5, as `minLabel` in the JavaScript). Golden tests check
+  both settings against the JavaScript. Fits with the default are unchanged.
+
 * `lineage_fit()` gains forward-only merges, off by default (`merge = FALSE`), as in Paper 1's model and the
   JavaScript (`mergeStep`). With `merge = TRUE`, two lineages that run side by side with close item mixes are
   tested one cluster against two after each slice and, if one wins, go on as one from the next slice. No

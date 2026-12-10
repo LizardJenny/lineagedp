@@ -196,6 +196,7 @@ test_that("the package holds no real card names, deck names or player ids", {
   temporal_fields <- c("opts", "rows", "date", "z", "lineages", "builds")
   merge_fields <- c("opts", "rows", "date", "name", "truth", "z", "zMerged", "slice", "merges")
   split_fields <- c("opts", "rows", "date", "name", "truth", "build", "z", "slice", "splitMerge")
+  group_fields <- c("opts", "rows", "date", "name", "truth", "z", "slice")
   for (f in list.files(test_path("golden"), full.names = TRUE)) {
     g <- jsonlite::fromJSON(f, simplifyVector = FALSE)
     cards <- unique(vapply(g$rows, function(r) r[[2]], ""))
@@ -205,6 +206,8 @@ test_that("the package holds no real card names, deck names or player ids", {
       merge_fields
     } else if (startsWith(basename(f), "split-")) {
       split_fields
+    } else if (startsWith(basename(f), "group-")) {
+      group_fields
     } else if (startsWith(basename(f), "variants-temporal-")) {
       temporal_fields
     } else if (startsWith(basename(f), "variants-")) {
