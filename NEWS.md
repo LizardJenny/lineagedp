@@ -1,5 +1,12 @@
 # lineagedp (development version)
 
+* `lineage_fit()` uses far less memory on large vocabularies. A cluster opened in the current slice now
+  stores only the tokens it holds, and gets full-vocabulary arrays only if it is still open at the end of
+  the slice. The first slice starts with one cluster per unlabelled observation, which with dense arrays
+  ran to gigabytes. Fits are bit for bit the same. On 61k EMBER2024 malware samples (23k imports) peak
+  memory fell from 4.0 to 1.6 GB at about the same speed; 122k samples (38k imports), which ran out of
+  memory on a 15 GB machine, fit in 2.9 GB. Split-merge fits are about 20% slower.
+
 * New `lineage_tune()`: tunes `lineage_fit()` (or `lineage_variants()`, with `model = "variants"`) on any
   data. It fits a random joint search (default, `n = 30`) or a grid over a search space, by default the
   ranges of Paper 1's sensitivity analysis (`tune_space()`; set your own with value vectors and
