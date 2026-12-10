@@ -54,7 +54,11 @@ observation's id), \code{item} and \code{count}, and optionally \code{part} (any
 observation id or in the order the ids first appear in \code{data}.}
 
 \item{label}{Optional external label of each observation, laid out like \code{date}. \code{NA}, \code{""} and
-labels with fewer than \code{min_label} observations count as no label. \code{NULL} fits the items alone.}
+labels with fewer than \code{min_label} observations count as no label. \code{NULL} fits the items alone.
+A list gives each observation a bag of names (a character vector each, possibly empty): every
+name is a further noisy observation of the cluster, scored in turn, so bags of one give exactly
+the single-label fit. The first kept name of a bag guides the label-guided start. In the output
+a bag is shown as its names joined by \code{"|"}.}
 
 \item{item_weights}{Optional named vector: copies of each named item count this much. Items not
 named count 1. A weight of 0 drops the item.}
