@@ -87,7 +87,10 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
                      double label_weight, double slice_days, double half_life, double tight,
                      double flux_tight, double flux_days, double min_mass, int sweeps,
                      double seed, double base_strength, int split_merge, int sm_scans,
-                     double sm_near, int stop_after, double t0_in) {
+                     double sm_near, int stop_after, double t0_in, int merge = 0,
+                     int merge_window = 3, int merge_min_weeks = 2, int merge_min_lists = 3,
+                     double merge_cos = 0.8, double merge_margin = 0, double merge_evidence = 0.5,
+                     double merge_names = NA_REAL, int merge_names_min_lists = 10) {
   // ---- Tokenise ------------------------------------------------------------------------------------
   int V = 0;
   std::vector<Obs> obs = tokenise(row_obs, row_key, row_x, n, V);
@@ -596,6 +599,156 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
     }
   }
 
+  // ---- Forward-only merges (as the JavaScript's mergeStep, 10 Dec 2026; off unless `merge`) ----------
+  // Once slice t is fitted and carried forward, two open clusters that have run side by side (observations
+  // in the same merge_min_weeks of the last merge_window slices, merge_min_lists each) with close centres
+  // (cosine of mean counts >= merge_cos) are tested one cluster against two on those observations: the DP
+  // partition prior, the Dirichlet-multinomial item marginal (copies scaled by merge_evidence) and the
+  // label marginal at label_weight. If log BF > merge_margin, the smaller goes on as part of the bigger from
+  // slice t + 1: its carried counts are added and it is closed. No observation is relabelled; the merge is
+  // recorded. Name guard: two clusters that both have merge_names_min_lists observations in the window, most
+  // of them labelled, are merged only if their label shares overlap by merge_names (Inf: never; NaN: no guard).
+  std::vector<int> mg_slice, mg_from, mg_into;
+  std::vector<double> mg_cos, mg_bf;
+  struct MGroup {
+    int k = 0, n = 0, named = 0;
+    double X = 0, norm = 1, ml = 0, mn = 0;
+    std::vector<int> tok, lab, at;      // tokens, labels and slices in order of first appearance
+    std::vector<double> x, lc;          // their counts
+    std::unordered_map<int, int> ti, li;
+  };
+  auto ml_items = [&](const std::vector<double>& xs, double X) {
+    double s = lgam(Vb) - lgam(X + Vb);
+    for (double v : xs) s += lgam(b + v) - lgam_b;
+    return s;
+  };
+  auto ml_labels = [&](const std::vector<double>& cs) {
+    double s = lgam(L * lb), N = 0;
+    for (double c : cs) { s += lgam(lb + c) - lgam(lb); N += c; }
+    return s - lgam(N + L * lb);
+  };
+  auto merge_step = [&](int t) {
+    const int W = std::min(merge_window, t + 1);
+    std::vector<MGroup> gs;
+    std::unordered_map<int, int> gi;
+    for (int u = t - W + 1; u <= t; u++) {
+      for (int i : by_slice[u]) {
+        const int k = z[i];
+        if (k < 0 || !K[k].open) continue;
+        auto it = gi.find(k);
+        if (it == gi.end()) { it = gi.emplace(k, static_cast<int>(gs.size())).first; gs.emplace_back(); gs.back().k = k; }
+        MGroup& g = gs[it->second];
+        const Obs& o = obs[i];
+        g.n++;
+        g.X += merge_evidence * o.total;
+        if (std::find(g.at.begin(), g.at.end(), u) == g.at.end()) g.at.push_back(u);
+        for (size_t j = 0; j < o.tok.size(); j++) {
+          auto jt = g.ti.find(o.tok[j]);
+          if (jt == g.ti.end()) { g.ti.emplace(o.tok[j], static_cast<int>(g.tok.size())); g.tok.push_back(o.tok[j]); g.x.push_back(merge_evidence * o.val[j]); }
+          else g.x[jt->second] += merge_evidence * o.val[j];
+        }
+        if (y[i] >= 0) {
+          auto lt = g.li.find(y[i]);
+          if (lt == g.li.end()) { g.li.emplace(y[i], static_cast<int>(g.lab.size())); g.lab.push_back(y[i]); g.lc.push_back(1); }
+          else g.lc[lt->second] += 1;
+          g.named++;
+        }
+      }
+    }
+    std::vector<MGroup*> G;
+    for (MGroup& g : gs) if (g.n >= merge_min_lists && static_cast<int>(g.at.size()) >= merge_min_weeks) G.push_back(&g);
+    std::sort(G.begin(), G.end(), [](const MGroup* p, const MGroup* q) { return p->k < q->k; });
+    for (MGroup* g : G) {
+      double s = 0;
+      for (double v : g->x) s += (v / g->n) * (v / g->n);
+      g->norm = std::sqrt(s);
+      if (g->norm == 0) g->norm = 1;
+      g->ml = ml_items(g->x, g->X);
+      g->mn = lam > 0 && L ? ml_labels(g->lc) : 0;
+    }
+    struct Cand { int a, b, nA, nB; double cos, bf; };
+    std::vector<Cand> cands;
+    for (size_t a = 0; a < G.size(); a++) {
+      for (size_t c = a + 1; c < G.size(); c++) {
+        const MGroup& A = *G[a];
+        const MGroup& B = *G[c];
+        int both = 0;
+        for (int u : A.at) if (std::find(B.at.begin(), B.at.end(), u) != B.at.end()) both++;
+        if (both < merge_min_weeks) continue;
+        double dot = 0;
+        for (size_t j = 0; j < A.tok.size(); j++) {
+          auto jt = B.ti.find(A.tok[j]);
+          if (jt != B.ti.end()) dot += (A.x[j] / A.n) * (B.x[jt->second] / B.n);
+        }
+        const double cos = dot / A.norm / B.norm;
+        if (cos < merge_cos) continue;
+        if (!ISNAN(merge_names) && A.n >= merge_names_min_lists && B.n >= merge_names_min_lists &&
+            2 * A.named >= A.n && 2 * B.named >= B.n) {
+          double overlap = 0;
+          for (size_t l = 0; l < A.lab.size(); l++) {
+            auto lt = B.li.find(A.lab[l]);
+            if (lt != B.li.end()) overlap += std::min(A.lc[l] / A.named, B.lc[lt->second] / B.named);
+          }
+          if (overlap < merge_names) continue;
+        }
+        std::vector<double> xs(A.x);
+        for (size_t j = 0; j < B.tok.size(); j++) {
+          auto jt = A.ti.find(B.tok[j]);
+          if (jt != A.ti.end()) xs[jt->second] += B.x[j]; else xs.push_back(B.x[j]);
+        }
+        const double crp = lgam(A.n + B.n) - lgam(A.n) - lgam(B.n) - std::log(alpha);
+        const double cards = ml_items(xs, A.X + B.X) - A.ml - B.ml;
+        double nm = 0;
+        if (lam > 0 && L) {
+          std::vector<double> ls(A.lc);
+          for (size_t l = 0; l < B.lab.size(); l++) {
+            auto lt = A.li.find(B.lab[l]);
+            if (lt != A.li.end()) ls[lt->second] += B.lc[l]; else ls.push_back(B.lc[l]);
+          }
+          nm = lam * (ml_labels(ls) - A.mn - B.mn);
+        }
+        const double bf = crp + cards + nm;
+        // Sorted by the log Bayes factor rounded to 2 decimals, as the JavaScript records it.
+        if (bf > merge_margin) cands.push_back({A.k, B.k, A.n, B.n, std::round(cos * 1e4) / 1e4, std::round(bf * 100) / 100});
+      }
+    }
+    std::stable_sort(cands.begin(), cands.end(), [](const Cand& p, const Cand& q) {
+      if (p.bf != q.bf) return p.bf > q.bf;
+      if (p.a != q.a) return p.a < q.a;
+      return p.b < q.b;
+    });
+    std::vector<char> done(K.size(), 0);
+    for (const Cand& r : cands) {
+      if (done[r.a] || done[r.b]) continue;
+      const int A = r.nB > r.nA ? r.b : r.a, B = r.nB > r.nA ? r.a : r.b;
+      done[A] = done[B] = 1;
+      Cluster& ca = K[A];
+      Cluster& cb = K[B];
+      for (int v = 0; v < V; v++) ca.carry_tok[v] += cb.carry_tok[v];
+      ca.carry_total += cb.carry_total;
+      ca.mass += cb.mass;
+      for (int l = 0; l < L; l++) ca.carry_lab[l] += cb.carry_lab[l];
+      ca.carry_lab_total += cb.carry_lab_total;
+      for (int v = 0; v < V; v++) {
+        if (cb.pos[v] >= 0) {
+          cb.tot[v] = 0;
+          sync(B, v);
+        }
+      }
+      cb.open = false;
+      std::vector<double>().swap(cb.carry_tok);
+      std::vector<double>().swap(cb.now_tok);
+      std::vector<double>().swap(cb.tot);
+      std::vector<double>().swap(cb.lgt);
+      std::vector<int>().swap(cb.pos);
+      mg_slice.push_back(t + 1);
+      mg_from.push_back(B);
+      mg_into.push_back(A);
+      mg_cos.push_back(r.cos);
+      mg_bf.push_back(r.bf);
+    }
+  };
+
   // ---- Fit, slice by slice -------------------------------------------------------------------------
   std::vector<int> out_slice, out_id;
   std::vector<double> out_n, out_carried;
@@ -850,6 +1003,7 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
         std::vector<int>().swap(c.pos);
       }
     }
+    if (merge && t + 1 < T) merge_step(t);
     compact();
   }
 
@@ -860,5 +1014,8 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
       _["z"] = wrap(z), _["slice"] = wrap(slice), _["slice_n"] = slice_n, _["flux"] = flux_out,
       _["t0"] = t0, _["cl_slice"] = wrap(out_slice), _["cl_id"] = wrap(out_id),
       _["cl_n"] = wrap(out_n), _["cl_carried"] = wrap(out_carried), _["ahead"] = ahead,
-      _["within"] = within, _["V"] = V, _["delta"] = delta);
+      _["within"] = within, _["V"] = V, _["delta"] = delta,
+      _["merges"] = List::create(_["slice"] = wrap(mg_slice), _["merged"] = wrap(mg_from),
+                                 _["into"] = wrap(mg_into), _["cos"] = wrap(mg_cos),
+                                 _["log_bf"] = wrap(mg_bf)));
 }

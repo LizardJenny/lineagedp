@@ -1,5 +1,16 @@
 # lineagedp (development version)
 
+* `lineage_fit()` gains forward-only merges, off by default (`merge = FALSE`), as in Paper 1's model and the
+  JavaScript (`mergeStep`). With `merge = TRUE`, two lineages that run side by side with close item mixes are
+  tested one cluster against two after each slice and, if one wins, go on as one from the next slice. No
+  observation is relabelled: `obs$lineage_raw` keeps each observation's own-slice lineage, `obs$lineage`
+  follows the merges, and `merges` lists them. Name guard (`merge_names`, default `"never"`): two lineages
+  that each have `merge_names_min` (10) observations in the window, mostly labelled, are never merged; a share
+  from 0 to 1 merges them only if their labels overlap that much, and `NULL` turns the guard off. The test's
+  other settings are arguments too (`merge_window`, `merge_min_weeks`, `merge_min_obs`, `merge_cos`,
+  `merge_margin`, `merge_evidence`). Golden tests check the merges against the JavaScript. Fits without
+  `merge` are unchanged.
+
 * `lineage_fit()` gains `origin`, a date that starts a slice, so weeks can start on a chosen day (pass any
   Monday for Monday-to-Sunday weeks). The first slice is the one holding the earliest observation, so it can
   start before the data; no observation is dropped. Flux windows follow the new slice starts. The default,

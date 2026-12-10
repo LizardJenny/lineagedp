@@ -49,6 +49,21 @@
 #' framework release. Lineages then change many items at once and a strong carried prior would cut them
 #' in two. For `flux_days` after each of `flux_dates`, the carry is `flux_carry` instead of `carry`.
 #'
+#' @section Merges:
+#' Gibbs moves of single observations cannot join two clusters, so a lineage that the sampler has cut
+#' in two that run side by side stays cut. With `merge = TRUE`, after each slice the fit tests pairs of
+#' open lineages that have run side by side (observations in the same `merge_min_weeks` of the last
+#' `merge_window` slices, at least `merge_min_obs` each) and whose mean item counts have cosine
+#' `merge_cos` or more. On those observations it compares one cluster against two with the model's
+#' own terms (the partition prior, the item marginal with copies scaled by `merge_evidence`, and the
+#' label marginal); if one cluster wins by more than `merge_margin` on the log scale, the smaller lineage
+#' goes on as part of the bigger from the next slice. Merges are forward only: no observation is
+#' relabelled, and `lineage_raw` in `obs` keeps each observation's lineage from its own slice, while
+#' `lineage` follows the merges. Name guard: two lineages that both have `merge_names_min` observations
+#' in the window, most of them labelled, are never merged (`merge_names = "never"`), or only if their
+#' label shares overlap by at least `merge_names` (a number from 0 to 1); `merge_names = NULL` turns the
+#' guard off. Labels say whether two big, named lineages are one deck, and without the guard lineages
+#' that share a large common core (as Pokemon decks share trainer cards) can merge across decks.
 #' @param data A data frame with one row per item of each observation: columns `obs` (the
 #'   observation's id), `item` and `count`, and optionally `part` (any labels; all one part if absent).
 #' @param date The date of each observation: a `Date` or `"YYYY-MM-DD"` vector, either named by
@@ -80,6 +95,12 @@
 #' @param min_mass A cluster whose carried mass falls below this is closed.
 #' @param sweeps Gibbs sweeps per slice.
 #' @param seed Seed for the sampler. The same data and seed always give the same fit.
+#' @param merge Join lineages that run side by side as one (see the Merges section). Off by default.
+#' @param merge_window,merge_min_weeks,merge_min_obs,merge_cos,merge_margin,merge_evidence Settings of
+#'   the merge test: slices looked at, slices both lineages must share, observations each, minimum
+#'   cosine, log Bayes factor margin, and the weight of each copy in the test.
+#' @param merge_names,merge_names_min Name guard of the merge test: `"never"`, a label-overlap share, or
+#'   `NULL` (off); and the observations in the window that make a lineage large enough for it.
 #' @param holdout Optional logical vector, laid out like `date`: observations to leave out of the fit
 #'   and score by their log predictive probability (`heldout` in the value). Comparing these scores
 #'   across settings is the way to tune `carry` and the rest without ground truth.
@@ -92,6 +113,8 @@
 #'     `flux` (whether the weaker carry applied).}
 #'   \item{`clusters`}{One row per lineage and slice it has observations in: `slice`, `lineage`, `n`
 #'     and `carried` (its decayed mass coming into the slice).}
+#'   \item{`merges`}{With `merge = TRUE`, one row per merge: `slice` (the first slice the two go on as
+#'     one), `merged` (the lineage that joined), `into`, `cos` and `log_bf`. `NULL` otherwise.}
 #'   \item{`heldout`}{With `holdout`, one row per held-out observation: `obs`, and its log predictive
 #'     probability `ahead` (before its slice is fitted, as a forecast) and `within` (after).}
 #'   \item{`params`}{The settings, the labels used, the vocabulary size and the per-slice decay.}
@@ -134,7 +157,16 @@ lineage_fit <- function(data,
                         min_mass = 0.05,
                         sweeps = 30,
                         seed = 1,
-                        holdout = NULL) {
+                        holdout = NULL,
+                        merge = FALSE,
+                        merge_window = 3,
+                        merge_min_weeks = 2,
+                        merge_min_obs = 3,
+                        merge_cos = 0.8,
+                        merge_margin = 0,
+                        merge_evidence = 0.5,
+                        merge_names = "never",
+                        merge_names_min = 10) {
   # ---- Check the arguments -------------------------------------------------------------------------
   stopifnot(is.data.frame(data))
   missing_cols <- setdiff(c("obs", "item", "count"), names(data))
@@ -157,6 +189,30 @@ lineage_fit <- function(data,
   if (!(is.numeric(seed) && length(seed) == 1 && is.finite(seed) &&
         seed >= 0 && seed < 2^32 && seed == floor(seed))) {
     stop("`seed` must be a whole number from 0 to 2^32 - 1", call. = FALSE)
+  }
+  if (!(isTRUE(merge) || isFALSE(merge))) stop("`merge` must be TRUE or FALSE", call. = FALSE)
+  for (arg in c("merge_window", "merge_min_weeks", "merge_min_obs", "merge_names_min")) {
+    value <- get(arg)
+    if (!(is.numeric(value) && length(value) == 1 && is.finite(value) && value >= 1 && value == floor(value))) {
+      stop("`", arg, "` must be one whole number of 1 or more", call. = FALSE)
+    }
+  }
+  for (arg in c("merge_cos", "merge_margin", "merge_evidence")) {
+    value <- get(arg)
+    if (!(is.numeric(value) && length(value) == 1 && is.finite(value))) {
+      stop("`", arg, "` must be one number", call. = FALSE)
+    }
+  }
+  if (merge_evidence <= 0) stop("`merge_evidence` must be positive", call. = FALSE)
+  names_guard <- if (is.null(merge_names)) {
+    NaN
+  } else if (identical(merge_names, "never")) {
+    Inf
+  } else if (is.numeric(merge_names) && length(merge_names) == 1 && is.finite(merge_names) &&
+             merge_names >= 0 && merge_names <= 1) {
+    merge_names
+  } else {
+    stop("`merge_names` must be \"never\", a share from 0 to 1, or NULL", call. = FALSE)
   }
   item_weights <- check_weights(item_weights, "item_weights")
   part_weights <- check_weights(part_weights, "part_weights")
@@ -252,7 +308,16 @@ lineage_fit <- function(data,
     sm_scans = 0L,
     sm_near = 0,
     stop_after = 0L,
-    t0_in = t0
+    t0_in = t0,
+    merge = as.integer(merge),
+    merge_window = as.integer(merge_window),
+    merge_min_weeks = as.integer(merge_min_weeks),
+    merge_min_lists = as.integer(merge_min_obs),
+    merge_cos = merge_cos,
+    merge_margin = merge_margin,
+    merge_evidence = merge_evidence,
+    merge_names = names_guard,
+    merge_names_min_lists = as.integer(merge_names_min)
   )
 
   # ---- Tidy the output -----------------------------------------------------------------------------
@@ -262,8 +327,27 @@ lineage_fit <- function(data,
   z[z < 0] <- NA_integer_  # held out
   first_seen <- unique(z[order(out$slice)])
   first_seen <- first_seen[!is.na(first_seen)]
-  z <- match(z, first_seen)
+  z_raw <- match(z, first_seen)
   cluster_id <- match(out$cl_id, first_seen)
+
+  # Merges: follow each merged lineage to the one it joined (chains included). Every lineage merged had
+  # observations, so its id is in first_seen.
+  merge_table <- NULL
+  z <- z_raw
+  if (merge) {
+    merged <- match(out$merges$merged, first_seen)
+    into <- match(out$merges$into, first_seen)
+    alias <- seq_along(first_seen)
+    for (m in seq_along(merged)) alias[alias == merged[m]] <- into[m]
+    z <- alias[z_raw]
+    merge_table <- data.frame(
+      slice = out$merges$slice + 1L,
+      merged = merged,
+      into = into,
+      cos = out$merges$cos,
+      log_bf = out$merges$log_bf
+    )
+  }
 
   n_slices <- length(out$slice_n)
   first_day <- as.Date(out$t0, origin = "1970-01-01")
@@ -276,6 +360,7 @@ lineage_fit <- function(data,
     lineage = z,
     stringsAsFactors = FALSE
   )
+  if (merge) obs_table$lineage_raw <- z_raw
   slice_table <- data.frame(
     slice = seq_len(n_slices),
     from = first_day + (seq_len(n_slices) - 1) * slice_days,
@@ -316,6 +401,10 @@ lineage_fit <- function(data,
     min_mass = min_mass,
     sweeps = sweeps,
     seed = seed,
+    merge = merge,
+    merge_settings = if (merge) list(window = merge_window, min_weeks = merge_min_weeks, min_obs = merge_min_obs,
+                                     cos = merge_cos, margin = merge_margin, evidence = merge_evidence,
+                                     names = merge_names, names_min = merge_names_min),
     labels_used = labels_used,
     vocabulary = out$V,
     delta = out$delta
@@ -327,6 +416,7 @@ lineage_fit <- function(data,
       slices = slice_table,
       clusters = cluster_table,
       heldout = heldout_table,
+      merges = merge_table,
       params = params
     ),
     class = "lineage_fit"

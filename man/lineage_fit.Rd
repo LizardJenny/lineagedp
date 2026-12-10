@@ -25,7 +25,16 @@ lineage_fit(
   min_mass = 0.05,
   sweeps = 30,
   seed = 1,
-  holdout = NULL
+  holdout = NULL,
+  merge = FALSE,
+  merge_window = 3,
+  merge_min_weeks = 2,
+  merge_min_obs = 3,
+  merge_cos = 0.8,
+  merge_margin = 0,
+  merge_evidence = 0.5,
+  merge_names = "never",
+  merge_names_min = 10
 )
 }
 \arguments{
@@ -83,6 +92,15 @@ still guide the starting placement).}
 \item{holdout}{Optional logical vector, laid out like \code{date}: observations to leave out of the fit
 and score by their log predictive probability (\code{heldout} in the value). Comparing these scores
 across settings is the way to tune \code{carry} and the rest without ground truth.}
+
+\item{merge}{Join lineages that run side by side as one (see the Merges section). Off by default.}
+
+\item{merge_window, merge_min_weeks, merge_min_obs, merge_cos, merge_margin, merge_evidence}{Settings of
+the merge test: slices looked at, slices both lineages must share, observations each, minimum
+cosine, log Bayes factor margin, and the weight of each copy in the test.}
+
+\item{merge_names, merge_names_min}{Name guard of the merge test: \code{"never"}, a label-overlap share, or
+\code{NULL} (off); and the observations in the window that make a lineage large enough for it.}
 }
 \value{
 An object of class \code{lineage_fit}, a list with:
@@ -93,6 +111,8 @@ id, numbered in order of first appearance; \code{NA} for held-out observations).
 \code{flux} (whether the weaker carry applied).}
 \item{\code{clusters}}{One row per lineage and slice it has observations in: \code{slice}, \code{lineage}, \code{n}
 and \code{carried} (its decayed mass coming into the slice).}
+\item{\code{merges}}{With \code{merge = TRUE}, one row per merge: \code{slice} (the first slice the two go on as
+one), \code{merged} (the lineage that joined), \code{into}, \code{cos} and \code{log_bf}. \code{NULL} otherwise.}
 \item{\code{heldout}}{With \code{holdout}, one row per held-out observation: \code{obs}, and its log predictive
 probability \code{ahead} (before its slice is fitted, as a forecast) and \code{within} (after).}
 \item{\code{params}}{The settings, the labels used, the vocabulary size and the per-slice decay.}
@@ -156,6 +176,24 @@ Gibbs sweeps can then move any of them.
 Some dates bring sudden change: a ban or a set release in a card game, a new parliament, a major
 framework release. Lineages then change many items at once and a strong carried prior would cut them
 in two. For \code{flux_days} after each of \code{flux_dates}, the carry is \code{flux_carry} instead of \code{carry}.
+}
+
+\section{Merges}{
+
+Gibbs moves of single observations cannot join two clusters, so a lineage that the sampler has cut
+in two that run side by side stays cut. With \code{merge = TRUE}, after each slice the fit tests pairs of
+open lineages that have run side by side (observations in the same \code{merge_min_weeks} of the last
+\code{merge_window} slices, at least \code{merge_min_obs} each) and whose mean item counts have cosine
+\code{merge_cos} or more. On those observations it compares one cluster against two with the model's
+own terms (the partition prior, the item marginal with copies scaled by \code{merge_evidence}, and the
+label marginal); if one cluster wins by more than \code{merge_margin} on the log scale, the smaller lineage
+goes on as part of the bigger from the next slice. Merges are forward only: no observation is
+relabelled, and \code{lineage_raw} in \code{obs} keeps each observation's lineage from its own slice, while
+\code{lineage} follows the merges. Name guard: two lineages that both have \code{merge_names_min} observations
+in the window, most of them labelled, are never merged (\code{merge_names = "never"}), or only if their
+label shares overlap by at least \code{merge_names} (a number from 0 to 1); \code{merge_names = NULL} turns the
+guard off. Labels say whether two big, named lineages are one deck, and without the guard lineages
+that share a large common core (as Pokemon decks share trainer cards) can merge across decks.
 }
 
 \examples{
