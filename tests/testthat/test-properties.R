@@ -79,6 +79,40 @@ test_that("flux windows are the slices starting within flux_days of a date, also
   expect_identical(none$obs$lineage, fit0$obs$lineage)
 })
 
+test_that("origin lines slices up with a chosen date, and the default is the earliest date", {
+  # The simulated data starts on a Monday, so any Monday reproduces the default exactly.
+  expect_identical(weekdays(min(sim$info$date)), "Monday")
+  monday <- fit_sim(origin = "2031-10-06")
+  expect_identical(monday$obs, fit0$obs)
+  expect_identical(monday$slices, fit0$slices)
+  expect_identical(monday$clusters, fit0$clusters)
+  expect_null(fit0$params$origin)
+
+  # Thursday weeks: the first slice starts on the Thursday before the data, nothing is dropped.
+  thursday <- fit_sim(origin = as.Date("2031-11-06"))
+  expect_identical(thursday$slices$from[1], as.Date("2031-10-30"))
+  expect_true(all(weekdays(thursday$slices$from) == "Thursday"))
+  expect_equal(nrow(thursday$slices), 11)
+  expect_equal(sum(thursday$slices$n), nrow(sim$info))
+  expected_slice <- as.integer(floor(as.numeric(sim$info$date - as.Date("2031-10-30")) / 7)) + 1L
+  expect_identical(thursday$obs$slice, expected_slice)
+  expect_identical(thursday$params$origin, as.Date("2031-11-06"))
+
+  # Only the alignment matters: a Thursday before, inside or after the data gives the same fit.
+  before <- fit_sim(origin = "2030-01-03")
+  after <- fit_sim(origin = "2040-02-02")
+  expect_identical(before$obs, thursday$obs)
+  expect_identical(after$obs, thursday$obs)
+
+  # The lineages are still recovered.
+  expect_gt(adjusted_rand(thursday$obs$lineage, sim$info$lineage), 0.9)
+
+  # Flux windows follow the new slice starts.
+  flux <- fit_sim(origin = "2031-11-06", flux_dates = "2031-12-30", flux_days = 14)
+  expect_identical(as.character(flux$slices$from[flux$slices$flux]),
+                   c("2031-12-25", "2032-01-01", "2032-01-08"))
+})
+
 test_that("held-out observations are left out and scored", {
   hold <- seq_len(nrow(sim$info)) %% 5 == 0
   fit <- fit_sim(holdout = hold)
@@ -102,6 +136,9 @@ test_that("bad input is refused with a clear message", {
   expect_error(lineage_fit(sim$data, sim$info$date, flux_dates = "soon"), "flux_dates|YYYY")
   expect_error(lineage_fit(sim$data, sim$info$date, carry = -1), "carry")
   expect_error(lineage_fit(sim$data, sim$info$date, seed = 1.5), "seed")
+  expect_error(lineage_fit(sim$data, sim$info$date, origin = "monday"), "origin")
+  expect_error(lineage_fit(sim$data, sim$info$date, origin = c("2031-11-03", "2031-11-04")), "origin")
+  expect_error(lineage_fit(sim$data, sim$info$date, origin = NA), "origin")
 })
 
 test_that("summaries agree with the fit", {

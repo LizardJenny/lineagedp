@@ -1,3 +1,11 @@
+# lineagedp (development version)
+
+* `lineage_fit()` gains `origin`, a date that starts a slice, so weeks can start on a chosen day (pass any
+  Monday for Monday-to-Sunday weeks). The first slice is the one holding the earliest observation, so it can
+  start before the data; no observation is dropped. Flux windows follow the new slice starts. The default,
+  `origin = NULL`, starts the first slice on the earliest date as before, and fits are bit for bit those of
+  0.4.1 (the golden tests are unchanged). `lineage_variants()` is unchanged.
+
 # lineagedp 0.4.1
 
 * Temporal variants are faster by default, with slightly different results: `split_scans` now defaults to

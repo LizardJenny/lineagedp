@@ -16,6 +16,7 @@ lineage_fit(
   flux_days = 21,
   half_life = 7,
   slice_days = 7,
+  origin = NULL,
   alpha = 3,
   beta = 0.03,
   label_weight = 1,
@@ -54,6 +55,13 @@ named count 1.}
 \item{half_life}{Half-life, in days, of a cluster's carried mass.}
 
 \item{slice_days}{Length of a slice in days.}
+
+\item{origin}{Optional date that starts a slice: a \code{Date} or \code{"YYYY-MM-DD"}. Slices are lined up so
+that one starts on \code{origin}, every \code{slice_days} days before and after it; the date can fall before,
+inside or after the data. The first slice is the one holding the earliest observation, so it can
+start before that observation and hold only a few days of data; no observation is dropped. For
+weeks running Monday to Sunday, pass any Monday. \code{NULL} (the default) starts the first slice on
+the earliest date.}
 
 \item{alpha}{Concentration: the prior weight of a new cluster in each slice.}
 
@@ -109,7 +117,8 @@ its own weight through \code{part_weights}.
 
 \section{The model}{
 
-Time is cut into slices of \code{slice_days} days. Within a slice the observations are clustered by a
+Time is cut into slices of \code{slice_days} days, starting on the first date in the data, or lined up
+with \code{origin} if given. Within a slice the observations are clustered by a
 Dirichlet process mixture of Dirichlet-multinomials, fitted by Gibbs sampling. What links the slices
 is the prior: each cluster's item counts from earlier slices are decayed (half-life \code{half_life}
 days), rescaled to a fixed total of \code{carry} weighted copies, and used as that cluster's prior in the

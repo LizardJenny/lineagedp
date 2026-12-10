@@ -247,7 +247,8 @@ temporal_variants <- function(members, row_obs, token, x, days, alpha, carry, ba
     split_merge = as.integer(split_merge),
     sm_scans = as.integer(split_scans),
     sm_near = split_near,
-    stop_after = as.integer(stop_after)
+    stop_after = as.integer(stop_after),
+    t0_in = NA_real_  # slices start on the lineage's earliest date
   )
 
   # Variants in order of their first observation, then biggest first (ties keep that order). Small ones
