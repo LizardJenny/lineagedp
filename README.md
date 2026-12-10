@@ -242,6 +242,20 @@ forecast) and after (`within`). Compare these across settings: a carry that is t
 each lineage holds, and one that is too strong can't follow a lineage that changes. `lineage_seeds()`
 refits with several seeds and reports how well they agree.
 
+`lineage_tune()` does this search for you, on any data. It fits many configurations (a random joint
+search by default, or a grid), scores each by held-out prediction and by agreement between seeds, and
+recommends one; `summary()` shows which settings move the scores at all, and `plot()` draws them. It can
+also score against reference labels you trust (`truth`) or a scoring function of your own, tune the
+variants pass (`model = "variants"`), and run its fits in parallel (`cores`, or a `future` plan):
+
+```r
+tuned <- lineage_tune(data, date = info$date, label = info$label,
+                      item_weights = c(lodash = 0.3), part_weights = c(dev = 0.5),
+                      n = 40, cores = 4)
+summary(tuned)
+fit <- do.call(lineage_fit, c(list(data, info$date, info$label), tuned$recommended))
+```
+
 ## Licence
 
 MIT. See `LICENSE.md`.
