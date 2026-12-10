@@ -7,6 +7,14 @@
   memory fell from 4.0 to 1.6 GB at about the same speed; 122k samples (38k imports), which ran out of
   memory on a 15 GB machine, fit in 2.9 GB. Split-merge fits are about 20% slower.
 
+* `lineage_fit()` takes several names per observation: give `label` as a list of character vectors. Each
+  name in an observation's bag is a further noisy observation of its cluster, scored one after another under
+  the cluster's Dirichlet-multinomial name mix (tempered by `label_weight`), so overlapping memberships and
+  names from several sources can be used together. `min_label` counts the observations carrying each name;
+  rarer names are dropped from the bags. The first kept name guides the label-guided start. The output
+  shows a bag as its names joined by `"|"`, and `lineages()` takes the majority over the single names.
+  Bags of one name give exactly the single-label fit.
+
 * New `lineage_tune()`: tunes `lineage_fit()` (or `lineage_variants()`, with `model = "variants"`) on any
   data. It fits a random joint search (default, `n = 30`) or a grid over a search space, by default the
   ranges of Paper 1's sensitivity analysis (`tune_space()`; set your own with value vectors and
