@@ -23,31 +23,65 @@ draws <- function(expr) {
 test_that("events find the birth, the offshoot's split from its parent, and nothing before slice 1", {
   ev <- lineage_events(fit_p, sim_p$data)
   expect_named(ev, c("slice", "date", "event", "lineage", "other", "distance", "label"))
-  expect_true(all(ev$event %in% c("present", "birth", "split", "merge", "return", "death")))
+  expect_true(all(ev$event %in% c("present", "birth", "split", "offshoot", "merge", "return", "death")))
+  # The plain Gibbs fit never splits: new lineages are births or (inferred) offshoots.
+  expect_null(fit_p$splits)
+  expect_false(any(ev$event == "split"))
   expect_true(all(ev$slice >= 1 & ev$slice <= nrow(fit_p$slices)))
   expect_equal(ev$date, fit_p$slices$from[ev$slice])
   expect_false(is.unsorted(ev$slice))
 
   # Two lineages are planted after the start: one born from nothing (week 6), then the offshoot of a
-  # live lineage (week 10). The offshoot is a split, close to its parent; the other is a plain birth.
+  # live lineage (week 10). The offshoot is found as one, close to its parent; the other is a plain birth.
   first_seen <- sort(tapply(sim_p$info$date, sim_p$info$lineage, min))
   born <- fitted_as(names(first_seen)[length(first_seen) - 1])
   offshoot <- fitted_as(names(first_seen)[length(first_seen)])
-  expect_equal(ev$event[ev$lineage == born & ev$event %in% c("birth", "split")], "birth")
-  split <- ev[ev$lineage == offshoot & ev$event %in% c("birth", "split"), ]
-  expect_equal(split$event, "split")
+  expect_equal(ev$event[ev$lineage == born & ev$event %in% c("birth", "offshoot")], "birth")
+  split <- ev[ev$lineage == offshoot & ev$event %in% c("birth", "offshoot"), ]
+  expect_equal(split$event, "offshoot")
   expect_lte(split$distance, 0.65)
   expect_true(split$other %in% fit_p$obs$lineage[fit_p$obs$slice == split$slice - 1])
 
-  # Every big lineage appears once as present, birth or split.
-  starts <- ev[ev$event %in% c("present", "birth", "split"), ]
+  # Every big lineage appears once as present, birth or offshoot.
+  starts <- ev[ev$event %in% c("present", "birth", "offshoot"), ]
   expect_false(anyDuplicated(starts$lineage) > 0)
   expect_setequal(starts$lineage, lineages(fit_p, min_n = 5)$lineage)
 
-  # Without data the same events come out, splits found by label instead.
+  # Without data the same lineages start, offshoots found by label instead.
   no_data <- lineage_events(fit_p)
-  expect_setequal(no_data$lineage[no_data$event %in% c("birth", "split")],
-                  ev$lineage[ev$event %in% c("birth", "split")])
+  expect_setequal(no_data$lineage[no_data$event %in% c("birth", "offshoot")],
+                  ev$lineage[ev$event %in% c("birth", "offshoot")])
+})
+
+test_that("with split-merge, the sampler's own splits are recorded and come out as split events", {
+  # Items only: without labels to place it, the offshoot is opened by a split of its parent.
+  sm <- lineage_fit(sim_p$data, sim_p$info$date,
+                    item_weights = sim_p$item_weights, part_weights = sim_p$part_weights,
+                    split_merge = 20, split_guard = NULL)
+  expect_named(sm$splits, c("slice", "lineage", "parent"))
+  expect_gte(sm$split_merge$taken[sm$split_merge$move == "split"], nrow(sm$splits))
+
+  first_seen <- sort(tapply(sim_p$info$date, sim_p$info$lineage, min))
+  in_fit <- function(planted) {
+    l <- sm$obs$lineage[sim_p$info$lineage == planted]
+    as.integer(names(which.max(table(l))))
+  }
+  offshoot <- in_fit(names(first_seen)[length(first_seen)])
+  expect_true(offshoot %in% sm$splits$lineage)
+  parent <- sm$splits$parent[sm$splits$lineage == offshoot]
+  expect_true(all(parent %in% sm$obs$lineage[sm$obs$slice == min(sm$splits$slice) - 1]))
+
+  # Each recorded lineage has observations in the slice of its split, and none before it.
+  for (r in seq_len(nrow(sm$splits))) {
+    own <- sm$obs$slice[!is.na(sm$obs$lineage) & sm$obs$lineage == sm$splits$lineage[r]]
+    expect_equal(min(own), sm$splits$slice[r])
+  }
+
+  ev <- lineage_events(sm, sim_p$data, min_n = 1)
+  expect_setequal(ev$lineage[ev$event == "split"], unique(sm$splits$lineage))
+  expect_equal(ev$other[ev$event == "split" & ev$lineage == offshoot], parent[1])
+  expect_false(any(ev$event == "offshoot" & ev$lineage %in% sm$splits$lineage))
+  expect_identical(draws(plot(sm, "timeline", data = sim_p$data, min_n = 1)), sm)
 })
 
 test_that("merges of a fit come out as merge events, and the timeline draws them", {

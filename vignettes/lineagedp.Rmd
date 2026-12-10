@@ -191,15 +191,27 @@ biggest lineages with their signature items (given the data), the settings and s
 summary(fit, data = sim$data, variants = v)
 ```
 
-The events come from `lineage_events()`. A lineage that appears after the first slice is a `split` if its first
-observations are close to a lineage of the slice before (Hellinger distance of the item mixes at most `near`,
-0.65 by default), and a `birth` otherwise. The offshoot planted in week 10 should come out as a split of its
-parent, and the lineages born in weeks 6 and 18 as births. The small lineage that is cut in two at the flux
-event shows as a death and a second birth:
+The events come from `lineage_events()`. Merges and splits are what the sampler did, read from the fit. The plain
+Gibbs fit (`split_merge = 0`, the default) never splits a lineage: it opens every new lineage from the base
+measure, with no parent. So a new lineage whose first observations are close to a lineage of the slice before
+(Hellinger distance of the item mixes at most `near`, 0.65 by default) is marked as an `offshoot` of it, an
+inference rather than something the model did, and any other new lineage as a `birth`. The offshoot planted in
+week 10 should come out as an offshoot of its parent, and the lineages born in weeks 6 and 18 as births. The
+small lineage that is cut in two at the flux event shows as a death and a second birth:
 
 ```{r}
 ev <- lineage_events(fit, sim$data)
 ev[ev$event != "present", ]
+```
+
+With split-merge on, the sampler records each split it keeps (`fit$splits`), and those come out as `split`
+events, with the lineage it was split from. Fitted on the items alone, the offshoot is opened by such a split:
+
+```{r}
+sm <- lineage_fit(sim$data, sim$info$date,
+                  item_weights = sim$item_weights, part_weights = sim$part_weights,
+                  flux_dates = sim$flux_date, split_merge = 20, split_guard = NULL)
+sm$splits
 ```
 
 `plot()` draws six views of a fit with base graphics, chosen by `type`. `"shares"` (the default) is the share of
@@ -209,8 +221,8 @@ each lineage over time, as lines or stacked:
 plot(fit, style = "stacked")
 ```
 
-`"timeline"` has one row per lineage, with births, splits (an arrow from the parent), merges, returns and deaths
-marked. Flux slices are shaded:
+`"timeline"` has one row per lineage, with births, splits (an arrow from the parent), offshoots (a dotted arrow),
+merges, returns and deaths marked. Flux slices are shaded:
 
 ```{r, fig.height = 4.5}
 plot(fit, "timeline", data = sim$data)

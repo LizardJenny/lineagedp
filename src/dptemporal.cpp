@@ -68,6 +68,7 @@ struct Cluster {
   double now_lab_total = 0;
 
   bool open = true;  // closed once its carried mass falls below min_mass; never reopened
+  int split_from = -1;  // the cluster it was split from by an accepted split-merge split this slice (-1: none)
 
   std::vector<double> carry_tok, now_tok;  // token counts, carried and this slice
   std::vector<double> tot;                 // rescaled carried counts + this slice's counts
@@ -637,7 +638,10 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
     }
     if (ok) {
       sm_taken[type]++;
-      if (type == SPLIT) spare = -1;
+      if (type == SPLIT) {
+        spare = -1;
+        K[B].split_from = A;
+      }
       if (type == MERGE) spare = B;
       return;
     }
@@ -666,6 +670,8 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
   // recorded. Name guard: two clusters that both have merge_names_min_lists observations in the window, most
   // of them labelled, are merged only if their label shares overlap by merge_names (Inf: never; NaN: no guard).
   std::vector<int> mg_slice, mg_from, mg_into;
+  // Accepted split-merge splits whose new cluster still has observations at the end of the slice.
+  std::vector<int> sp_slice, sp_from, sp_into;
   std::vector<double> mg_cos, mg_bf;
   struct MGroup {
     int k = 0, n = 0, named = 0;
@@ -1029,6 +1035,11 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
         out_id.push_back(z[i]);
         out_n.push_back(K[z[i]].n_now);
         out_carried.push_back(K[z[i]].mass);
+        if (K[z[i]].split_from >= 0) {
+          sp_slice.push_back(t);
+          sp_from.push_back(K[z[i]].split_from);
+          sp_into.push_back(z[i]);
+        }
       }
     }
 
@@ -1036,6 +1047,7 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
     // Clusters whose carried mass has decayed below min_mass are closed and their memory freed.
     for (int k = 0; k < static_cast<int>(K.size()); k++) {
       Cluster& c = K[k];
+      c.split_from = -1;
       if (!c.open) continue;
 
       for (int v = 0; v < V; v++) {
@@ -1085,6 +1097,8 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
       _["merges"] = List::create(_["slice"] = wrap(mg_slice), _["merged"] = wrap(mg_from),
                                  _["into"] = wrap(mg_into), _["cos"] = wrap(mg_cos),
                                  _["log_bf"] = wrap(mg_bf)),
+      _["splits"] = List::create(_["slice"] = wrap(sp_slice), _["from"] = wrap(sp_from),
+                                 _["into"] = wrap(sp_into)),
       _["split_merge"] = List::create(_["tried"] = IntegerVector(sm_tried, sm_tried + 3),
                                       _["taken"] = IntegerVector(sm_taken, sm_taken + 3),
                                       _["guarded"] = sm_guarded));

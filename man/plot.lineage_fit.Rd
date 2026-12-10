@@ -54,8 +54,10 @@ same views with ggplot2.
 (\code{style = "lines"}, the default, or \code{"stacked"}, where the rest are pooled as "other"). Flux
 slices are marked on the time axis.}
 \item{\code{"timeline"}}{One row per lineage (the \code{top} biggest): a bar over the slices it has
-observations in, with births, splits (a line from the parent), merges, returns and deaths
-marked, as found by \code{\link[=lineage_events]{lineage_events()}}. \code{data} is optional; with it, splits are found by item mix.}
+observations in, with births, splits (an arrow from the parent), offshoots (a dotted arrow from the
+lineage it looks like), merges, returns and deaths marked, as found by \code{\link[=lineage_events]{lineage_events()}}. Splits
+are the sampler's own (with \code{split_merge}); offshoots are inferred. \code{data} is optional; with it,
+offshoots are found by item mix.}
 \item{\code{"variants"}}{The share of each variant (build) of one lineage in each slice, stacked. Needs
 \code{variants} from \code{\link[=lineage_variants]{lineage_variants()}}.}
 \item{\code{"signature"}}{The signature items of the \code{top} biggest lineages (or, with \code{variants}, of the

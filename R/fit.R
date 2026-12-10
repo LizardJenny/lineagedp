@@ -154,6 +154,11 @@
 #'     one), `merged` (the lineage that joined), `into`, `cos` and `log_bf`. `NULL` otherwise.}
 #'   \item{`split_merge`}{With `split_merge` above 0, one row per kind of proposal (`split`, `merge`,
 #'     `realloc`): `tried`, `taken`, and `guarded` (splits the guard refused). `NULL` otherwise.}
+#'   \item{`splits`}{With `split_merge` above 0, one row per accepted split whose new lineage still had
+#'     observations at the end of the slice: `slice`, `lineage` (the new lineage, as in `obs$lineage_raw`
+#'     with merges, `obs$lineage` without) and `parent` (the lineage it was split from; `NA` if that
+#'     cluster kept no observations). `NULL` otherwise. Without split-merge the sampler never splits a
+#'     lineage: every new lineage is opened from the base measure, with no parent.}
 #'   \item{`heldout`}{With `holdout`, one row per held-out observation: `obs`, and its log predictive
 #'     probability `ahead` (before its slice is fitted, as a forecast) and `within` (after).}
 #'   \item{`params`}{The settings, the labels used, the vocabulary size and the per-slice decay.}
@@ -467,7 +472,15 @@ lineage_fit <- function(data,
     carried = out$cl_carried
   )
   sm_table <- NULL
+  split_table <- NULL
   if (split_merge > 0) {
+    # Accepted splits whose new lineage kept observations to the end of its slice. A split can be undone
+    # within the slice, by a merge move or by Gibbs moves, and then it isn't listed.
+    split_table <- data.frame(
+      slice = out$splits$slice + 1L,
+      lineage = match(out$splits$into, first_seen),
+      parent = match(out$splits$from, first_seen)
+    )
     sm_table <- data.frame(
       move = c("split", "merge", "realloc"),
       tried = out$split_merge$tried,
@@ -526,6 +539,7 @@ lineage_fit <- function(data,
       heldout = heldout_table,
       merges = merge_table,
       split_merge = sm_table,
+      splits = split_table,
       params = params
     ),
     class = "lineage_fit"

@@ -97,17 +97,19 @@ gg_timeline <- function(fit, data, top, col, min_n) {
                                                         fill = .data$name), show.legend = FALSE) +
     ggplot2::scale_fill_manual(values = stats::setNames(col, tl$names))
 
-  link <- ev[ev$event %in% c("split", "merge") & as.character(ev$other) %in% tl$lineages, ]
+  link <- ev[ev$event %in% c("split", "offshoot", "merge") & as.character(ev$other) %in% tl$lineages, ]
   if (nrow(link) > 0) {
-    link$from_y <- y(name_of[as.character(ifelse(link$event == "split", link$other, link$lineage))])
-    link$to_y <- y(name_of[as.character(ifelse(link$event == "split", link$lineage, link$other))])
+    down <- link$event != "merge"
+    link$from_y <- y(name_of[as.character(ifelse(down, link$other, link$lineage))])
+    link$to_y <- y(name_of[as.character(ifelse(down, link$lineage, link$other))])
     p <- p + ggplot2::geom_segment(data = link, ggplot2::aes(x = .data$date, xend = .data$date,
                                                              y = .data$from_y, yend = .data$to_y,
                                                              linetype = .data$event),
                                    arrow = ggplot2::arrow(length = ggplot2::unit(0.08, "inches")),
-                                   show.legend = FALSE)
+                                   show.legend = FALSE) +
+      ggplot2::scale_linetype_manual(values = c(split = "solid", offshoot = "dotted", merge = "dashed"))
   }
-  shapes <- c(birth = 16, split = 17, `return` = 1, merge = 15, death = 4)
+  shapes <- c(birth = 16, split = 17, offshoot = 2, `return` = 1, merge = 15, death = 4)
   marks <- ev[ev$event %in% names(shapes), ]
   p + ggplot2::geom_point(data = marks, ggplot2::aes(.data$at, y(.data$name), shape = .data$event)) +
     ggplot2::scale_shape_manual(values = shapes, name = NULL) +

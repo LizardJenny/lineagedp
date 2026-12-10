@@ -2,7 +2,7 @@
 % Please edit documentation in R/events.R
 \name{lineage_events}
 \alias{lineage_events}
-\title{Births, splits, merges, returns and deaths of lineages}
+\title{Births, splits, offshoots, merges, returns and deaths of lineages}
 \usage{
 lineage_events(
   fit,
@@ -17,7 +17,7 @@ lineage_events(
 \arguments{
 \item{fit}{A \code{lineage_fit}.}
 
-\item{data}{Optional: the data the fit was made from, as for \code{\link[=lineage_fit]{lineage_fit()}}. With it, splits are
+\item{data}{Optional: the data the fit was made from, as for \code{\link[=lineage_fit]{lineage_fit()}}. With it, offshoots are
 found by item mix rather than by label.}
 
 \item{item_weights, part_weights}{Weights for the item mixes. By default, the fit's own.}
@@ -26,30 +26,39 @@ found by item mix rather than by label.}
 
 \item{gap}{Slices without observations after which a lineage's next observation is a \code{return}.}
 
-\item{near}{Largest Hellinger distance between a newborn lineage and its parent for a \code{split}. In the
+\item{near}{Largest Hellinger distance between a newborn lineage and the lineage it came from for an
+\code{offshoot}. In the
 simulations an offshoot that swaps four core items is about 0.55 from its parent, and unrelated
 lineages 0.8 or more apart.}
 }
 \value{
 A data frame with one row per event: \code{slice}, \code{date} (the slice's first day), \code{event},
-\code{lineage}, \code{other} (the parent of a split or the lineage a merge joined; \code{NA} otherwise),
-\code{distance} (Hellinger distance to the parent of a split found by item mix; \code{NA} otherwise) and
+\code{lineage}, \code{other} (the parent of a split or offshoot, or the lineage a merge joined; \code{NA}
+otherwise), \code{distance} (Hellinger distance of an offshoot found by item mix; \code{NA} otherwise) and
 \code{label} (the lineage's most common label).
 }
 \description{
 Reads a fit as a list of events, one row per event, in date order. These are the events a lineage
 timeline shows (\code{\link[=plot.lineage_fit]{plot.lineage_fit()}} with \code{type = "timeline"}).
 }
+\details{
+Splits and merges are what the sampler did, read from the fit. Offshoots are inferred: the plain Gibbs
+sampler never splits a lineage (it opens every new lineage from the base measure, with no parent), so
+a new lineage that looks like an existing one is marked as an offshoot of it, by item mix or by label.
+}
 \section{Events}{
 
 \describe{
 \item{\code{birth}}{A lineage's first slice with observations (other than in the first slice of the fit,
 where every lineage is \code{present}).}
-\item{\code{split}}{A birth whose first observations look like an existing lineage: \code{other} is that
-lineage (the parent). With \code{data}, the parent is the lineage open in the slice before whose item mix
-is nearest the newborn's first-slice mix, if their Hellinger distance is at most \code{near}. Without
-\code{data}, it is the open lineage that most often carries the newborn's most common label in its
-first slice. A birth that matches neither way stays a \code{birth}.}
+\item{\code{split}}{The lineage was opened by an accepted split-merge split of \code{other} (fits with
+\code{split_merge} above 0; from the fit's \code{splits}).}
+\item{\code{offshoot}}{Inferred, not done by the sampler: a birth whose first observations look like an
+existing lineage, \code{other}. With \code{data}, \code{other} is the lineage with observations in the slice before
+whose item mix is nearest the newborn's first-slice mix, if their Hellinger distance is at most
+\code{near}. Without \code{data}, it is the lineage of the slice before or the same slice that most often
+carries the newborn's most common label in its first slice. A birth that matches neither way stays
+a \code{birth}.}
 \item{\code{merge}}{From the fit's \code{merges} (fits with \code{merge = TRUE}): \code{lineage} joined \code{other} from this
 slice on.}
 \item{\code{return}}{A lineage has observations again after \code{gap} or more slices without any.}

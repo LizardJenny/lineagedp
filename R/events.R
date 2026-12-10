@@ -1,17 +1,24 @@
-#' Births, splits, merges, returns and deaths of lineages
+#' Births, splits, offshoots, merges, returns and deaths of lineages
 #'
 #' Reads a fit as a list of events, one row per event, in date order. These are the events a lineage
 #' timeline shows ([plot.lineage_fit()] with `type = "timeline"`).
+#'
+#' Splits and merges are what the sampler did, read from the fit. Offshoots are inferred: the plain Gibbs
+#' sampler never splits a lineage (it opens every new lineage from the base measure, with no parent), so
+#' a new lineage that looks like an existing one is marked as an offshoot of it, by item mix or by label.
 #'
 #' @section Events:
 #' \describe{
 #'   \item{`birth`}{A lineage's first slice with observations (other than in the first slice of the fit,
 #'     where every lineage is `present`).}
-#'   \item{`split`}{A birth whose first observations look like an existing lineage: `other` is that
-#'     lineage (the parent). With `data`, the parent is the lineage open in the slice before whose item mix
-#'     is nearest the newborn's first-slice mix, if their Hellinger distance is at most `near`. Without
-#'     `data`, it is the open lineage that most often carries the newborn's most common label in its
-#'     first slice. A birth that matches neither way stays a `birth`.}
+#'   \item{`split`}{The lineage was opened by an accepted split-merge split of `other` (fits with
+#'     `split_merge` above 0; from the fit's `splits`).}
+#'   \item{`offshoot`}{Inferred, not done by the sampler: a birth whose first observations look like an
+#'     existing lineage, `other`. With `data`, `other` is the lineage with observations in the slice before
+#'     whose item mix is nearest the newborn's first-slice mix, if their Hellinger distance is at most
+#'     `near`. Without `data`, it is the lineage of the slice before or the same slice that most often
+#'     carries the newborn's most common label in its first slice. A birth that matches neither way stays
+#'     a `birth`.}
 #'   \item{`merge`}{From the fit's `merges` (fits with `merge = TRUE`): `lineage` joined `other` from this
 #'     slice on.}
 #'   \item{`return`}{A lineage has observations again after `gap` or more slices without any.}
@@ -21,18 +28,19 @@
 #' Small lineages are mostly noise: only lineages with `min_n` or more observations get events.
 #'
 #' @param fit A `lineage_fit`.
-#' @param data Optional: the data the fit was made from, as for [lineage_fit()]. With it, splits are
+#' @param data Optional: the data the fit was made from, as for [lineage_fit()]. With it, offshoots are
 #'   found by item mix rather than by label.
 #' @param item_weights,part_weights Weights for the item mixes. By default, the fit's own.
 #' @param min_n Lineages with fewer observations are left out.
 #' @param gap Slices without observations after which a lineage's next observation is a `return`.
-#' @param near Largest Hellinger distance between a newborn lineage and its parent for a `split`. In the
+#' @param near Largest Hellinger distance between a newborn lineage and the lineage it came from for an
+#'   `offshoot`. In the
 #'   simulations an offshoot that swaps four core items is about 0.55 from its parent, and unrelated
 #'   lineages 0.8 or more apart.
 #'
 #' @return A data frame with one row per event: `slice`, `date` (the slice's first day), `event`,
-#'   `lineage`, `other` (the parent of a split or the lineage a merge joined; `NA` otherwise),
-#'   `distance` (Hellinger distance to the parent of a split found by item mix; `NA` otherwise) and
+#'   `lineage`, `other` (the parent of a split or offshoot, or the lineage a merge joined; `NA`
+#'   otherwise), `distance` (Hellinger distance of an offshoot found by item mix; `NA` otherwise) and
 #'   `label` (the lineage's most common label).
 #'
 #' @examples
@@ -81,10 +89,15 @@ lineage_events <- function(fit,
     )
   }
 
+  splits <- fit$splits
   for (l in keep) {
     s <- present[[as.character(l)]]
     first <- s[1]
-    if (first > 1) {
+    done <- !is.null(splits) && l %in% splits$lineage
+    if (done) {
+      sp <- splits[splits$lineage == l, ][1, ]
+      add(sp$slice, "split", l, sp$parent)
+    } else if (first > 1) {
       parent <- NA_integer_
       distance <- NA_real_
       # Candidate parents: lineages with observations in the slice before, other than this one.
@@ -109,7 +122,7 @@ lineage_events <- function(fit,
           }
         }
       }
-      if (is.na(parent)) add(first, "birth", l) else add(first, "split", l, parent, distance)
+      if (is.na(parent)) add(first, "birth", l) else add(first, "offshoot", l, parent, distance)
     } else {
       add(first, "present", l)
     }
@@ -136,7 +149,7 @@ lineage_events <- function(fit,
   out <- do.call(rbind, events)
   out$date <- fit$slices$from[out$slice]
   out$label <- vapply(out$lineage, label_of, character(1))
-  order_of <- c(present = 1, birth = 2, split = 3, `return` = 4, merge = 5, death = 6)
+  order_of <- c(present = 1, birth = 2, split = 3, offshoot = 4, `return` = 5, merge = 6, death = 7)
   out <- out[order(out$slice, order_of[out$event], out$lineage), ]
   out <- out[, c("slice", "date", "event", "lineage", "other", "distance", "label")]
   rownames(out) <- NULL

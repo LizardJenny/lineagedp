@@ -9,8 +9,10 @@
 #'     (`style = "lines"`, the default, or `"stacked"`, where the rest are pooled as "other"). Flux
 #'     slices are marked on the time axis.}
 #'   \item{`"timeline"`}{One row per lineage (the `top` biggest): a bar over the slices it has
-#'     observations in, with births, splits (a line from the parent), merges, returns and deaths
-#'     marked, as found by [lineage_events()]. `data` is optional; with it, splits are found by item mix.}
+#'     observations in, with births, splits (an arrow from the parent), offshoots (a dotted arrow from the
+#'     lineage it looks like), merges, returns and deaths marked, as found by [lineage_events()]. Splits
+#'     are the sampler's own (with `split_merge`); offshoots are inferred. `data` is optional; with it,
+#'     offshoots are found by item mix.}
 #'   \item{`"variants"`}{The share of each variant (build) of one lineage in each slice, stacked. Needs
 #'     `variants` from [lineage_variants()].}
 #'   \item{`"signature"`}{The signature items of the `top` biggest lineages (or, with `variants`, of the
@@ -203,13 +205,14 @@ plot_timeline <- function(x, data, top, col, min_n, ...) {
   graphics::rect(runs$start, y[as.character(runs$lineage)] - 0.3, runs$end, y[as.character(runs$lineage)] + 0.3,
                  col = ci[as.character(runs$lineage)], border = NA)
 
-  link <- ev[ev$event %in% c("split", "merge") & !is.na(ev$other) & as.character(ev$other) %in% ids, ]
+  link <- ev[ev$event %in% c("split", "offshoot", "merge") & !is.na(ev$other) & as.character(ev$other) %in% ids, ]
   if (nrow(link) > 0) {
-    graphics::arrows(link$date, y[as.character(ifelse(link$event == "split", link$other, link$lineage))],
-                     link$date, y[as.character(ifelse(link$event == "split", link$lineage, link$other))],
-                     length = 0.06, lty = ifelse(link$event == "split", 1, 2), col = "grey20")
+    down <- link$event != "merge"  # from the parent to the new lineage; a merge from the merged to its new home
+    graphics::arrows(link$date, y[as.character(ifelse(down, link$other, link$lineage))],
+                     link$date, y[as.character(ifelse(down, link$lineage, link$other))],
+                     length = 0.06, lty = c(split = 1, offshoot = 3, merge = 2)[link$event], col = "grey20")
   }
-  pch <- c(birth = 16, split = 17, `return` = 1, merge = 15, death = 4)
+  pch <- c(birth = 16, split = 17, offshoot = 2, `return` = 1, merge = 15, death = 4)
   marks <- ev[ev$event %in% names(pch), ]
   graphics::points(marks$date + ifelse(marks$event == "death", days, 0), y[as.character(marks$lineage)],
                    pch = pch[marks$event], cex = 0.9)

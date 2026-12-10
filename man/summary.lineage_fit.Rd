@@ -21,7 +21,7 @@
 \item{object}{A \code{lineage_fit}.}
 
 \item{data}{Optional: the data the fit was made from, as for \code{\link[=lineage_fit]{lineage_fit()}}. With it, the summary
-lists each top lineage's signature items, and splits are found by item mix.}
+lists each top lineage's signature items, and offshoots are found by item mix.}
 
 \item{variants}{Optional \code{lineage_variants} from \code{\link[=lineage_variants]{lineage_variants()}}, for the variant counts.}
 
@@ -44,7 +44,8 @@ named list). Its print method shows them.
 }
 \description{
 What a fit found, in one place: how many lineages (and variants), the events of their history
-(births, splits, merges, returns and deaths, from \code{\link[=lineage_events]{lineage_events()}}), the biggest lineages with their
+(births, splits, offshoots, merges, returns and deaths, from \code{\link[=lineage_events]{lineage_events()}}; splits are the sampler's
+own, offshoots are inferred), the biggest lineages with their
 signature items, the settings used and some diagnostics.
 }
 \examples{

@@ -1,12 +1,13 @@
 #' Summarise a fit
 #'
 #' What a fit found, in one place: how many lineages (and variants), the events of their history
-#' (births, splits, merges, returns and deaths, from [lineage_events()]), the biggest lineages with their
+#' (births, splits, offshoots, merges, returns and deaths, from [lineage_events()]; splits are the sampler's
+#' own, offshoots are inferred), the biggest lineages with their
 #' signature items, the settings used and some diagnostics.
 #'
 #' @param object A `lineage_fit`.
 #' @param data Optional: the data the fit was made from, as for [lineage_fit()]. With it, the summary
-#'   lists each top lineage's signature items, and splits are found by item mix.
+#'   lists each top lineage's signature items, and offshoots are found by item mix.
 #' @param variants Optional `lineage_variants` from [lineage_variants()], for the variant counts.
 #' @param top Lineages to list.
 #' @param min_n Lineages with fewer observations are counted as small and get no events.
@@ -55,7 +56,7 @@ summary.lineage_fit <- function(object, data = NULL, variants = NULL, top = 5, m
   }
 
   events <- lineage_events(fit, data, min_n = min_n)
-  kinds <- c("birth", "split", "merge", "return", "death")
+  kinds <- c("birth", "split", "offshoot", "merge", "return", "death")
   event_counts <- vapply(kinds, function(k) sum(events$event == k), integer(1))
 
   shares <- lineage_shares(fit)
@@ -104,7 +105,8 @@ summary.lineage_fit <- function(object, data = NULL, variants = NULL, top = 5, m
   )
 
   structure(
-    list(overview = overview, events = events, event_counts = event_counts, top = top_table,
+    list(overview = overview, events = events, event_counts = event_counts, offshoots_by_items = !is.null(data),
+         top = top_table,
          settings = settings, diagnostics = diagnostics),
     class = "summary.lineage_fit"
   )
@@ -127,6 +129,10 @@ print.summary.lineage_fit <- function(x, ...) {
   }
   cat("\n\nEvents (lineages with ", o$min_n, " or more observations):\n  ", sep = "")
   cat(paste0(names(x$event_counts), "s ", x$event_counts, collapse = ", "), "\n", sep = "")
+  if (x$event_counts[["offshoot"]] > 0 || s$split_merge == 0) {
+    cat("  Splits are the sampler's own", if (s$split_merge == 0) " (none without split_merge)" else "",
+        "; offshoots are inferred from ", if (x$offshoots_by_items) "item mix" else "labels", "\n", sep = "")
+  }
 
   if (nrow(x$top) > 0) {
     cat("\nBiggest lineages:\n")

@@ -10,9 +10,14 @@
 * `summary()` on a `lineage_fit`: lineages and variants, events, the biggest lineages with their share, peak
   share and signature items, the settings and diagnostics, with a print method.
 
-* New functions behind the plots: `lineage_events()` lists the events of each lineage, with a split being a new
-  lineage close (Hellinger distance `near`, 0.65) to a lineage of the slice before; `signature_items()`,
-  `item_drift()`, `variant_shares()` and `slice_diagnostics()`.
+* `lineage_fit()` with `split_merge` above 0 now records the splits the sampler keeps: `fit$splits` has the slice,
+  the new lineage and the lineage it was split from, for each accepted split whose new lineage still has
+  observations at the end of the slice. Output only: fits are unchanged.
+
+* New functions behind the plots: `lineage_events()` lists the events of each lineage. Splits and merges are
+  read from the fit. The plain Gibbs fit never splits a lineage, so a new lineage close (Hellinger distance
+  `near`, 0.65) to a lineage of the slice before is marked as an inferred `offshoot` of it. Also
+  `signature_items()`, `item_drift()`, `variant_shares()` and `slice_diagnostics()`.
 
 * `lineage_fit()` gains guarded split-merge, off by default (`split_merge = 0`), as in Paper 1's check on the
   reported fit and the JavaScript (`SAMPLER=sm-guard`). With `split_merge = 20`, each sweep is followed by 20
