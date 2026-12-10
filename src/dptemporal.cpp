@@ -87,7 +87,7 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
                      double label_weight, double slice_days, double half_life, double tight,
                      double flux_tight, double flux_days, double min_mass, int sweeps,
                      double seed, double base_strength, int split_merge, int sm_scans,
-                     double sm_near, int stop_after) {
+                     double sm_near, int stop_after, bool rescale = true, bool label_start = true) {
   // ---- Tokenise ------------------------------------------------------------------------------------
   int V = 0;
   std::vector<Obs> obs = tokenise(row_obs, row_key, row_x, n, V);
@@ -604,11 +604,13 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
 
     // Rescale each open cluster's carried mix to total `strength`, so the prior is equally firm however
     // much mass the cluster has carried. In a flux slice it is weaker, to let lineages change faster.
+    // rescale = false (the ladder's plain recurrent CRP): the carried counts are used as they are, decayed but not
+    // rescaled, so the prior's strength is the cluster's decayed weighted copies and tight/flux_tight are unused.
     const double strength = flux[t] ? flux_tight : tight;
     for (int k = 0; k < static_cast<int>(K.size()); k++) {
       Cluster& c = K[k];
       if (!c.open) continue;
-      const double f = c.carry_total > 0 ? strength / c.carry_total : 0;
+      const double f = !rescale ? 1.0 : c.carry_total > 0 ? strength / c.carry_total : 0;
       for (int v = 0; v < V; v++) {
         const double x = f * c.carry_tok[v];
         if (x != c.tot[v]) {
@@ -617,7 +619,7 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
           sync(k, v);
         }
       }
-      c.lik_total = c.carry_total > 0 ? strength : 0;
+      c.lik_total = !rescale ? c.carry_total : c.carry_total > 0 ? strength : 0;
     }
 
     // The base measure for new clusters: the pooled mix of the previous slice's fitted observations
@@ -649,12 +651,15 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
     if (!E.empty()) {
       std::vector<int> order(E);
 
+      // label_start = false: the starting placement ignores labels (every observation placed as if unlabelled);
+      // the label likelihood, if label_weight > 0, still applies in draw() and the sweeps.
+      auto ys = [&](int i) { return label_start ? y[i] : -1; };
       if (t == 0) {
         // Nothing to carry yet: start with one cluster per label, and one per unlabelled observation.
         std::unordered_map<int, int> start;
         for (int i : order) {
           int k;
-          if (y[i] >= 0) {
+          if (ys(i) >= 0) {
             auto it = start.find(y[i]);
             if (it == start.end()) {
               k = make();
@@ -677,7 +682,7 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
         std::unordered_map<int, int> group_of;
         std::vector<int> singles;
         for (int i : order) {
-          if (y[i] < 0) {
+          if (ys(i) < 0) {
             singles.push_back(i);
             continue;
           }

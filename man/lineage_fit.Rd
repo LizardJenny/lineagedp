@@ -24,7 +24,9 @@ lineage_fit(
   min_mass = 0.05,
   sweeps = 30,
   seed = 1,
-  holdout = NULL
+  holdout = NULL,
+  rescale = TRUE,
+  label_start = TRUE
 )
 }
 \arguments{
@@ -66,7 +68,7 @@ still guide the starting placement).}
 
 \item{min_label}{A label needs at least this many observations to be used.}
 
-\item{min_mass}{A cluster whose carried mass falls below this is closed.}
+\item{min_mass}{A cluster whose carried mass falls below this is closed. 0 never closes a cluster.}
 
 \item{sweeps}{Gibbs sweeps per slice.}
 
@@ -75,6 +77,14 @@ still guide the starting placement).}
 \item{holdout}{Optional logical vector, laid out like \code{date}: observations to leave out of the fit
 and score by their log predictive probability (\code{heldout} in the value). Comparing these scores
 across settings is the way to tune \code{carry} and the rest without ground truth.}
+
+\item{rescale}{If \code{TRUE} (the model), each cluster's carried item mix is rescaled to a total of \code{carry}
+(or \code{flux_carry}) at the start of every slice. \code{FALSE} uses the decayed counts as they are, a plain
+recurrent Chinese restaurant process; \code{carry} and \code{flux_carry} are then unused.}
+
+\item{label_start}{If \code{TRUE} (the model), labels decide where the sampler starts in each slice (see the
+Labels section). \code{FALSE} places every observation as if it had no label; the label likelihood still
+applies if \code{label_weight > 0}.}
 }
 \value{
 An object of class \code{lineage_fit}, a list with:

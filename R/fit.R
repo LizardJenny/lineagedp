@@ -70,9 +70,15 @@
 #'   still guide the starting placement).
 #' @param label_beta Dirichlet smoothing of a cluster's label mix.
 #' @param min_label A label needs at least this many observations to be used.
-#' @param min_mass A cluster whose carried mass falls below this is closed.
+#' @param min_mass A cluster whose carried mass falls below this is closed. 0 never closes a cluster.
 #' @param sweeps Gibbs sweeps per slice.
 #' @param seed Seed for the sampler. The same data and seed always give the same fit.
+#' @param rescale If `TRUE` (the model), each cluster's carried item mix is rescaled to a total of `carry`
+#'   (or `flux_carry`) at the start of every slice. `FALSE` uses the decayed counts as they are, a plain
+#'   recurrent Chinese restaurant process; `carry` and `flux_carry` are then unused.
+#' @param label_start If `TRUE` (the model), labels decide where the sampler starts in each slice (see the
+#'   Labels section). `FALSE` places every observation as if it had no label; the label likelihood still
+#'   applies if `label_weight > 0`.
 #' @param holdout Optional logical vector, laid out like `date`: observations to leave out of the fit
 #'   and score by their log predictive probability (`heldout` in the value). Comparing these scores
 #'   across settings is the way to tune `carry` and the rest without ground truth.
@@ -126,7 +132,9 @@ lineage_fit <- function(data,
                         min_mass = 0.05,
                         sweeps = 30,
                         seed = 1,
-                        holdout = NULL) {
+                        holdout = NULL,
+                        rescale = TRUE,
+                        label_start = TRUE) {
   # ---- Check the arguments -------------------------------------------------------------------------
   stopifnot(is.data.frame(data))
   missing_cols <- setdiff(c("obs", "item", "count"), names(data))
@@ -135,11 +143,20 @@ lineage_fit <- function(data,
   }
 
   positive <- c("carry", "flux_carry", "flux_days", "half_life", "slice_days", "alpha", "beta",
-                "label_beta", "min_mass")
+                "label_beta")
   for (arg in positive) {
     value <- get(arg)
     if (!(is.numeric(value) && length(value) == 1 && is.finite(value) && value > 0)) {
       stop("`", arg, "` must be one positive number", call. = FALSE)
+    }
+  }
+  if (!(is.numeric(min_mass) && length(min_mass) == 1 && is.finite(min_mass) && min_mass >= 0)) {
+    stop("`min_mass` must be one number, 0 or more", call. = FALSE)
+  }
+  for (arg in c("rescale", "label_start")) {
+    value <- get(arg)
+    if (!(is.logical(value) && length(value) == 1 && !is.na(value))) {
+      stop("`", arg, "` must be TRUE or FALSE", call. = FALSE)
     }
   }
   if (!(is.numeric(sweeps) && length(sweeps) == 1 && sweeps >= 0)) {
@@ -234,7 +251,9 @@ lineage_fit <- function(data,
     split_merge = 0L,
     sm_scans = 0L,
     sm_near = 0,
-    stop_after = 0L
+    stop_after = 0L,
+    rescale = rescale,
+    label_start = label_start
   )
 
   # ---- Tidy the output -----------------------------------------------------------------------------
@@ -295,6 +314,8 @@ lineage_fit <- function(data,
     item_weights = item_weights,
     part_weights = part_weights,
     min_mass = min_mass,
+    rescale = rescale,
+    label_start = label_start,
     sweeps = sweeps,
     seed = seed,
     labels_used = labels_used,

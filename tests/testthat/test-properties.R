@@ -172,3 +172,20 @@ test_that("the package holds no real card names, deck names or player ids", {
     expect_setequal(names(g), fields)
   }
 })
+
+test_that("ladder switches: no label start and label_weight 0 is the fit without labels", {
+  off <- fit_sim(label_start = FALSE, label_weight = 0)
+  none <- fit_sim(label = NULL)
+  expect_identical(off$obs$lineage, none$obs$lineage)
+})
+
+test_that("ladder switches: the plain recurrent CRP and min_mass 0 run and differ from the model", {
+  # The planted lineages are far apart, so the partition may not move; the held-out predictive must.
+  hold <- seq_len(nrow(sim$info)) %% 7 == 0
+  plain <- fit_sim(rescale = FALSE, min_mass = 0, holdout = hold)
+  model <- fit_sim(holdout = hold)
+  expect_false(anyNA(plain$obs$lineage[!hold]))
+  expect_false(isTRUE(all.equal(plain$heldout$ahead, model$heldout$ahead)))
+  expect_error(fit_sim(rescale = NA), "TRUE or FALSE")
+  expect_error(fit_sim(min_mass = -1), "0 or more")
+})
