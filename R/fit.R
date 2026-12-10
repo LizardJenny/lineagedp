@@ -64,6 +64,27 @@
 #' label shares overlap by at least `merge_names` (a number from 0 to 1); `merge_names = NULL` turns the
 #' guard off. Labels say whether two big, named lineages are one deck, and without the guard lineages
 #' that share a large common core (as Pokemon decks share trainer cards) can merge across decks.
+#'
+#' @section Split-merge:
+#' Gibbs moves of single observations also rarely open a new cluster that a third of a lineage moves to
+#' at once. With `split_merge` above 0, each sweep is followed by that many split-merge proposals within
+#' the slice (Jain and Neal 2004, with a restricted Gibbs launch of `split_scans` scans): split a cluster
+#' in two, merge a cluster opened this slice into another, or reshuffle two clusters' observations. A
+#' share `split_near` of the pairs is drawn from each observation's 10 nearest observations in the slice.
+#' Paper 1 reports the plain Gibbs fit and uses guarded split-merge (`split_merge = 20`) as a check on it.
+#'
+#' Split guard: an unguarded sampler cuts a lineage with two builds into two lineages whenever the
+#' likelihood prefers it. With `split_guard` (on by default), a split is accepted only if both parts pass
+#' the signature test that promotes a variant to a lineage: each part has `sig` or more signature items
+#' held by a share `hi` or more of its observations and by at most `lo` of the other part's. An
+#' observation's signature items are its distinct items with a positive count, leaving out
+#' `split_guard_drop` and items in parts other than `split_guard_parts`; by default the items and parts
+#' given a weight below 1 (lands and the sideboard in the card-game setup). `split_guard = NULL` turns the
+#' guard off.
+#'
+#' Annealing: with `anneal` above 0, the first `anneal` sweeps of each slice run at a temperature falling
+#' geometrically from `anneal_temp` to 1 (the Gibbs conditionals and the split-merge acceptance use the log
+#' target divided by it).
 #' @param data A data frame with one row per item of each observation: columns `obs` (the
 #'   observation's id), `item` and `count`, and optionally `part` (any labels; all one part if absent).
 #' @param date The date of each observation: a `Date` or `"YYYY-MM-DD"` vector, either named by
@@ -101,6 +122,16 @@
 #'   cosine, log Bayes factor margin, and the weight of each copy in the test.
 #' @param merge_names,merge_names_min Name guard of the merge test: `"never"`, a label-overlap share, or
 #'   `NULL` (off); and the observations in the window that make a lineage large enough for it.
+#' @param split_merge Split-merge proposals after each sweep (see the Split-merge section). 0, the
+#'   default, turns them off and gives the plain Gibbs fit.
+#' @param split_near,split_scans Share of split-merge pairs drawn from nearest neighbours, and restricted
+#'   Gibbs scans that build each proposal.
+#' @param split_guard Split guard: a vector with `sig`, `hi` and `lo` (any left out take the defaults 5,
+#'   0.75 and 0.15), `TRUE` for those defaults, or `NULL` for no guard.
+#' @param split_guard_parts,split_guard_drop Parts whose items the guard reads, and items it ignores.
+#'   `NULL` (the defaults): the parts not given a weight below 1 in `part_weights`, and the items given a
+#'   weight below 1 in `item_weights`.
+#' @param anneal,anneal_temp Sweeps of each slice that are annealed (0: none), and the starting temperature.
 #' @param holdout Optional logical vector, laid out like `date`: observations to leave out of the fit
 #'   and score by their log predictive probability (`heldout` in the value). Comparing these scores
 #'   across settings is the way to tune `carry` and the rest without ground truth.
@@ -115,6 +146,8 @@
 #'     and `carried` (its decayed mass coming into the slice).}
 #'   \item{`merges`}{With `merge = TRUE`, one row per merge: `slice` (the first slice the two go on as
 #'     one), `merged` (the lineage that joined), `into`, `cos` and `log_bf`. `NULL` otherwise.}
+#'   \item{`split_merge`}{With `split_merge` above 0, one row per kind of proposal (`split`, `merge`,
+#'     `realloc`): `tried`, `taken`, and `guarded` (splits the guard refused). `NULL` otherwise.}
 #'   \item{`heldout`}{With `holdout`, one row per held-out observation: `obs`, and its log predictive
 #'     probability `ahead` (before its slice is fitted, as a forecast) and `within` (after).}
 #'   \item{`params`}{The settings, the labels used, the vocabulary size and the per-slice decay.}
@@ -166,7 +199,15 @@ lineage_fit <- function(data,
                         merge_margin = 0,
                         merge_evidence = 0.5,
                         merge_names = "never",
-                        merge_names_min = 10) {
+                        merge_names_min = 10,
+                        split_merge = 0,
+                        split_near = 0.9,
+                        split_scans = 5,
+                        split_guard = TRUE,
+                        split_guard_parts = NULL,
+                        split_guard_drop = NULL,
+                        anneal = 0,
+                        anneal_temp = 4) {
   # ---- Check the arguments -------------------------------------------------------------------------
   stopifnot(is.data.frame(data))
   missing_cols <- setdiff(c("obs", "item", "count"), names(data))
@@ -214,6 +255,20 @@ lineage_fit <- function(data,
   } else {
     stop("`merge_names` must be \"never\", a share from 0 to 1, or NULL", call. = FALSE)
   }
+  for (arg in c("split_merge", "split_scans", "anneal")) {
+    value <- get(arg)
+    if (!(is.numeric(value) && length(value) == 1 && is.finite(value) && value >= 0 && value == floor(value))) {
+      stop("`", arg, "` must be one whole number of 0 or more", call. = FALSE)
+    }
+  }
+  if (!(is.numeric(split_near) && length(split_near) == 1 && is.finite(split_near) &&
+        split_near >= 0 && split_near <= 1)) {
+    stop("`split_near` must be a share from 0 to 1", call. = FALSE)
+  }
+  if (!(is.numeric(anneal_temp) && length(anneal_temp) == 1 && is.finite(anneal_temp) && anneal_temp > 0)) {
+    stop("`anneal_temp` must be one positive number", call. = FALSE)
+  }
+  guard <- check_split_guard(split_guard)
   item_weights <- check_weights(item_weights, "item_weights")
   part_weights <- check_weights(part_weights, "part_weights")
 
@@ -280,6 +335,25 @@ lineage_fit <- function(data,
   # separator that will not occur in either.
   token <- paste(part, item, sep = "\r")
 
+  # Signature items for the split guard: distinct (observation, item) pairs with a positive count, in
+  # the guard's parts and not dropped. Only needed when the guard can act.
+  sig_obs <- integer(0)
+  sig_item <- integer(0)
+  if (split_merge > 0 && !is.null(guard)) {
+    if (is.null(split_guard_parts)) {
+      low_parts <- names(part_weights)[part_weights < 1]
+      keep_part <- !(part %in% low_parts)
+    } else {
+      keep_part <- part %in% as.character(split_guard_parts)
+    }
+    if (is.null(split_guard_drop)) split_guard_drop <- names(item_weights)[item_weights < 1]
+    keep <- keep_part & count > 0 & !(item %in% as.character(split_guard_drop))
+    pairs <- unique(data.frame(o = match(as.character(data$obs), ids)[keep] - 1L, i = item[keep],
+                               stringsAsFactors = FALSE))
+    sig_obs <- pairs$o
+    sig_item <- match(pairs$i, unique(pairs$i)) - 1L
+  }
+
   # ---- Fit -----------------------------------------------------------------------------------------
   out <- dp_temporal_cpp(
     row_obs = match(as.character(data$obs), ids) - 1L,
@@ -304,9 +378,9 @@ lineage_fit <- function(data,
     sweeps = as.integer(sweeps),
     seed = seed,
     base_strength = 0,
-    split_merge = 0L,
-    sm_scans = 0L,
-    sm_near = 0,
+    split_merge = as.integer(split_merge),
+    sm_scans = as.integer(split_scans),
+    sm_near = split_near,
     stop_after = 0L,
     t0_in = t0,
     merge = as.integer(merge),
@@ -317,7 +391,15 @@ lineage_fit <- function(data,
     merge_margin = merge_margin,
     merge_evidence = merge_evidence,
     merge_names = names_guard,
-    merge_names_min_lists = as.integer(merge_names_min)
+    merge_names_min_lists = as.integer(merge_names_min),
+    sig_obs = as.integer(sig_obs),
+    sig_item = as.integer(sig_item),
+    guard = as.integer(!is.null(guard)),
+    guard_sig = if (is.null(guard)) 5L else as.integer(guard[["sig"]]),
+    guard_hi = if (is.null(guard)) 0.75 else guard[["hi"]],
+    guard_lo = if (is.null(guard)) 0.15 else guard[["lo"]],
+    anneal = as.integer(anneal),
+    temp0 = anneal_temp
   )
 
   # ---- Tidy the output -----------------------------------------------------------------------------
@@ -373,6 +455,16 @@ lineage_fit <- function(data,
     n = out$cl_n,
     carried = out$cl_carried
   )
+  sm_table <- NULL
+  if (split_merge > 0) {
+    sm_table <- data.frame(
+      move = c("split", "merge", "realloc"),
+      tried = out$split_merge$tried,
+      taken = out$split_merge$taken,
+      guarded = c(out$split_merge$guarded, 0L, 0L),
+      stringsAsFactors = FALSE
+    )
+  }
   heldout_table <- NULL
   if (!is.null(holdout)) {
     heldout_table <- data.frame(
@@ -405,6 +497,10 @@ lineage_fit <- function(data,
     merge_settings = if (merge) list(window = merge_window, min_weeks = merge_min_weeks, min_obs = merge_min_obs,
                                      cos = merge_cos, margin = merge_margin, evidence = merge_evidence,
                                      names = merge_names, names_min = merge_names_min),
+    split_merge = split_merge,
+    split_settings = if (split_merge > 0) list(near = split_near, scans = split_scans, guard = guard,
+                                               guard_parts = split_guard_parts, guard_drop = split_guard_drop,
+                                               anneal = anneal, anneal_temp = anneal_temp),
     labels_used = labels_used,
     vocabulary = out$V,
     delta = out$delta
@@ -417,6 +513,7 @@ lineage_fit <- function(data,
       clusters = cluster_table,
       heldout = heldout_table,
       merges = merge_table,
+      split_merge = sm_table,
       params = params
     ),
     class = "lineage_fit"
@@ -436,4 +533,23 @@ per_obs <- function(x, ids, what) {
          "or be named by observation id", call. = FALSE)
   }
   unname(x)
+}
+
+# The split guard's settings as c(sig, hi, lo), or NULL for no guard.
+check_split_guard <- function(guard) {
+  if (is.null(guard) || isFALSE(guard)) return(NULL)
+  out <- c(sig = 5, hi = 0.75, lo = 0.15)
+  if (isTRUE(guard)) return(out)
+  if (!(is.numeric(guard) && !is.null(names(guard)) && all(names(guard) %in% names(out)) &&
+        !anyDuplicated(names(guard)) && all(is.finite(guard)))) {
+    stop("`split_guard` must be TRUE, NULL, or a named vector with any of sig, hi and lo", call. = FALSE)
+  }
+  out[names(guard)] <- guard
+  if (out[["sig"]] < 1 || out[["sig"]] != floor(out[["sig"]])) {
+    stop("`split_guard` sig must be a whole number of 1 or more", call. = FALSE)
+  }
+  if (out[["hi"]] < 0 || out[["hi"]] > 1 || out[["lo"]] < 0 || out[["lo"]] > 1) {
+    stop("`split_guard` hi and lo must be shares from 0 to 1", call. = FALSE)
+  }
+  out
 }
