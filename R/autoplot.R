@@ -5,7 +5,7 @@
 #'
 #' @param object A `lineage_fit`.
 #' @inheritParams plot.lineage_fit
-#' @param ... Not used.
+#' @param ... For `type = "clusters"`, `slices`: the slices to map.
 #'
 #' @return A ggplot object.
 #'
@@ -19,10 +19,11 @@
 #'   ggplot2::autoplot(fit, "signature", data = sim$data, top = 4)
 #'   ggplot2::autoplot(fit, "drift", data = sim$data)
 #'   ggplot2::autoplot(fit, "diagnostics")
+#'   ggplot2::autoplot(fit, "clusters", data = sim$data)
 #' }
 #' @exportS3Method ggplot2::autoplot
 autoplot.lineage_fit <- function(object,
-                                 type = c("shares", "timeline", "variants", "signature", "drift", "diagnostics"),
+                                 type = c("shares", "timeline", "variants", "signature", "drift", "diagnostics", "clusters"),
                                  data = NULL,
                                  variants = NULL,
                                  lineage = NULL,
@@ -43,7 +44,8 @@ autoplot.lineage_fit <- function(object,
     variants = gg_variants(object, need(variants, "variants", type), lineage %||% biggest_split(object, variants), col),
     signature = gg_signature(object, need(data, "data", type), variants, lineage, top %||% 4, min_n),
     drift = gg_drift(object, need(data, "data", type), lineage %||% biggest_lineage(object), top %||% 15),
-    diagnostics = gg_diagnostics(object, min_n)
+    diagnostics = gg_diagnostics(object, min_n),
+    clusters = gg_clusters(object, need(data, "data", type), variants, lineage, top %||% 8, col, ...)
   )
 }
 
@@ -203,6 +205,22 @@ gg_diagnostics <- function(fit, min_n) {
     ggplot2::facet_wrap(ggplot2::vars(.data$panel), scales = "free_y", ncol = 2) +
     ggplot2::labs(x = "Slice starting", y = NULL, colour = NULL) +
     ggplot2::theme_minimal() + ggplot2::theme(legend.position = "bottom")
+}
+
+gg_clusters <- function(fit, data, variants, lineage, top, col, slices = NULL) {
+  m <- cluster_map(fit, data, slices = slices, variants = variants)
+  explained <- attr(m, "explained")
+  g <- map_groups(fit, m, variants, lineage, top)
+  if (is.null(col)) col <- lineage_colours(length(g$levels))
+  m$group <- factor(g$group, levels = c(g$levels, "other"))
+  m <- m[order(m$group != "other"), ]
+  ggplot2::ggplot(m, ggplot2::aes(.data$x, .data$y, colour = .data$group)) +
+    ggplot2::geom_point(size = 1.2, alpha = 0.8) +
+    ggplot2::scale_colour_manual(values = c(stats::setNames(col, g$levels), other = "grey85"), name = NULL) +
+    ggplot2::coord_equal() +
+    ggplot2::labs(x = sprintf("Component 1 (%.0f%%)", 100 * explained[1]),
+                  y = sprintf("Component 2 (%.0f%%)", 100 * explained[2]), title = g$title) +
+    ggplot2::theme_minimal()
 }
 
 utils::globalVariables(".data")

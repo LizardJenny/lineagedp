@@ -137,6 +137,59 @@ score <- function(carry) {
 round(t(sapply(c(5, 50, 500, 5000), score)), 1)
 ```
 
+## Tuning on your own data
+
+`lineage_tune()` runs that comparison over many settings at once. By default it draws 30 configurations at
+random from the ranges of the paper's sensitivity analysis (`tune_space()`: `alpha`, `carry`, `half_life`,
+`beta`, plus `label_weight` with labels and `flux_carry` with flux dates), moving every setting together, and fits each with two
+seeds. It also fits the current settings, as configuration 0. Each configuration is scored without any truth:
+
+* `heldout`: the mean log predictive of a fixed 20% of observations, one slice ahead. It rewards a carry that
+  remembers each lineage's exact items, so on its own it favours a strong carry and fine lineages.
+* `stability`: how well the two seeds' lineages agree. It rewards coarser, settled fits, so it pulls the
+  other way.
+
+The recommendation is the configuration, among those no other beats on both, with the best mean rank over
+the two. Here we also pass the planted lineages as `truth`, which adds a third score (`labels`) that real
+data would not have:
+
+```{r}
+tuned <- lineage_tune(sim$data, sim$info$date, sim$info$label,
+                      item_weights = sim$item_weights,
+                      part_weights = sim$part_weights,
+                      flux_dates = sim$flux_date,
+                      n = 20, truth = sim$info$lineage)
+tuned
+```
+
+`summary()` lists the best configurations and, for each setting, how far each score moves across its range.
+A setting with a small spread is flat: any value in the range does about as well, and the current one can
+stay. In the paper, on a year of decklists, most settings were flat, and only `carry`, `beta`, the half-life and
+the tempering mattered, at the ends of their ranges.
+
+```{r}
+summary(tuned)
+```
+
+```{r, fig.height = 5}
+plot(tuned)
+```
+
+The recommended settings come with the fixed arguments, ready to refit:
+
+```{r}
+fit_tuned <- do.call(lineage_fit, c(list(sim$data, sim$info$date, sim$info$label), tuned$recommended))
+adjusted_rand(fit_tuned$obs$lineage, sim$info$lineage)
+```
+
+Other options: `search = "grid"` with a `space` of your own (value vectors and `tune_range()`s, including
+switches such as `merge = c(FALSE, TRUE)`); `criteria = "halves"` for agreement with fits to half of each
+slice; a scoring function of your own, such as `criteria = list("stability", few = function(f)
+-nrow(lineages(f, 5)))`; `model = "variants"` to tune `lineage_variants()` inside a fit; and `cores = 4` (or a
+`future::plan()`) to run the fits in parallel. Held-out scores can't compare fits that count copies
+differently, so to tune the weights (`item_weight`, `part_weight`) or the tempering (`evidence`), score by
+stability, halves or labels instead.
+
 ## Variants
 
 `lineage_variants()` splits each lineage of 40 or more observations into variants: groups that share the
@@ -214,7 +267,7 @@ sm <- lineage_fit(sim$data, sim$info$date,
 sm$splits
 ```
 
-`plot()` draws six views of a fit with base graphics, chosen by `type`. `"shares"` (the default) is the share of
+`plot()` draws seven views of a fit with base graphics, chosen by `type`. `"shares"` (the default) is the share of
 each lineage over time, as lines or stacked:
 
 ```{r}
@@ -257,8 +310,17 @@ plot(fit, "diagnostics")
 plot_seeds(runs)
 ```
 
+`plot_clusters()` (or `plot(fit, "clusters", data = ...)`) maps the observations, one point each, so that
+observations with similar item mixes sit close together, and colours them by lineage. Distances on the map
+approximate Hellinger distances. A long window mixes far-apart dates, so here are the six weeks around the
+offshoot, which sits beside its parent but apart from it:
+
+```{r, fig.height = 5.5}
+plot_clusters(fit, sim$data, slices = 8:13)
+```
+
 The tables behind the plots are functions of their own: `lineage_events()`, `signature_items()`, `item_drift()`,
-`variant_shares()` and `slice_diagnostics()`. With ggplot2 installed, `autoplot()` draws the same views as ggplot
+`variant_shares()`, `slice_diagnostics()` and `cluster_map()`. With ggplot2 installed, `autoplot()` draws the same views as ggplot
 objects, which can be themed and saved like any other:
 
 ```{r, eval = requireNamespace("ggplot2", quietly = TRUE)}

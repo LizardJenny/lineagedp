@@ -6,7 +6,8 @@
 \usage{
 \method{plot}{lineage_fit}(
   x,
-  type = c("shares", "timeline", "variants", "signature", "drift", "diagnostics"),
+  type = c("shares", "timeline", "variants", "signature", "drift", "diagnostics",
+    "clusters"),
   data = NULL,
   variants = NULL,
   lineage = NULL,
@@ -22,15 +23,15 @@
 
 \item{type}{The view; see the Views section.}
 
-\item{data}{The data the fit was made from, as for \code{\link[=lineage_fit]{lineage_fit()}}; needed for \code{"signature"} and
-\code{"drift"}, optional for \code{"timeline"}.}
+\item{data}{The data the fit was made from, as for \code{\link[=lineage_fit]{lineage_fit()}}; needed for \code{"signature"}, \code{"drift"}
+and \code{"clusters"}, optional for \code{"timeline"}.}
 
-\item{variants}{A \code{lineage_variants}, for \code{"variants"} (needed) and \code{"signature"} (optional).}
+\item{variants}{A \code{lineage_variants}, for \code{"variants"} (needed), and \code{"signature"} and \code{"clusters"} (optional).}
 
-\item{lineage}{A lineage id, for \code{"variants"}, \code{"drift"} and \code{"signature"} with \code{variants}. By default,
+\item{lineage}{A lineage id, for \code{"variants"}, \code{"drift"}, and \code{"signature"} and \code{"clusters"} with \code{variants}. By default,
 the biggest lineage; for the views of variants, the biggest lineage split into more than one.}
 
-\item{top}{Lineages to draw (\code{"shares"}, \code{"timeline"}, \code{"signature"}), or items (\code{"drift"}).}
+\item{top}{Lineages to draw (\code{"shares"}, \code{"timeline"}, \code{"signature"}, \code{"clusters"}), or items (\code{"drift"}).}
 
 \item{style}{\code{"lines"} or \code{"stacked"}, for \code{"shares"}.}
 
@@ -68,6 +69,9 @@ distance from its first slice below. Needs \code{data}. See \code{\link[=item_dr
 \item{\code{"diagnostics"}}{Four panels per slice: observations, lineages with observations (and new
 ones), the share of observations in the biggest lineage and in lineages smaller than \code{min_n}, and
 the held-out log predictive scores if the fit has a \code{holdout}. See \code{\link[=slice_diagnostics]{slice_diagnostics()}}.}
+\item{\code{"clusters"}}{A map of the observations, one point each, placed by item mix and coloured by
+lineage (the \code{top} biggest), or with \code{variants} by variant within \code{lineage}. Needs \code{data}; pass
+\code{slices} (through \code{...}) to map a window. See \code{\link[=cluster_map]{cluster_map()}}.}
 }
 }
 
@@ -81,10 +85,11 @@ plot(fit, "timeline", data = sim$data)
 plot(fit, "signature", data = sim$data, top = 4)
 plot(fit, "drift", data = sim$data)
 plot(fit, "diagnostics")
+plot(fit, "clusters", data = sim$data)
 v <- lineage_variants(fit, sim$data, sim$item_weights, sim$part_weights)
 plot(fit, "variants", variants = v)
 }
 \seealso{
 \code{\link[=autoplot.lineage_fit]{autoplot.lineage_fit()}}, \code{\link[=lineage_events]{lineage_events()}}, \code{\link[=signature_items]{signature_items()}}, \code{\link[=item_drift]{item_drift()}},
-\code{\link[=variant_shares]{variant_shares()}}, \code{\link[=slice_diagnostics]{slice_diagnostics()}}, \code{\link[=plot_seeds]{plot_seeds()}}.
+\code{\link[=variant_shares]{variant_shares()}}, \code{\link[=slice_diagnostics]{slice_diagnostics()}}, \code{\link[=cluster_map]{cluster_map()}}, \code{\link[=plot_seeds]{plot_seeds()}}.
 }

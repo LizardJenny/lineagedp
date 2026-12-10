@@ -23,16 +23,19 @@
 #'   \item{`"diagnostics"`}{Four panels per slice: observations, lineages with observations (and new
 #'     ones), the share of observations in the biggest lineage and in lineages smaller than `min_n`, and
 #'     the held-out log predictive scores if the fit has a `holdout`. See [slice_diagnostics()].}
+#'   \item{`"clusters"`}{A map of the observations, one point each, placed by item mix and coloured by
+#'     lineage (the `top` biggest), or with `variants` by variant within `lineage`. Needs `data`; pass
+#'     `slices` (through `...`) to map a window. See [cluster_map()].}
 #' }
 #'
 #' @param x A `lineage_fit`.
 #' @param type The view; see the Views section.
-#' @param data The data the fit was made from, as for [lineage_fit()]; needed for `"signature"` and
-#'   `"drift"`, optional for `"timeline"`.
-#' @param variants A `lineage_variants`, for `"variants"` (needed) and `"signature"` (optional).
-#' @param lineage A lineage id, for `"variants"`, `"drift"` and `"signature"` with `variants`. By default,
+#' @param data The data the fit was made from, as for [lineage_fit()]; needed for `"signature"`, `"drift"`
+#'   and `"clusters"`, optional for `"timeline"`.
+#' @param variants A `lineage_variants`, for `"variants"` (needed), and `"signature"` and `"clusters"` (optional).
+#' @param lineage A lineage id, for `"variants"`, `"drift"`, and `"signature"` and `"clusters"` with `variants`. By default,
 #'   the biggest lineage; for the views of variants, the biggest lineage split into more than one.
-#' @param top Lineages to draw (`"shares"`, `"timeline"`, `"signature"`), or items (`"drift"`).
+#' @param top Lineages to draw (`"shares"`, `"timeline"`, `"signature"`, `"clusters"`), or items (`"drift"`).
 #' @param style `"lines"` or `"stacked"`, for `"shares"`.
 #' @param col Optional colours, one per lineage or variant drawn.
 #' @param min_n Smallest lineage counted as one, for `"timeline"`, `"signature"` and `"diagnostics"`.
@@ -41,7 +44,7 @@
 #' @return `x`, invisibly.
 #'
 #' @seealso [autoplot.lineage_fit()], [lineage_events()], [signature_items()], [item_drift()],
-#'   [variant_shares()], [slice_diagnostics()], [plot_seeds()].
+#'   [variant_shares()], [slice_diagnostics()], [cluster_map()], [plot_seeds()].
 #'
 #' @examples
 #' sim <- simulate_lineages(weeks = 12, obs_per_week = 40, offshoots = 6, seed = 1)
@@ -53,11 +56,12 @@
 #' plot(fit, "signature", data = sim$data, top = 4)
 #' plot(fit, "drift", data = sim$data)
 #' plot(fit, "diagnostics")
+#' plot(fit, "clusters", data = sim$data)
 #' v <- lineage_variants(fit, sim$data, sim$item_weights, sim$part_weights)
 #' plot(fit, "variants", variants = v)
 #' @export
 plot.lineage_fit <- function(x,
-                             type = c("shares", "timeline", "variants", "signature", "drift", "diagnostics"),
+                             type = c("shares", "timeline", "variants", "signature", "drift", "diagnostics", "clusters"),
                              data = NULL,
                              variants = NULL,
                              lineage = NULL,
@@ -77,7 +81,9 @@ plot.lineage_fit <- function(x,
                                top = top %||% 4, min_n = min_n, ...),
     drift = plot_drift(x, data = need(data, "data", type), lineage = lineage %||% biggest_lineage(x),
                        top = top %||% 15, ...),
-    diagnostics = plot_diagnostics(x, min_n = min_n, ...)
+    diagnostics = plot_diagnostics(x, min_n = min_n, ...),
+    clusters = plot_clusters(x, need(data, "data", type), variants = variants, lineage = lineage,
+                             top = top %||% 8, col = col, ...)
   )
   invisible(x)
 }

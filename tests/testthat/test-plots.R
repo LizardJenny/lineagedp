@@ -197,3 +197,33 @@ test_that("summary() reports lineages, events, top lineages, settings and diagno
   plain <- capture.output(print(summary(lineage_fit(sim_p$data, sim_p$info$date))))
   expect_false(any(grepl("Signature", plain)))
 })
+
+test_that("the cluster map places observations of one lineage together", {
+  m <- cluster_map(fit_p, sim_p$data)
+  expect_named(m, c("obs", "x", "y", "lineage", "slice", "date", "label"))
+  expect_equal(nrow(m), sum(!is.na(fit_p$obs$lineage)))
+  expect_length(attr(m, "explained"), 2)
+  expect_true(all(attr(m, "explained") > 0))
+
+  # Points of the same lineage are closer, on average, than points of different lineages.
+  d <- as.matrix(stats::dist(m[, c("x", "y")]))
+  same <- outer(m$lineage, m$lineage, "==")
+  expect_lt(mean(d[same & upper.tri(d)]), mean(d[!same & upper.tri(d)]) / 2)
+
+  # The same data gives the same map, signs included.
+  expect_identical(cluster_map(fit_p, sim_p$data), m)
+
+  window <- cluster_map(fit_p, sim_p$data, slices = 10:12)
+  expect_true(all(window$slice %in% 10:12))
+  with_variants <- cluster_map(fit_p, sim_p$data, variants = var_p)
+  expect_true("variant" %in% names(with_variants))
+
+  expect_identical(draws(plot_clusters(fit_p, sim_p$data)), fit_p)
+  expect_identical(draws(plot(fit_p, "clusters", data = sim_p$data, slices = 10:12, labels = FALSE)), fit_p)
+  expect_identical(draws(plot(fit_p, "clusters", data = sim_p$data, variants = var_p)), fit_p)
+  expect_error(plot(fit_p, "clusters"), "`data` is needed")
+  skip_if_not_installed("ggplot2")
+  p <- ggplot2::autoplot(fit_p, "clusters", data = sim_p$data, slices = 10:12)
+  expect_s3_class(p, "ggplot")
+  expect_no_error(draws(ggplot2::ggplot_build(p)))
+})

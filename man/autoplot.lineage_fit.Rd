@@ -6,7 +6,8 @@
 \usage{
 \method{autoplot}{lineage_fit}(
   object,
-  type = c("shares", "timeline", "variants", "signature", "drift", "diagnostics"),
+  type = c("shares", "timeline", "variants", "signature", "drift", "diagnostics",
+    "clusters"),
   data = NULL,
   variants = NULL,
   lineage = NULL,
@@ -22,15 +23,15 @@
 
 \item{type}{The view; see the Views section.}
 
-\item{data}{The data the fit was made from, as for \code{\link[=lineage_fit]{lineage_fit()}}; needed for \code{"signature"} and
-\code{"drift"}, optional for \code{"timeline"}.}
+\item{data}{The data the fit was made from, as for \code{\link[=lineage_fit]{lineage_fit()}}; needed for \code{"signature"}, \code{"drift"}
+and \code{"clusters"}, optional for \code{"timeline"}.}
 
-\item{variants}{A \code{lineage_variants}, for \code{"variants"} (needed) and \code{"signature"} (optional).}
+\item{variants}{A \code{lineage_variants}, for \code{"variants"} (needed), and \code{"signature"} and \code{"clusters"} (optional).}
 
-\item{lineage}{A lineage id, for \code{"variants"}, \code{"drift"} and \code{"signature"} with \code{variants}. By default,
+\item{lineage}{A lineage id, for \code{"variants"}, \code{"drift"}, and \code{"signature"} and \code{"clusters"} with \code{variants}. By default,
 the biggest lineage; for the views of variants, the biggest lineage split into more than one.}
 
-\item{top}{Lineages to draw (\code{"shares"}, \code{"timeline"}, \code{"signature"}), or items (\code{"drift"}).}
+\item{top}{Lineages to draw (\code{"shares"}, \code{"timeline"}, \code{"signature"}, \code{"clusters"}), or items (\code{"drift"}).}
 
 \item{style}{\code{"lines"} or \code{"stacked"}, for \code{"shares"}.}
 
@@ -38,7 +39,7 @@ the biggest lineage; for the views of variants, the biggest lineage split into m
 
 \item{min_n}{Smallest lineage counted as one, for \code{"timeline"}, \code{"signature"} and \code{"diagnostics"}.}
 
-\item{...}{Not used.}
+\item{...}{For \code{type = "clusters"}, \code{slices}: the slices to map.}
 }
 \value{
 A ggplot object.
@@ -57,5 +58,6 @@ if (requireNamespace("ggplot2", quietly = TRUE)) {
   ggplot2::autoplot(fit, "signature", data = sim$data, top = 4)
   ggplot2::autoplot(fit, "drift", data = sim$data)
   ggplot2::autoplot(fit, "diagnostics")
+  ggplot2::autoplot(fit, "clusters", data = sim$data)
 }
 }

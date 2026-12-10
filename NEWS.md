@@ -7,6 +7,11 @@
   counts and held-out scores). `autoplot()` draws the same views with ggplot2 (in Suggests). `plot_seeds()` draws
   the agreement between the seeds of `lineage_seeds()`.
 
+* `plot_clusters()` (also `plot(fit, "clusters")`) maps the observations, one point each, placed by item mix
+  (the first two principal components of the square-root item mixes, so distances approximate Hellinger
+  distances) and coloured by lineage, or by variant within one lineage. `slices` maps a window.
+  `cluster_map()` gives the coordinates.
+
 * `summary()` on a `lineage_fit`: lineages and variants, events, the biggest lineages with their share, peak
   share and signature items, the settings and diagnostics, with a print method.
 
@@ -18,6 +23,19 @@
   read from the fit. The plain Gibbs fit never splits a lineage, so a new lineage close (Hellinger distance
   `near`, 0.65) to a lineage of the slice before is marked as an inferred `offshoot` of it. Also
   `signature_items()`, `item_drift()`, `variant_shares()` and `slice_diagnostics()`.
+
+* New `lineage_tune()`: tunes `lineage_fit()` (or `lineage_variants()`, with `model = "variants"`) on any
+  data. It fits a random joint search (default, `n = 30`) or a grid over a search space, by default the
+  ranges of Paper 1's sensitivity analysis (`tune_space()`; set your own with value vectors and
+  `tune_range()`), and the current settings as configuration 0. Each fit is scored by label-free
+  criteria, averaged over `seeds`: held-out log predictive one slice ahead (`"heldout"`), agreement between
+  seeds (`"stability"`) and half-sample agreement (`"halves"`); also agreement with reference labels
+  (`"labels"`, given `truth`) and scoring functions of your own. The recommended configuration is the
+  Pareto-optimal one with the best mean percentile rank over the criteria (`select = "balanced"`), or the
+  best on the first criterion, or your own rule. Fits run in parallel through forked processes, a socket
+  cluster (Windows) or a `future` plan, with the same results whatever the backend. `item_weight`,
+  `part_weight` and `evidence` (tempering) can be tuned as extra settings. `print()`, `summary()` (the best
+  configurations and how much each setting moves each criterion) and `plot()` methods.
 
 * `lineage_fit()` gains guarded split-merge, off by default (`split_merge = 0`), as in Paper 1's check on the
   reported fit and the JavaScript (`SAMPLER=sm-guard`). With `split_merge = 20`, each sweep is followed by 20
