@@ -213,7 +213,8 @@ plot_timeline <- function(x, data, top, col, min_n, ...) {
   marks <- ev[ev$event %in% names(pch), ]
   graphics::points(marks$date + ifelse(marks$event == "death", days, 0), y[as.character(marks$lineage)],
                    pch = pch[marks$event], cex = 0.9)
-  graphics::legend("bottomright", legend = names(pch), pch = pch, bty = "n", cex = 0.7, horiz = TRUE)
+  graphics::legend("bottom", inset = c(0, 1), legend = names(pch), pch = pch, bty = "n", cex = 0.75, horiz = TRUE,
+                   xpd = TRUE)
 }
 
 plot_variants <- function(x, variants, lineage, col, ...) {
