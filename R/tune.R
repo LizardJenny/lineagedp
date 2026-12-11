@@ -79,6 +79,29 @@
 #' criteria are as for lineages. A static or weekly fit has no earlier slice to forecast from, so for them
 #' `"heldout"` always scores the held-out observations within their slice (`heldout_type = "within"`).
 #'
+#' @section Trees of unknown depth:
+#' With `model = "ncrp"`, the model is [lineage_ncrp()], fitted to the data as [lineage_fit()] is (with
+#' `date`, and with `label` as names that are paths). The default space ([tune_space()] with
+#' `model = "ncrp"`) covers the tree prior and the time settings together: `gamma` from 1 to 10 (how readily
+#' a new top-level lineage opens), `lambda` from 0.2 to 2 (the factor on it for each level down), `stop`
+#' from 0.2 to 0.8 and `stop_strength` from 0.3 to 10 (how readily an observation stops at an inner node),
+#' `carry` from 100 to 2000, `half_life` from 3.5 to 14 days, `base` from 10 to 500 (how strongly a new child
+#' starts from its parent's mix) and `beta` from 0.01 to 0.1, on the log scale except `stop`, plus
+#' `label_weight` from 0 to 2 when there are labels. `item_weight`, `part_weight` and `evidence` can be added
+#' as for lineages, and so can any other argument of [lineage_ncrp()] (for example `stop_carry`,
+#' `split_merge` or `max_depth`).
+#'
+#' The criteria and their defaults are as for lineages. `"heldout"` is [lineage_ncrp()]'s own held-out
+#' score: each held-out observation is walked down the tree, over every path the tree prior allows, and
+#' scored by the log predictive probability of its items (its name is not scored, so `label_weight` can be
+#' tuned with it). It is the counterweight to `"stability"`, which on its own rewards a tree that does not
+#' split. `"stability"`, `"halves"` and `"labels"` compare trees as flat partitions: by default the whole
+#' path of each observation, so two trees agree only where they agree at every level; give `depth` to
+#' compare them cut at that depth instead (with `depth = 1`, the top-level lineages only, which is what
+#' flat reference labels such as hand labels of deck names describe). Besides `lineages` (the top-level
+#' nodes holding 5 or more observations in their subtrees), the results report `nodes`, the nodes at any
+#' depth that do.
+#'
 #' @section Parallel fits:
 #' Every configuration and seed is a separate fit, and fits run in parallel. With `backend = "auto"`, the
 #' fits go through \pkg{future.apply} when a parallel `future::plan()` is set; otherwise `cores` above 1
@@ -99,9 +122,12 @@
 #'   criteria are `"heldout"` (the held-out observations are placed in the tree and scored, see
 #'   [lineage_tree()]; their lineage comes from `fit`) and `"stability"` (agreement of the trees' paths
 #'   within each lineage, as for variants); the count column is `nodes`, the nodes below the lineages
-#'   with 5 or more observations.
+#'   with 5 or more observations. `"ncrp"` tunes [lineage_ncrp()]; see the Trees of unknown depth section.
 #' @param fit For `model = "variants"` or `"tree"`: the `lineage_fit` (or data frame with `obs` and
 #'   `lineage`) whose lineages are split.
+#' @param depth For `model = "ncrp"`: the depth at which trees are cut before they are compared by
+#'   `"stability"`, `"halves"` and `"labels"` (see [ncrp_cut()]). `NULL` (the default) or `Inf` compares
+#'   whole paths.
 #' @param space The settings to tune: a named list of value vectors and [tune_range()]s. `NULL` uses
 #'   [tune_space()].
 #' @param search `"random"` or `"grid"`; see the Search section.
@@ -128,7 +154,8 @@
 #' @return An object of class `lineage_tune`, a list with:
 #' \describe{
 #'   \item{`results`}{One row per configuration: `config` (0 for the current settings), one column per tuned
-#'     setting, one per criterion, `lineages` (or `variants`), `pareto` (on the Pareto front), `score` (the mean percentile
+#'     setting, one per criterion, `lineages` (or `variants` or `nodes`; for `"ncrp"` both `lineages` and
+#'     `nodes`), `pareto` (on the Pareto front), `score` (the mean percentile
 #'     rank used by `select = "balanced"`), `seconds` (summed over its fits) and `error` (the first error any
 #'     of its fits gave, if one failed).}
 #'   \item{`by_seed`}{One row per configuration, seed and criterion: `config`, `seed`, `criterion` and `value`,
@@ -138,7 +165,7 @@
 #'   \item{`recommended`}{The arguments given in `...` with the recommended settings in place, a named list
 #'     ready for [do.call()] with the model (see the examples).}
 #'   \item{`best`}{The row of `results` recommended.}
-#'   \item{`criteria`, `space`, `model`, `search`, `seeds`, `select`}{The settings of the search.}
+#'   \item{`criteria`, `space`, `model`, `search`, `seeds`, `select`, `depth`}{The settings of the search.}
 #' }
 #'
 #' @seealso [tune_space()] and [tune_range()] to set up the search; [summary.lineage_tune()] and
@@ -165,8 +192,9 @@ lineage_tune <- function(data,
                          date = NULL,
                          label = NULL,
                          ...,
-                         model = c("fit", "variants", "baseline", "tree"),
+                         model = c("fit", "variants", "baseline", "tree", "ncrp"),
                          fit = NULL,
+                         depth = NULL,
                          space = NULL,
                          search = c("random", "grid"),
                          n = 30,
@@ -203,6 +231,12 @@ lineage_tune <- function(data,
   if (!(is.numeric(cores) && length(cores) == 1 && cores >= 1 && cores == floor(cores))) {
     stop("`cores` must be a whole number, 1 or more", call. = FALSE)
   }
+  if (!is.null(depth)) {
+    if (model != "ncrp") stop("`depth` is for `model = \"ncrp\"` only", call. = FALSE)
+    if (!(is.numeric(depth) && length(depth) == 1 && !is.na(depth) && depth >= 1)) {
+      stop("`depth` must be one number, 1 or more (Inf for whole paths)", call. = FALSE)
+    }
+  }
 
   # ---- The model and its fixed arguments -----------------------------------------------------------
   method <- NULL
@@ -215,7 +249,7 @@ lineage_tune <- function(data,
   }
   split_model <- model %in% c("variants", "tree")
   if (!split_model) {
-    target <- if (model == "fit") lineage_fit else lineage_baseline
+    target <- switch(model, fit = lineage_fit, baseline = lineage_baseline, ncrp = lineage_ncrp)
     if (is.null(date)) stop("`date` is needed to fit lineages", call. = FALSE)
     dates <- stats::setNames(as.Date(per_obs(date, ids, "date")), ids)
     labs <- if (is.null(label)) NULL else stats::setNames(per_obs(label, ids, "label"), ids)
@@ -325,7 +359,7 @@ lineage_tune <- function(data,
     s <- seeds[job$seed_index]
     started <- proc.time()[["elapsed"]]
     out <- tryCatch({
-      if (!split_model) {
+      if (!split_model && model != "ncrp") {
         keep_ids <- if (job$role == "half") halves[[job$seed_index]] else ids
         rows <- if (job$role == "half") as.character(data$obs) %in% keep_ids else rep(TRUE, nrow(data))
         args <- fit_args(config, fixed, data[rows, , drop = FALSE])
@@ -340,6 +374,25 @@ lineage_tune <- function(data,
           partition = part,
           heldout = if (!is.null(f$heldout)) mean(f$heldout[[heldout_type]]) else NA_real_,
           lineages = sum(sizes >= min_size_report),
+          custom = vapply(custom, function(g) as.numeric(g(f))[1], numeric(1))
+        )
+      } else if (model == "ncrp") {
+        keep_ids <- if (job$role == "half") halves[[job$seed_index]] else ids
+        rows <- if (job$role == "half") as.character(data$obs) %in% keep_ids else rep(TRUE, nrow(data))
+        args <- fit_args(config, fixed, data[rows, , drop = FALSE])
+        args$date <- dates[keep_ids]
+        if (!is.null(labs)) args$label <- labs[keep_ids]
+        if (heldout_wanted && job$role == "main") args$holdout <- stats::setNames(held, ids)
+        args$seed <- s
+        f <- do.call(lineage_ncrp, args)
+        placed <- !is.na(f$obs$path)
+        cut <- if (is.null(depth) || is.infinite(depth)) f$obs$path else ncrp_cut(f, depth)$obs$cut
+        sizes <- ncrp_subtree_sizes(f$obs$path[placed])
+        list(
+          partition = stats::setNames(cut, f$obs$obs)[placed],
+          heldout = if (!is.null(f$heldout)) mean(f$heldout[[heldout_type]]) else NA_real_,
+          lineages = sum(sizes >= min_size_report & !grepl(".", names(sizes), fixed = TRUE)),
+          nodes = sum(sizes >= min_size_report),
           custom = vapply(custom, function(g) as.numeric(g(f))[1], numeric(1))
         )
       } else if (model == "tree") {
@@ -393,6 +446,7 @@ lineage_tune <- function(data,
   crit_names <- names(criteria)
   scores <- matrix(NA_real_, nrow(configs), length(criteria), dimnames = list(NULL, crit_names))
   n_lineages <- rep(NA_real_, nrow(configs))
+  n_nodes <- rep(NA_real_, nrow(configs))
   seconds <- numeric(nrow(configs))
   errors <- rep(NA_character_, nrow(configs))
 
@@ -410,6 +464,7 @@ lineage_tune <- function(data,
     main <- fits[mine[jobs$role[mine] == "main"]]
     half <- fits[mine[jobs$role[mine] == "half"]]
     n_lineages[r] <- mean(vapply(main, function(x) x$lineages, numeric(1)))
+    if (model == "ncrp") n_nodes[r] <- mean(vapply(main, function(x) x$nodes, numeric(1)))
 
     for (k in seq_along(criteria)) {
       crit <- criteria[[k]]
@@ -448,6 +503,7 @@ lineage_tune <- function(data,
 
   results <- cbind(configs, as.data.frame(scores))
   results[[count_name(model)]] <- n_lineages
+  if (model == "ncrp") results$nodes <- n_nodes
   results$pareto <- pareto_front(scores)
   results$score <- rank_score(scores)
   results$seconds <- seconds
@@ -472,6 +528,7 @@ lineage_tune <- function(data,
       search = search,
       seeds = seeds,
       select = select,
+      depth = depth,
       fixed = fixed
     ),
     class = "lineage_tune"
@@ -488,9 +545,9 @@ lineage_tune <- function(data,
 #' @param log Draw on the log scale (for settings that act multiplicatively, such as a carry strength).
 #' @param integer Round draws to whole numbers.
 #' @param model `"fit"` for [lineage_fit()], `"variants"` for [lineage_variants()], `"tree"` for
-#'   [lineage_tree()] or `"baseline"` for [lineage_baseline()].
+#'   [lineage_tree()], `"baseline"` for [lineage_baseline()] or `"ncrp"` for [lineage_ncrp()].
 #' @param method For `model = "baseline"`: the baseline's method (see [lineage_tune()]).
-#' @param labels Include `label_weight` (lineages only; set it when the fit has labels).
+#' @param labels Include `label_weight` (lineages and `"ncrp"` only; set it when the fit has labels).
 #' @param flux Include `flux_carry` (lineages only; set it when the fit has `flux_dates`).
 #'
 #' @return `tune_range()`: an object of class `tune_range`. `tune_space()`: a named list of them.
@@ -521,7 +578,7 @@ print.tune_range <- function(x, ...) {
 
 #' @rdname tune_range
 #' @export
-tune_space <- function(model = c("fit", "variants", "baseline", "tree"), labels = TRUE, flux = FALSE,
+tune_space <- function(model = c("fit", "variants", "baseline", "tree", "ncrp"), labels = TRUE, flux = FALSE,
                        method = c("rcrp", "static", "weekly")) {
   model <- match.arg(model)
   if (model == "baseline") {
@@ -545,6 +602,18 @@ tune_space <- function(model = c("fit", "variants", "baseline", "tree"), labels 
     )
     if (labels) space$label_weight <- tune_range(0, 2)
     if (flux) space$flux_carry <- tune_range(100, 500, log = TRUE)
+  } else if (model == "ncrp") {
+    space <- list(
+      gamma = tune_range(1, 10, log = TRUE),
+      lambda = tune_range(0.2, 2, log = TRUE),
+      stop = tune_range(0.2, 0.8),
+      stop_strength = tune_range(0.3, 10, log = TRUE),
+      carry = tune_range(100, 2000, log = TRUE),
+      half_life = tune_range(3.5, 14, log = TRUE),
+      base = tune_range(10, 500, log = TRUE),
+      beta = tune_range(0.01, 0.1, log = TRUE)
+    )
+    if (labels) space$label_weight <- tune_range(0, 2)
   } else if (model == "tree") {
     space <- list(
       evidence = tune_range(0.2, 2, log = TRUE),
@@ -576,13 +645,15 @@ print.lineage_tune <- function(x, ...) {
   r <- x$results
   ok <- is.na(r$error)
   what <- switch(x$model, fit = "lineage_fit()", variants = "lineage_variants()", tree = "lineage_tree()",
+                 ncrp = "lineage_ncrp()",
                  baseline = paste0("lineage_baseline(method = \"", x$method, "\")"))
   cat("Tuning ", what, ": ", nrow(r) - 1, " configurations (", x$search, " search) and the current settings, ",
       length(x$seeds), " seed", if (length(x$seeds) > 1) "s", " each\n", sep = "")
   cat("  criteria:", paste(names(x$criteria), collapse = ", "), "(higher is better)\n")
   if (any(!ok)) cat("  ", sum(!ok), " configurations failed\n", sep = "")
   show <- unique(c(1, x$best))
-  tab <- r[show, c(names(x$space), names(x$criteria), count_name(x$model)), drop = FALSE]
+  tab <- r[show, c(names(x$space), names(x$criteria), count_name(x$model), if (x$model == "ncrp") "nodes"),
+           drop = FALSE]
   rownames(tab) <- c("current", "recommended")[seq_along(show)]
   if (length(show) == 1) rownames(tab) <- "current (recommended)"
   print(format_table(tab), right = TRUE)
@@ -753,6 +824,13 @@ with_seed <- function(seed, code) {
   code
 }
 
+# Observations in the subtree of each node, from paths such as "3.7.12"; names are the nodes' paths.
+ncrp_subtree_sizes <- function(paths) {
+  parts <- strsplit(paths, ".", fixed = TRUE)
+  prefixes <- unlist(lapply(parts, function(v) vapply(seq_along(v), function(d) paste(v[seq_len(d)], collapse = "."), "")))
+  table(prefixes)
+}
+
 # The results column counting groups of 5 or more observations.
 count_name <- function(model) switch(model, variants = "variants", tree = "nodes", "lineages")
 
@@ -770,7 +848,7 @@ check_space <- function(space, target, model, fixed) {
   if (length(unknown) > 0) {
     stop("can't tune ", paste(unknown, collapse = ", "), ": not a setting of ",
          switch(model, fit = "lineage_fit()", variants = "lineage_variants()", baseline = "lineage_baseline()",
-                tree = "lineage_tree()"),
+                tree = "lineage_tree()", ncrp = "lineage_ncrp()"),
          call. = FALSE)
   }
   for (s in names(space)) {

@@ -9,8 +9,9 @@ lineage_tune(
   date = NULL,
   label = NULL,
   ...,
-  model = c("fit", "variants", "baseline", "tree"),
+  model = c("fit", "variants", "baseline", "tree", "ncrp"),
   fit = NULL,
+  depth = NULL,
   space = NULL,
   search = c("random", "grid"),
   n = 30,
@@ -43,10 +44,14 @@ lineages of \code{fit}, \code{"tree"} to tune \code{\link[=lineage_tree]{lineage
 criteria are \code{"heldout"} (the held-out observations are placed in the tree and scored, see
 \code{\link[=lineage_tree]{lineage_tree()}}; their lineage comes from \code{fit}) and \code{"stability"} (agreement of the trees' paths
 within each lineage, as for variants); the count column is \code{nodes}, the nodes below the lineages
-with 5 or more observations.}
+with 5 or more observations. \code{"ncrp"} tunes \code{\link[=lineage_ncrp]{lineage_ncrp()}}; see the Trees of unknown depth section.}
 
 \item{fit}{For \code{model = "variants"} or \code{"tree"}: the \code{lineage_fit} (or data frame with \code{obs} and
 \code{lineage}) whose lineages are split.}
+
+\item{depth}{For \code{model = "ncrp"}: the depth at which trees are cut before they are compared by
+\code{"stability"}, \code{"halves"} and \code{"labels"} (see \code{\link[=ncrp_cut]{ncrp_cut()}}). \code{NULL} (the default) or \code{Inf} compares
+whole paths.}
 
 \item{space}{The settings to tune: a named list of value vectors and \code{\link[=tune_range]{tune_range()}}s. \code{NULL} uses
 \code{\link[=tune_space]{tune_space()}}.}
@@ -88,7 +93,8 @@ random number stream is left as it was.}
 An object of class \code{lineage_tune}, a list with:
 \describe{
 \item{\code{results}}{One row per configuration: \code{config} (0 for the current settings), one column per tuned
-setting, one per criterion, \code{lineages} (or \code{variants}), \code{pareto} (on the Pareto front), \code{score} (the mean percentile
+setting, one per criterion, \code{lineages} (or \code{variants} or \code{nodes}; for \code{"ncrp"} both \code{lineages} and
+\code{nodes}), \code{pareto} (on the Pareto front), \code{score} (the mean percentile
 rank used by \code{select = "balanced"}), \code{seconds} (summed over its fits) and \code{error} (the first error any
 of its fits gave, if one failed).}
 \item{\code{by_seed}}{One row per configuration, seed and criterion: \code{config}, \code{seed}, \code{criterion} and \code{value},
@@ -98,7 +104,7 @@ Configurations that failed have no rows.}
 \item{\code{recommended}}{The arguments given in \code{...} with the recommended settings in place, a named list
 ready for \code{\link[=do.call]{do.call()}} with the model (see the examples).}
 \item{\code{best}}{The row of \code{results} recommended.}
-\item{\code{criteria}, \code{space}, \code{model}, \code{search}, \code{seeds}, \code{select}}{The settings of the search.}
+\item{\code{criteria}, \code{space}, \code{model}, \code{search}, \code{seeds}, \code{select}, \code{depth}}{The settings of the search.}
 }
 }
 \description{
@@ -188,6 +194,31 @@ tuned the same way as \code{\link[=lineage_fit]{lineage_fit()}} and on the same 
 \code{label_weight} when there are labels; \code{evidence}, \code{item_weight} and \code{part_weight} can be added. The
 criteria are as for lineages. A static or weekly fit has no earlier slice to forecast from, so for them
 \code{"heldout"} always scores the held-out observations within their slice (\code{heldout_type = "within"}).
+}
+
+\section{Trees of unknown depth}{
+
+With \code{model = "ncrp"}, the model is \code{\link[=lineage_ncrp]{lineage_ncrp()}}, fitted to the data as \code{\link[=lineage_fit]{lineage_fit()}} is (with
+\code{date}, and with \code{label} as names that are paths). The default space (\code{\link[=tune_space]{tune_space()}} with
+\code{model = "ncrp"}) covers the tree prior and the time settings together: \code{gamma} from 1 to 10 (how readily
+a new top-level lineage opens), \code{lambda} from 0.2 to 2 (the factor on it for each level down), \code{stop}
+from 0.2 to 0.8 and \code{stop_strength} from 0.3 to 10 (how readily an observation stops at an inner node),
+\code{carry} from 100 to 2000, \code{half_life} from 3.5 to 14 days, \code{base} from 10 to 500 (how strongly a new child
+starts from its parent's mix) and \code{beta} from 0.01 to 0.1, on the log scale except \code{stop}, plus
+\code{label_weight} from 0 to 2 when there are labels. \code{item_weight}, \code{part_weight} and \code{evidence} can be added
+as for lineages, and so can any other argument of \code{\link[=lineage_ncrp]{lineage_ncrp()}} (for example \code{stop_carry},
+\code{split_merge} or \code{max_depth}).
+
+The criteria and their defaults are as for lineages. \code{"heldout"} is \code{\link[=lineage_ncrp]{lineage_ncrp()}}'s own held-out
+score: each held-out observation is walked down the tree, over every path the tree prior allows, and
+scored by the log predictive probability of its items (its name is not scored, so \code{label_weight} can be
+tuned with it). It is the counterweight to \code{"stability"}, which on its own rewards a tree that does not
+split. \code{"stability"}, \code{"halves"} and \code{"labels"} compare trees as flat partitions: by default the whole
+path of each observation, so two trees agree only where they agree at every level; give \code{depth} to
+compare them cut at that depth instead (with \code{depth = 1}, the top-level lineages only, which is what
+flat reference labels such as hand labels of deck names describe). Besides \code{lineages} (the top-level
+nodes holding 5 or more observations in their subtrees), the results report \code{nodes}, the nodes at any
+depth that do.
 }
 
 \section{Parallel fits}{
