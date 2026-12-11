@@ -386,6 +386,9 @@ int bhc_random(Engine& e, Data& dstat, const std::vector<int>& ids, std::vector<
     const double pr = es.logf(merge(ts[R], stats[x])) - fR;
     (pl >= pr ? left : right).push_back(x);
   }
+  // release the sample tree before recursing: it holds a copy of every leaf's statistics
+  std::vector<Node>().swap(tn);
+  std::vector<Stat>().swap(ts);
   if (left.empty() || right.empty()) return bhc_exact(e, ids, nodes, stats, log_alpha, false);
   const int a = bhc_random(e, dstat, left, nodes, stats, log_alpha, m, rng, depth + 1);
   const int b = bhc_random(e, dstat, right, nodes, stats, log_alpha, m, rng, depth + 1);
