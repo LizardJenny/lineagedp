@@ -128,3 +128,53 @@ test_that("lineage_tune() can split one lineage fit per seed and score stability
   expect_error(lineage_tune(s$data, model = "tree", fit = list(s$fit, fit2, s$fit), space = space, seeds = 1:2),
                "one per seed")
 })
+
+# A lineage whose lists change only over time (three cards swapped at week 6), optionally with two builds
+# played side by side (three cards each).
+era_toy <- function(build_cards, seed = 1) {
+  set.seed(seed)
+  core <- paste0("c", 1:20)
+  rows <- list()
+  info <- list()
+  o <- 0
+  for (w in 1:12) for (i in 1:15) {
+    o <- o + 1
+    b <- if (runif(1) < 0.4) "B" else "A"
+    era <- if (w <= 6) paste0("e0_", 1:3) else paste0("e1_", 1:3)
+    builds <- if (build_cards > 0) paste0(tolower(b), seq_len(build_cards))
+    cards <- setdiff(c(core, builds, era), sample(core, 2))
+    rows[[o]] <- data.frame(obs = o, item = cards, count = 4)
+    info[[o]] <- data.frame(obs = o, date = as.Date("2026-01-05") + 7 * (w - 1), build = b, late = w > 6)
+  }
+  list(data = do.call(rbind, rows), info = do.call(rbind, info))
+}
+
+test_that("the era guards stop time-only splits and keep builds", {
+  x <- era_toy(0)
+  grow <- function(e, y = x) lineage_tree(data.frame(obs = y$info$obs, lineage = 1L), y$data, date = y$info$date,
+                                          era = e, min_size = 3, hi = 0.85, lo = 0.16)
+  expect_equal(adjusted_rand(grow("none")$obs$path, x$info$late), 1)
+  for (e in c("items", "coexist", "merge")) {
+    t <- grow(e)
+    expect_equal(length(unique(t$obs$path)), 1, info = e)
+    expect_equal(t$params$era, e)
+  }
+  # With two builds, the unguarded tree splits by era first and cuts across the builds; the stop-rule guards
+  # find the builds, and the merge does better than no guard.
+  y <- era_toy(3)
+  ari <- vapply(c("none", "items", "coexist", "merge"), function(e) adjusted_rand(grow(e, y)$obs$path, y$info$build), 0)
+  expect_lt(ari[["none"]], 1)
+  expect_equal(ari[["items"]], 1)
+  expect_equal(ari[["coexist"]], 1)
+  expect_gt(ari[["merge"]], ari[["none"]])
+  expect_error(grow("eras"))
+})
+
+test_that("era = 'merge' folds an era offshoot into its parent and renumbers paths", {
+  x <- era_toy(0)
+  t <- lineage_tree(data.frame(obs = x$info$obs, lineage = 1L), x$data, date = x$info$date,
+                    era = "merge", min_size = 3, hi = 0.85, lo = 0.16)
+  expect_equal(nrow(t$nodes), 1)
+  expect_equal(t$nodes$own, nrow(x$info))
+  expect_true(all(t$obs$path == "1"))
+})

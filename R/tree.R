@@ -36,12 +36,25 @@
 #' by its defining mutations. With `regroup = FALSE` the rule is applied to the sampler's branches as they
 #' are. With `gate = FALSE` every branch but the biggest becomes an offshoot, which over-splits dense data.
 #'
+#' @section Eras:
+#' Cards come and go in every deck, so a node can split into the lists before and after a card change, an
+#' *era*, rather than into groups that are played side by side. `era` guards against that, using the
+#' existing `hi` and `lo`:
+#' * `"items"`: an item does not count as a candidate or signature item when it is held by at least `hi` of
+#'   the node's observations inside one run of weeks and by at most `1 - hi` outside it.
+#' * `"coexist"`: an offshoot passes the stop rule only if, in the middle 80% of its weeks, the rest of the
+#'   node makes up at least `lo` of the observations.
+#' * `"merge"`: the tree grows as usual, then every offshoot that fails the `"coexist"` test against the rest
+#'   of its parent is folded back into the parent, its own offshoots moving up with it.
+#'
 #' @inheritParams lineage_variants
 #' @param max_depth Deepest level to split to: depth 0 is the lineage, depth 1 its first split (the
 #'   variants of [lineage_variants()]), and so on.
 #' @param gate Apply the stop rule (see the section above).
 #' @param signature,hi,lo The stop rule: signature items a branch needs, and the shares that make an item a
 #'   signature item.
+#' @param era Guard against splits that only follow time (see the section on eras): `"none"` (the default),
+#'   `"items"`, `"coexist"` or `"merge"`.
 #' @param regroup Rebuild each candidate offshoot from its signature items before applying the stop rule
 #'   (see the section above). Only used with `gate = TRUE`.
 #' @param regroup_share Share of an offshoot's candidate items an observation must hold to join it.
@@ -91,6 +104,7 @@ lineage_tree <- function(fit,
                          signature = 1,
                          hi = 0.9,
                          lo = 0.1,
+                         era = c("none", "items", "coexist", "merge"),
                          regroup = TRUE,
                          regroup_share = 0.5,
                          max_rounds = 10,
@@ -132,6 +146,7 @@ lineage_tree <- function(fit,
     }
   }
   if (!(is.logical(gate) && length(gate) == 1 && !is.na(gate))) stop("`gate` must be TRUE or FALSE", call. = FALSE)
+  era <- match.arg(era)
   if (!(is.numeric(cores) && length(cores) == 1 && is.finite(cores) && cores >= 1 && cores == floor(cores))) {
     stop("`cores` must be a whole number, 1 or more", call. = FALSE)
   }
@@ -185,6 +200,48 @@ lineage_tree <- function(fit,
   no_items <- data.frame(item = character(), share = numeric(), share_other = numeric(),
                          stringsAsFactors = FALSE)
 
+  # Era guards (see the section on eras). Weeks since the first observation, for the era tests.
+  week <- floor((days - min(days)) / 7)
+  # era = "items": which of `codes` are era items in the node `members`, that is held by at least `hi` of the
+  # node's observations inside one run of weeks and by at most 1 - hi of those outside it (each side at least
+  # `min_size` observations). A one-sided cut is a run that starts or ends with the node.
+  era_items <- function(codes, members) {
+    if (length(codes) == 0) return(logical())
+    wk <- week[members]
+    lev <- sort(unique(wk))
+    if (length(lev) < 2) return(rep(FALSE, length(codes)))
+    bin <- match(wk, lev)
+    n_bin <- tabulate(bin, nbins = length(lev))
+    cn <- c(0, cumsum(n_bin))
+    n <- length(members)
+    pairs <- which(upper.tri(matrix(0, length(lev) + 1, length(lev) + 1)), arr.ind = TRUE)
+    a <- pairs[, 1]
+    b <- pairs[, 2]
+    n_in <- cn[b] - cn[a]
+    ok <- n_in >= min_size & n - n_in >= min_size
+    if (!any(ok)) return(rep(FALSE, length(codes)))
+    a <- a[ok]
+    b <- b[ok]
+    n_in <- n_in[ok]
+    vapply(codes, function(code) {
+      h <- vapply(held[members], function(x) code %in% x, FALSE)
+      ch <- c(0, cumsum(tabulate(bin[h], nbins = length(lev))))
+      h_in <- ch[b] - ch[a]
+      h_out <- ch[length(ch)] - h_in
+      any(h_in / n_in >= hi & 1 - h_out / (n - n_in) >= hi)
+    }, FALSE)
+  }
+  # era = "coexist" and "merge": does `off` share its weeks with `rest`? Inside the middle 80% of the weeks of
+  # `off`, the observations of `rest` must make up at least `lo` of the node; else `off` only replaces `rest`
+  # over time (an era), not a group that lives beside it.
+  coexists <- function(off, rest) {
+    if (length(rest) == 0) return(TRUE)
+    span <- stats::quantile(days[off], c(0.1, 0.9), names = FALSE, type = 1)
+    n_off <- sum(days[off] >= span[1] & days[off] <= span[2])
+    n_rest <- sum(days[rest] >= span[1] & days[rest] <= span[2])
+    n_rest / (n_off + n_rest) >= lo
+  }
+
   # The stop rule on one node's branches (biggest first). Returns the offshoots and their signature items,
   # and what is left of the node (`own`), or NULL when no branch passes.
   apply_gate <- function(branches) {
@@ -212,6 +269,7 @@ lineage_tree <- function(fit,
         # `regroup_share` of them.
         rest <- rest_of(members, own_share)
         codes <- which(own_share >= (hi + lo) / 2 & own_share - rest >= (hi - lo) / 2)
+        if (era == "items") codes <- codes[!era_items(codes, all_members)]
         if (length(codes) < signature) next
         key <- paste(codes, collapse = " ")
         if (key %in% seen) next
@@ -221,7 +279,9 @@ lineage_tree <- function(fit,
         own_share <- shares(members)
       }
       sig <- own(own_share, rest_of(members, own_share))
+      if (era == "items" && nrow(sig) > 0) sig <- sig[!era_items(match(sig$item, item_names), all_members), , drop = FALSE]
       if (nrow(sig) < signature) next
+      if (era == "coexist" && !coexists(members, setdiff(all_members, members))) next
       offshoots[[length(offshoots) + 1]] <- members
       sigs[[length(sigs) + 1]] <- sig
     }
@@ -330,6 +390,61 @@ lineage_tree <- function(fit,
     }
   }
 
+  # era = "merge": after growing, fold every offshoot that does not share its weeks with the rest of its parent
+  # (an era) back into the parent. Its own observations join the parent's and its offshoots become the
+  # parent's. Top down, then paths are renumbered (offshoots biggest first).
+  if (era == "merge" && nrow(nodes) > length(roots)) {
+    subtree <- function(k) {
+      out <- node_members[[k]]
+      for (c in which(nodes$parent == k)) out <- c(out, subtree(c))
+      out
+    }
+    keep_node <- rep(TRUE, nrow(nodes))
+    for (k in order(nodes$depth, nodes$node)) {
+      p <- nodes$parent[k]
+      if (is.na(p)) next
+      mine <- subtree(k)
+      if (coexists(mine, setdiff(subtree(p), mine))) next
+      keep_node[k] <- FALSE
+      node_members[[p]] <- c(node_members[[p]], node_members[[k]])
+      node_members[k] <- list(integer())
+      nodes$parent[nodes$parent == k & !is.na(nodes$parent)] <- p
+      nodes$parent[k] <- NA_integer_
+    }
+    if (!all(keep_node)) {
+      sizes <- vapply(seq_len(nrow(nodes)), function(k) length(subtree(k)), 0L)
+      old_id <- which(keep_node)
+      nodes <- nodes[old_id, , drop = FALSE]
+      node_members <- node_members[old_id]
+      node_sig <- node_sig[old_id]
+      nodes$parent <- match(nodes$parent, old_id)
+      nodes$node <- seq_len(nrow(nodes))
+      nodes$n <- sizes[old_id]
+      # Renumber breadth first: depth from the parent, path from the parent's path and the rank among siblings.
+      ord <- integer()
+      queue <- which(is.na(nodes$parent))
+      while (length(queue) > 0) {
+        k <- queue[1]
+        queue <- queue[-1]
+        ord <- c(ord, k)
+        kids <- which(nodes$parent == k)
+        kids <- kids[order(-nodes$n[kids], kids)]
+        nodes$children[k] <- length(kids)
+        for (j in seq_along(kids)) {
+          nodes$depth[kids[j]] <- nodes$depth[k] + 1L
+          nodes$path[kids[j]] <- paste(nodes$path[k], j, sep = ".")
+        }
+        queue <- c(queue, kids)
+      }
+      nodes <- nodes[ord, , drop = FALSE]
+      node_members <- node_members[ord]
+      node_sig <- node_sig[ord]
+      nodes$parent <- match(nodes$parent, ord)
+      nodes$node <- seq_len(nrow(nodes))
+      rownames(nodes) <- NULL
+    }
+  }
+
   # Every observation ends in the deepest node that holds it.
   home <- rep(NA_integer_, length(ids))
   for (k in seq_len(nrow(nodes))) home[node_members[[k]]] <- k
@@ -347,7 +462,7 @@ lineage_tree <- function(fit,
   nodes$signature <- node_sig
 
   params <- list(item_weights = item_weights, part_weights = part_weights, max_depth = max_depth,
-                 min_n = min_n, gate = gate, signature = signature, hi = hi, lo = lo,
+                 min_n = min_n, gate = gate, signature = signature, hi = hi, lo = lo, era = era,
                  regroup = regroup, regroup_share = regroup_share, max_rounds = max_rounds, alpha = alpha, carry = carry, evidence = evidence, base = base, split_merge = split_merge,
                  split_near = split_near, split_scans = split_scans, stop_after = stop_after,
                  slice_days = slice_days, half_life = half_life, beta = beta, min_mass = min_mass,
