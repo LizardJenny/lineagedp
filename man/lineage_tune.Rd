@@ -9,7 +9,7 @@ lineage_tune(
   date = NULL,
   label = NULL,
   ...,
-  model = c("fit", "variants"),
+  model = c("fit", "variants", "baseline"),
   fit = NULL,
   space = NULL,
   search = c("random", "grid"),
@@ -37,8 +37,9 @@ variants, \code{date} can be left out when \code{fit} is a \code{lineage_fit}, a
 \code{part_weights}, \code{flux_dates} or \code{sweeps}). A setting given here and also in \code{space} is tuned, and the
 value given here is the one configuration 0 uses.}
 
-\item{model}{\code{"fit"} to tune \code{\link[=lineage_fit]{lineage_fit()}}, or \code{"variants"} to tune \code{\link[=lineage_variants]{lineage_variants()}} inside the
-lineages of \code{fit}.}
+\item{model}{\code{"fit"} to tune \code{\link[=lineage_fit]{lineage_fit()}}, \code{"variants"} to tune \code{\link[=lineage_variants]{lineage_variants()}} inside the
+lineages of \code{fit}, or \code{"baseline"} to tune \code{\link[=lineage_baseline]{lineage_baseline()}}; give its \code{method} in \code{...} (see the
+Baselines section).}
 
 \item{fit}{For \code{model = "variants"}: the \code{lineage_fit} (or data frame with \code{obs} and \code{lineage}) whose
 lineages are split.}
@@ -171,6 +172,18 @@ in opposite directions, this picks a compromise rather than the extreme either p
 function of the results table that returns a row number. Read the recommendation as a starting point:
 \code{summary()} shows which settings move the scores at all, and where a setting is flat, the current value
 is as good as any.
+}
+
+\section{Baselines}{
+
+With \code{model = "baseline"}, the model is \code{\link[=lineage_baseline]{lineage_baseline()}}, and its \code{method} (\code{"rcrp"}, the default,
+\code{"static"} or \code{"weekly"}) is given in \code{...} and held fixed: tune one method at a time, so that each is
+tuned the same way as \code{\link[=lineage_fit]{lineage_fit()}} and on the same criteria. The default spaces (\code{\link[=tune_space]{tune_space()}} with
+\code{model = "baseline"}) are \code{alpha} and \code{beta} over the same ranges as for lineages, plus \code{half_life} for
+\code{"rcrp"}, \code{link_threshold} from 0.2 to 0.6 and \code{memory} of 1, 2, 4 or 8 slices for \code{"weekly"}, and
+\code{label_weight} when there are labels; \code{evidence}, \code{item_weight} and \code{part_weight} can be added. The
+criteria are as for lineages. A static or weekly fit has no earlier slice to forecast from, so for them
+\code{"heldout"} always scores the held-out observations within their slice (\code{heldout_type = "within"}).
 }
 
 \section{Parallel fits}{

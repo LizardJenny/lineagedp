@@ -4,7 +4,9 @@
 // random number generator and lgamma of dpcluster.js). The port is deliberately literal: same generator, same lgamma, same order of
 // summation, so that a given seed gives exactly the lineages the JavaScript gives. Keep it that way when
 // editing. Reordering a sum changes the last bits of a log probability, which is enough to change a draw.
-// The JavaScript option `rho` is off in the paper and is not ported. `base_strength` is off for lineage_fit()
+// The JavaScript option `rho` (the decayed carried counts themselves, added on top of the rescaled mix) is
+// off in the paper and in lineage_fit(); lineage_baseline(method = "rcrp") turns it on with tight = 0, the
+// plain recurrent CRP. At rho = 0 every sum below is exactly what it was before rho was ported. `base_strength` is off for lineage_fit()
 // and on for lineage_variants() (the JavaScript's rcrpBuilds), which runs this same sampler inside each lineage.
 // Split-merge moves are on for lineage_variants() and an option of lineage_fit() (off by default), with the
 // split guard and annealing of the JavaScript's guarded split-merge sampler.
@@ -183,7 +185,7 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
                      int group_start = 1,
                      IntegerVector lab_ptr = IntegerVector(), IntegerVector lab_idx = IntegerVector(),
                      NumericVector acc_p = NumericVector(), double acc_c = 0,
-                     double acc_half = 0, double acc_day = NA_REAL) {
+                     double acc_half = 0, double acc_day = NA_REAL, double rho = 0) {
   // ---- Tokenise ------------------------------------------------------------------------------------
   int V = 0;
   std::vector<Obs> obs = tokenise(row_obs, row_key, row_x, n, V);
@@ -1232,14 +1234,14 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
       if (!c.open) continue;
       const double f = c.carry_total > 0 ? strength / c.carry_total : 0;
       for (int v = 0; v < V; v++) {
-        const double x = f * c.carry_tok[v];
+        const double x = (f + rho) * c.carry_tok[v];
         if (x != c.tot[v]) {
           c.tot[v] = x;
           c.lgt[v] = lgam(x + b);
           sync(k, v);
         }
       }
-      c.lik_total = c.carry_total > 0 ? strength : 0;
+      c.lik_total = c.carry_total > 0 ? strength + rho * c.carry_total : 0;
     }
 
     // The base measure for new clusters: the pooled mix of the previous slice's fitted observations

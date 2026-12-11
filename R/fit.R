@@ -255,6 +255,98 @@ lineage_fit <- function(data,
                         split_guard_drop = NULL,
                         anneal = 0,
                         anneal_temp = 4) {
+  fit_temporal(data = data,
+               date = date,
+               label = label,
+               item_weights = item_weights,
+               part_weights = part_weights,
+               carry = carry,
+               flux_dates = flux_dates,
+               flux_carry = flux_carry,
+               flux_days = flux_days,
+               half_life = half_life,
+               slice_days = slice_days,
+               origin = origin,
+               alpha = alpha,
+               beta = beta,
+               label_weight = label_weight,
+               label_beta = label_beta,
+               label_accuracy = label_accuracy,
+               label_strength = label_strength,
+               label_accuracy_half_life = label_accuracy_half_life,
+               label_accuracy_date = label_accuracy_date,
+               min_label = min_label,
+               group_start = group_start,
+               min_mass = min_mass,
+               sweeps = sweeps,
+               seed = seed,
+               holdout = holdout,
+               merge = merge,
+               merge_window = merge_window,
+               merge_min_weeks = merge_min_weeks,
+               merge_min_obs = merge_min_obs,
+               merge_cos = merge_cos,
+               merge_margin = merge_margin,
+               merge_evidence = merge_evidence,
+               merge_names = merge_names,
+               merge_names_min = merge_names_min,
+               split_merge = split_merge,
+               split_near = split_near,
+               split_scans = split_scans,
+               split_guard = split_guard,
+               split_guard_parts = split_guard_parts,
+               split_guard_drop = split_guard_drop,
+               anneal = anneal,
+               anneal_temp = anneal_temp)
+}
+
+# The sampler behind lineage_fit() and lineage_baseline(). `rho` adds the decayed carried counts on top of
+# the carried mix rescaled to `carry` (the JavaScript's `rho`): with carry = 0 and rho = 1 it is the plain
+# recurrent CRP of lineage_baseline(method = "rcrp"). lineage_fit() always passes rho = 0.
+fit_temporal <- function(data,
+                         date,
+                         label = NULL,
+                         item_weights = NULL,
+                         part_weights = NULL,
+                         carry = 500,
+                         flux_dates = NULL,
+                         flux_carry = 300,
+                         flux_days = 21,
+                         half_life = 7,
+                         slice_days = 7,
+                         origin = NULL,
+                         alpha = 3,
+                         beta = 0.03,
+                         label_weight = 1,
+                         label_beta = 0.5,
+                         label_accuracy = NULL,
+                         label_strength = NULL,
+                         label_accuracy_half_life = Inf,
+                         label_accuracy_date = NULL,
+                         min_label = 5,
+                         group_start = TRUE,
+                         min_mass = 0.05,
+                         sweeps = 30,
+                         seed = 1,
+                         holdout = NULL,
+                         merge = FALSE,
+                         merge_window = 3,
+                         merge_min_weeks = 2,
+                         merge_min_obs = 3,
+                         merge_cos = 0.8,
+                         merge_margin = 0,
+                         merge_evidence = 0.5,
+                         merge_names = "never",
+                         merge_names_min = 10,
+                         split_merge = 0,
+                         split_near = 0.9,
+                         split_scans = 5,
+                         split_guard = TRUE,
+                         split_guard_parts = NULL,
+                         split_guard_drop = NULL,
+                         anneal = 0,
+                         anneal_temp = 4,
+                         rho = 0) {
   # ---- Check the arguments -------------------------------------------------------------------------
   stopifnot(is.data.frame(data))
   missing_cols <- setdiff(c("obs", "item", "count"), names(data))
@@ -262,7 +354,19 @@ lineage_fit <- function(data,
     stop("`data` needs the columns ", paste(missing_cols, collapse = ", "), call. = FALSE)
   }
 
-  positive <- c("carry", "flux_carry", "flux_days", "half_life", "slice_days", "alpha", "beta",
+  if (!(is.numeric(rho) && length(rho) == 1 && is.finite(rho) && rho >= 0)) {
+    stop("`rho` must be one number, 0 or more", call. = FALSE)
+  }
+  # With the decayed counts carried (rho > 0), the rescaled mix can be off (carry = 0): the plain RCRP.
+  if (rho > 0) {
+    for (arg in c("carry", "flux_carry")) {
+      value <- get(arg)
+      if (!(is.numeric(value) && length(value) == 1 && is.finite(value) && value >= 0)) {
+        stop("`", arg, "` must be one number, 0 or more", call. = FALSE)
+      }
+    }
+  }
+  positive <- c(if (rho == 0) c("carry", "flux_carry"), "flux_days", "half_life", "slice_days", "alpha", "beta",
                 "label_beta", "min_mass")
   for (arg in positive) {
     value <- get(arg)
@@ -481,7 +585,8 @@ lineage_fit <- function(data,
     acc_p = acc$p,
     acc_c = acc$strength,
     acc_half = acc$half_life,
-    acc_day = acc$day
+    acc_day = acc$day,
+    rho = rho
   )
 
   # ---- Tidy the output -----------------------------------------------------------------------------
@@ -598,7 +703,8 @@ lineage_fit <- function(data,
                                                anneal = anneal, anneal_temp = anneal_temp),
     labels_used = labels_used,
     vocabulary = out$V,
-    delta = out$delta
+    delta = out$delta,
+    rho = rho
   )
 
   structure(

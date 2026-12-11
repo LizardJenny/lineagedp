@@ -7,7 +7,12 @@
 \usage{
 tune_range(lower, upper, log = FALSE, integer = FALSE)
 
-tune_space(model = c("fit", "variants"), labels = TRUE, flux = FALSE)
+tune_space(
+  model = c("fit", "variants", "baseline"),
+  labels = TRUE,
+  flux = FALSE,
+  method = c("rcrp", "static", "weekly")
+)
 }
 \arguments{
 \item{lower, upper}{The ends of the range.}
@@ -16,11 +21,14 @@ tune_space(model = c("fit", "variants"), labels = TRUE, flux = FALSE)
 
 \item{integer}{Round draws to whole numbers.}
 
-\item{model}{\code{"fit"} for \code{\link[=lineage_fit]{lineage_fit()}} or \code{"variants"} for \code{\link[=lineage_variants]{lineage_variants()}}.}
+\item{model}{\code{"fit"} for \code{\link[=lineage_fit]{lineage_fit()}}, \code{"variants"} for \code{\link[=lineage_variants]{lineage_variants()}} or \code{"baseline"} for
+\code{\link[=lineage_baseline]{lineage_baseline()}}.}
 
 \item{labels}{Include \code{label_weight} (lineages only; set it when the fit has labels).}
 
 \item{flux}{Include \code{flux_carry} (lineages only; set it when the fit has \code{flux_dates}).}
+
+\item{method}{For \code{model = "baseline"}: the baseline's method (see \code{\link[=lineage_tune]{lineage_tune()}}).}
 }
 \value{
 \code{tune_range()}: an object of class \code{tune_range}. \code{tune_space()}: a named list of them.

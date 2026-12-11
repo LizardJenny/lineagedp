@@ -256,6 +256,21 @@ summary(tuned)
 fit <- do.call(lineage_fit, c(list(data, info$date, info$label), tuned$recommended))
 ```
 
+## Baselines
+
+`lineage_baseline()` fits three simpler models with the same sampler, for comparison: the plain
+recurrent CRP (`method = "rcrp"`: carried counts decay with the half-life, with no fixed-strength carried
+mix; with `label` it is the RCRP with names, and `group_start` switches the name-grouped start), one static
+mixture over all the data (`"static"`), and a mixture fitted to each slice on its own with its clusters
+linked slice to slice by Hungarian matching on the Hellinger distance between their item mixes
+(`"weekly"`). The result is a `lineage_fit`, so every summary works on it. Each is tuned the same way as the
+main model, one method at a time:
+
+```r
+tuned <- lineage_tune(data, date = info$date, model = "baseline", method = "weekly", n = 20)
+weekly <- do.call(lineage_baseline, c(list(data, info$date), tuned$recommended))
+```
+
 ## Licence
 
 MIT. See `LICENSE.md`.

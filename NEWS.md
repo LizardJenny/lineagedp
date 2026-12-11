@@ -1,5 +1,14 @@
 # lineagedp (development version)
 
+* New `lineage_baseline()`: three baselines fitted with the package's own sampler, so they can be compared
+  with `lineage_fit()` and tuned the same way. `"rcrp"` is the plain recurrent CRP (the decayed carried
+  counts as the prior, no fixed carry: the JavaScript's `rho = 1, tight = 0`, now ported to the C++
+  sampler; `lineage_fit()` is bit for bit unchanged), with names and the name-grouped start when `label`
+  is given. `"static"` is one mixture over all the data. `"weekly"` fits each slice on its own and links its
+  clusters of `min_size` or more by Hungarian matching on the Hellinger distance of their item mixes
+  (`link_threshold`, `memory`); smaller clusters are rogue. `lineage_tune(model = "baseline", method = ...)`
+  tunes them, with default spaces from `tune_space(model = "baseline", method = ...)`; for the static and
+  weekly baselines `"heldout"` scores within the slice.
 * Plots and a summary for fits. `plot()` on a `lineage_fit` gains `type`, with six views: `"shares"` (the
   default, as before, now also `style = "stacked"`), `"timeline"` (births, splits, merges, returns and deaths per
   lineage), `"variants"` (a lineage's variants, or builds, over time), `"signature"` (the items that set each
