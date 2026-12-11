@@ -193,3 +193,59 @@ test_that("tune_space() follows labels and flux dates", {
   expect_true("flux_carry" %in% names(no_labels$space))
   expect_false("label_weight" %in% names(no_labels$space))
 })
+
+test_that("lineage_ncrp() can be tuned, scored by its own held-out walk down the tree", {
+  st <- simulate_tree(weeks = 8, per_week = 40, roots = 2, seed = 6)
+  dt <- stats::setNames(st$info$date, st$info$obs)
+  hold <- stats::setNames(seq_len(nrow(st$info)) %% 5 == 0, st$info$obs)
+  space <- list(gamma = c(1, 10), half_life = c(7, 14))
+  tuned <- lineage_tune(st$data, dt, model = "ncrp", space = space, search = "grid", holdout = hold,
+                        seeds = 1:2, sweeps = 8)
+  r <- tuned$results
+  expect_s3_class(tuned, "lineage_tune")
+  expect_identical(names(tuned$criteria), c("heldout", "stability"))
+  expect_true(all(c("gamma", "half_life", "heldout", "stability", "lineages", "nodes") %in% names(r)))
+  expect_true(all(is.na(r$error)))
+  # Configuration 0 is lineage_ncrp()'s defaults, and every grid point is fitted.
+  expect_equal(unlist(r[1, c("gamma", "half_life")]), c(gamma = 3, half_life = 7))
+  expect_equal(nrow(r), 5)
+  expect_true(all(r$nodes >= r$lineages))
+
+  # The held-out score and the stability are lineage_ncrp()'s own.
+  one <- function(seed) lineage_ncrp(st$data, dt, gamma = 10, half_life = 14, holdout = hold, sweeps = 8, seed = seed)
+  f1 <- one(1)
+  f2 <- one(2)
+  k <- which(r$gamma == 10 & r$half_life == 14)
+  expect_equal(r$heldout[k], mean(c(mean(f1$heldout$ahead), mean(f2$heldout$ahead))))
+  placed <- !is.na(f1$obs$path)
+  expect_equal(r$stability[k], adjusted_rand(f1$obs$path[placed], f2$obs$path[placed]))
+
+  # With depth, trees are compared cut at that depth.
+  top <- lineage_tune(st$data, dt, model = "ncrp", space = list(gamma = c(1, 10)), search = "grid",
+                      holdout = hold, seeds = 1:2, sweeps = 8, depth = 1, truth = sub("\\..*$", "", st$info$path))
+  expect_identical(names(top$criteria), c("heldout", "stability", "labels"))
+  k <- which(top$results$gamma == 10)
+  expect_equal(top$results$labels[k] * 2,
+               sum(vapply(1:2, function(s) {
+                 o <- ncrp_cut(lineage_ncrp(st$data, dt, gamma = 10, holdout = hold, sweeps = 8, seed = s), 1)$obs
+                 o <- o[!is.na(o$cut), ]
+                 adjusted_rand(o$cut, sub("\\..*$", "", st$info$path)[match(o$obs, st$info$obs)])
+               }, numeric(1))))
+  expect_equal(top$depth, 1)
+
+  # The recommendation refits.
+  f <- do.call(lineage_ncrp, c(list(st$data, dt), tuned$recommended))
+  expect_s3_class(f, "lineage_ncrp")
+  expect_output(print(tuned), "lineage_ncrp")
+})
+
+test_that("tune_space(\"ncrp\") covers the tree prior and the time settings", {
+  sp <- tune_space("ncrp")
+  expect_true(all(c("gamma", "lambda", "stop", "stop_strength", "carry", "half_life", "base", "beta",
+                    "label_weight") %in% names(sp)))
+  expect_false("label_weight" %in% names(tune_space("ncrp", labels = FALSE)))
+  expect_error(lineage_tune(sim$data, sim$info$date, depth = 1), "ncrp")
+  st <- simulate_tree(weeks = 4, per_week = 20, seed = 7)
+  expect_error(lineage_tune(st$data, st$info$date, model = "ncrp", depth = 0), "`depth`")
+  expect_error(lineage_tune(st$data, st$info$date, model = "ncrp", space = list(alpha = 1:2)), "lineage_ncrp")
+})

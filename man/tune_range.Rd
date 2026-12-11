@@ -8,7 +8,7 @@
 tune_range(lower, upper, log = FALSE, integer = FALSE)
 
 tune_space(
-  model = c("fit", "variants", "baseline", "tree"),
+  model = c("fit", "variants", "baseline", "tree", "ncrp"),
   labels = TRUE,
   flux = FALSE,
   method = c("rcrp", "static", "weekly")
@@ -22,9 +22,9 @@ tune_space(
 \item{integer}{Round draws to whole numbers.}
 
 \item{model}{\code{"fit"} for \code{\link[=lineage_fit]{lineage_fit()}}, \code{"variants"} for \code{\link[=lineage_variants]{lineage_variants()}}, \code{"tree"} for
-\code{\link[=lineage_tree]{lineage_tree()}} or \code{"baseline"} for \code{\link[=lineage_baseline]{lineage_baseline()}}.}
+\code{\link[=lineage_tree]{lineage_tree()}}, \code{"baseline"} for \code{\link[=lineage_baseline]{lineage_baseline()}} or \code{"ncrp"} for \code{\link[=lineage_ncrp]{lineage_ncrp()}}.}
 
-\item{labels}{Include \code{label_weight} (lineages only; set it when the fit has labels).}
+\item{labels}{Include \code{label_weight} (lineages and \code{"ncrp"} only; set it when the fit has labels).}
 
 \item{flux}{Include \code{flux_carry} (lineages only; set it when the fit has \code{flux_dates}).}
 
