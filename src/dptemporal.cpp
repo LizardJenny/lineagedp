@@ -52,6 +52,9 @@
 
 #include "common.h"
 
+#include <algorithm>
+#include <unordered_map>
+
 namespace {
 
 // One cluster (one lineage). "carry_" fields hold what was carried in from earlier slices (already
@@ -70,15 +73,85 @@ struct Cluster {
   bool open = true;  // closed once its carried mass falls below min_mass; never reopened
   int split_from = -1;  // the cluster it was split from by an accepted split-merge split this slice (-1: none)
 
+  // Token arrays, either dense (one entry per vocabulary token) or sparse (see below).
   std::vector<double> carry_tok, now_tok;  // token counts, carried and this slice
   std::vector<double> tot;                 // rescaled carried counts + this slice's counts
   std::vector<double> lgt;                 // cache of lgam(tot + beta)
   std::vector<double> carry_lab, now_lab;  // label counts, carried and this slice
   std::vector<int> pos;  // this cluster's place in each token's Holders (-1: holds none of it)
 
-  Cluster(int V, int L, double lgam_beta)
-      : carry_tok(V, 0.0), now_tok(V, 0.0), tot(V, 0.0), lgt(V, lgam_beta),
-        carry_lab(std::max(1, L), 0.0), now_lab(std::max(1, L), 0.0), pos(V, -1) {}
+  // Memory (10 Dec 2026). Dense arrays cost about 36 bytes per vocabulary token per cluster, and a slice
+  // can open thousands of clusters (the first slice starts with one per unlabelled observation), which
+  // ran to gigabytes with a vocabulary in the tens of thousands. A cluster opened in this slice therefore
+  // starts sparse: only the tokens it has touched are stored (sums over them are taken in token order), and every other token reads
+  // as it would in a dense array (counts 0, lgt lgam(beta), pos -1). Its carried counts are all zero, and
+  // tot equals now_tok (both start at 0 and take the same additions), so one value serves for both. At the
+  // end of its slice a cluster that stays open is made dense. Values, and the order sums are taken in, are
+  // the same as with dense arrays, so fits are bit for bit the same.
+  struct Tok { double tot; double lgt; int pos; };
+  bool sparse = false;
+  std::unordered_map<int, Tok> sp;
+  double lgb = 0;  // lgam(beta)
+
+  Cluster(int V, int L, double lgam_beta, bool dense)
+      : carry_lab(std::max(1, L), 0.0), now_lab(std::max(1, L), 0.0), sparse(!dense), lgb(lgam_beta) {
+    if (dense) {
+      carry_tok.assign(V, 0.0);
+      now_tok.assign(V, 0.0);
+      tot.assign(V, 0.0);
+      lgt.assign(V, lgam_beta);
+      pos.assign(V, -1);
+    }
+  }
+
+  // Sparse entry for token v, or null if untouched.
+  const Tok* find(int v) const {
+    auto it = sp.find(v);
+    return it == sp.end() ? nullptr : &it->second;
+  }
+  double T(int v) const {
+    if (!sparse) return tot[v];
+    auto it = sp.find(v);
+    return it == sp.end() ? 0.0 : it->second.tot;
+  }
+  double G(int v) const {
+    if (!sparse) return lgt[v];
+    auto it = sp.find(v);
+    return it == sp.end() ? lgb : it->second.lgt;
+  }
+  int P(int v) const {
+    if (!sparse) return pos[v];
+    auto it = sp.find(v);
+    return it == sp.end() ? -1 : it->second.pos;
+  }
+  void setP(int v, int p) {
+    if (!sparse) { pos[v] = p; return; }
+    sp.find(v)->second.pos = p;  // only called for a token the cluster holds or has just touched
+  }
+  void make_dense(int V) {
+    if (!sparse) return;
+    carry_tok.assign(V, 0.0);
+    now_tok.assign(V, 0.0);
+    tot.assign(V, 0.0);
+    lgt.assign(V, lgb);
+    pos.assign(V, -1);
+    for (const auto& kv : sp) {
+      now_tok[kv.first] = kv.second.tot;
+      tot[kv.first] = kv.second.tot;
+      lgt[kv.first] = kv.second.lgt;
+      pos[kv.first] = kv.second.pos;
+    }
+    std::unordered_map<int, Tok>().swap(sp);
+    sparse = false;
+  }
+  void free_tokens() {
+    std::vector<double>().swap(carry_tok);
+    std::vector<double>().swap(now_tok);
+    std::vector<double>().swap(tot);
+    std::vector<double>().swap(lgt);
+    std::vector<int>().swap(pos);
+    std::unordered_map<int, Tok>().swap(sp);
+  }
 
   // Opened in this slice: nothing carried in.
   bool fresh() const { return mass == 0 && carry_total == 0; }
@@ -107,7 +180,8 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
                      IntegerVector sig_obs = IntegerVector(), IntegerVector sig_item = IntegerVector(),
                      int guard = 0, int guard_sig = 5, double guard_hi = 0.75, double guard_lo = 0.15,
                      int anneal = 0, double temp0 = 1,
-                     int group_start = 1) {
+                     int group_start = 1,
+                     IntegerVector lab_ptr = IntegerVector(), IntegerVector lab_idx = IntegerVector()) {
   // ---- Tokenise ------------------------------------------------------------------------------------
   int V = 0;
   std::vector<Obs> obs = tokenise(row_obs, row_key, row_x, n, V);
@@ -159,6 +233,33 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
   // A new cluster has no label counts, so every label is equally likely under it.
   const double lab_new = L ? std::log(1.0 / L) : 0;
 
+  // Each observation's names (a bag of distinct label indices). Without lab_ptr every observation has its
+  // one label y[i], or none. y[i] is the first name of the bag: it decides the label-guided start only.
+  // Every name in the bag is a further noisy observation of the cluster: they are scored one after
+  // another (each sees the ones before it), so a bag of one is exactly the single-label model.
+  std::vector<std::vector<int>> bag(n);
+  if (lab_ptr.size() == n + 1) {
+    for (int i = 0; i < n; i++)
+      for (int e = lab_ptr[i]; e < lab_ptr[i + 1]; e++) bag[i].push_back(lab_idx[e]);
+  } else {
+    for (int i = 0; i < n; i++) if (y[i] >= 0) bag[i].push_back(y[i]);
+  }
+  // Log predictive of observation i's names under a cluster with label counts cl (and total tot).
+  auto lab_pred = [&](int i, const std::vector<double>& carry, const std::vector<double>& now, double tot) {
+    double s = 0;
+    const std::vector<int>& B = bag[i];
+    for (size_t j = 0; j < B.size(); j++) {
+      const double num = carry[B[j]] + now[B[j]] + lb;
+      const double den = tot + L * lb;
+      s += std::log(num / (j ? den + j : den));
+    }
+    return s;
+  };
+  // The same under a new cluster: lab_new for the first name, then lb / (L lb + j).
+  std::vector<double> bag_new(n, 0.0);
+  for (int i = 0; i < n; i++)
+    for (size_t j = 0; j < bag[i].size(); j++) bag_new[i] += j ? std::log(lb / (L * lb + j)) : lab_new;
+
   // ---- Slices --------------------------------------------------------------------------------------
   // Slice 0 starts on t0_in, which must be on or before the earliest date; NaN means the earliest
   // date. Empty slices are kept: the clusters still decay through them.
@@ -193,20 +294,19 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
 
   // Bring token v's Holders entry for cluster k in line with K[k].tot[v] and K[k].lgt[v]. A cluster
   // whose count drops to zero is removed by swapping in the last holder.
-  auto sync = [&](int k, int v) {
-    Cluster& c = K[k];
+  // The same for a sparse cluster, given its entry for v (saves the lookups).
+  auto sync_entry = [&](int k, int v, Cluster::Tok& e) {
     Holders& h = holders[v];
-    const int p = c.pos[v];
-
-    if (c.tot[v] != 0) {
+    const int p = e.pos;
+    if (e.tot != 0) {
       if (p < 0) {
-        c.pos[v] = static_cast<int>(h.k.size());
+        e.pos = static_cast<int>(h.k.size());
         h.k.push_back(k);
-        h.tot.push_back(c.tot[v]);
-        h.lgt.push_back(c.lgt[v]);
+        h.tot.push_back(e.tot);
+        h.lgt.push_back(e.lgt);
       } else {
-        h.tot[p] = c.tot[v];
-        h.lgt[p] = c.lgt[v];
+        h.tot[p] = e.tot;
+        h.lgt[p] = e.lgt;
       }
     } else if (p >= 0) {
       const int last = h.k.back();
@@ -214,12 +314,42 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
         h.k[p] = last;
         h.tot[p] = h.tot.back();
         h.lgt[p] = h.lgt.back();
-        K[last].pos[v] = p;
+        K[last].setP(v, p);
       }
       h.k.pop_back();
       h.tot.pop_back();
       h.lgt.pop_back();
-      c.pos[v] = -1;
+      e.pos = -1;
+    }
+  };
+  auto sync = [&](int k, int v) {
+    Cluster& c = K[k];
+    Holders& h = holders[v];
+    const int p = c.P(v);
+    const double tv = c.T(v);
+
+    if (tv != 0) {
+      if (p < 0) {
+        c.setP(v, static_cast<int>(h.k.size()));
+        h.k.push_back(k);
+        h.tot.push_back(tv);
+        h.lgt.push_back(c.G(v));
+      } else {
+        h.tot[p] = tv;
+        h.lgt[p] = c.G(v);
+      }
+    } else if (p >= 0) {
+      const int last = h.k.back();
+      if (last != k) {
+        h.k[p] = last;
+        h.tot[p] = h.tot.back();
+        h.lgt[p] = h.lgt.back();
+        K[last].setP(v, p);
+      }
+      h.k.pop_back();
+      h.tot.pop_back();
+      h.lgt.pop_back();
+      c.setP(v, -1);
     }
   };
 
@@ -230,7 +360,7 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
   std::vector<char> in_list;
 
   auto make = [&]() {
-    K.emplace_back(V, L, lgam_b);
+    K.emplace_back(V, L, lgam_b, use_base);  // with a base measure a new cluster's prior covers every token
     const int k = static_cast<int>(K.size()) - 1;
     if (use_base) {
       Cluster& c = K[k];
@@ -276,10 +406,22 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
       m0.i = i;
       for (size_t j = 0; j < o.tok.size(); j++) {
         const int v = o.tok[j];
+        const double x = s * o.val[j];
+        if (c.sparse) {
+          auto it = c.sp.emplace(v, Cluster::Tok{0.0, lgam_b, -1}).first;
+          Cluster::Tok& e = it->second;
+          m0.a[j] = e.tot + b;
+          m0.g[j] = e.lgt;
+          e.tot += x;
+          e.lgt = lgam(e.tot + b);
+          sync_entry(k, v, e);
+          if (e.tot == 0 && e.pos < 0 && e.lgt == lgam_b) c.sp.erase(it);
+          continue;
+        }
         m0.a[j] = c.tot[v] + b;
         m0.g[j] = c.lgt[v];
-        c.now_tok[v] += s * o.val[j];
-        c.tot[v] += s * o.val[j];
+        c.now_tok[v] += x;
+        c.tot[v] += x;
         c.lgt[v] = lgam(c.tot[v] + b);
         sync(k, v);
       }
@@ -290,22 +432,38 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
       const Memo* m2 = memo[2].i == i ? &memo[2] : nullptr;
       for (size_t j = 0; j < o.tok.size(); j++) {
         const int v = o.tok[j];
-        c.now_tok[v] += s * o.val[j];
-        c.tot[v] += s * o.val[j];
-        const double q = c.tot[v] + b;
-        c.lgt[v] = (m1 && m1->a[j] == q) ? m1->g[j]
-                 : (m2 && m2->a[j] == q) ? m2->g[j]
-                 : (m0 && m0->a[j] == q) ? m0->g[j]
-                 : lgam(q);
-        sync(k, v);
+        const double x = s * o.val[j];
+        Cluster::Tok* e = nullptr;
+        std::unordered_map<int, Cluster::Tok>::iterator it;
+        if (c.sparse) {
+          it = c.sp.emplace(v, Cluster::Tok{0.0, lgam_b, -1}).first;
+          e = &it->second;
+          e->tot += x;
+        } else {
+          c.now_tok[v] += x;
+          c.tot[v] += x;
+        }
+        const double q = (e ? e->tot : c.tot[v]) + b;
+        const double g = (m1 && m1->a[j] == q) ? m1->g[j]
+                       : (m2 && m2->a[j] == q) ? m2->g[j]
+                       : (m0 && m0->a[j] == q) ? m0->g[j]
+                       : lgam(q);
+        if (e) {
+          e->lgt = g;
+          sync_entry(k, v, *e);
+          if (e->tot == 0 && e->pos < 0 && e->lgt == lgam_b) c.sp.erase(it);
+        } else {
+          c.lgt[v] = g;
+          sync(k, v);
+        }
       }
       memo[0].i = memo[1].i = memo[2].i = -1;
     }
     c.now_total += s * o.total;
     c.lik_total += s * o.total;
     c.n_now += s;
-    if (y[i] >= 0) {
-      c.now_lab[y[i]] += s;
+    for (int l : bag[i]) {
+      c.now_lab[l] += s;
       c.now_lab_total += s;
     }
   };
@@ -346,7 +504,7 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
       W += w;
       double s = std::log(w) + lgam(c.lik_total + Vb) - lgam(c.lik_total + o.total + Vb);
       for (size_t j = 0; j < o.tok.size(); j++) {
-        const double tv = c.tot[o.tok[j]];
+        const double tv = c.T(o.tok[j]);
         if (tv == 0) {
           s += czero[i][j];
         } else {
@@ -403,15 +561,13 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
       double s = std::log(cl.n_now + cl.mass) + lgam(cl.lik_total + Vb) -
                  lgam(cl.lik_total + o.total + Vb) + acc[k];
       // The label, if any, is a second observation of the cluster, tempered by label_weight.
-      if (y[i] >= 0 && lam > 0) {
-        const double num = cl.carry_lab[y[i]] + cl.now_lab[y[i]] + lb;
-        const double den = cl.carry_lab_total + cl.now_lab_total + L * lb;
-        s += lam * std::log(num / den);
+      if (!bag[i].empty() && lam > 0) {
+        s += lam * lab_pred(i, cl.carry_lab, cl.now_lab, cl.carry_lab_total + cl.now_lab_total);
       }
       lp[c] = s;
       cand[c++] = k;
     }
-    lp[c] = std::log(alpha) + new_ll[i] + (y[i] >= 0 ? lam * lab_new : 0);
+    lp[c] = std::log(alpha) + new_ll[i] + (!bag[i].empty() ? lam * bag_new[i] : 0);
     cand[c++] = -1;
     if (temp != 1) {
       for (int q = 0; q < c; q++) lp[q] /= temp;
@@ -462,7 +618,8 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
     double s = std::log(c.n_now + c.mass) + lgam(c.lik_total + Vb) - lgam(c.lik_total + o.total + Vb);
     for (size_t j = 0; j < o.tok.size(); j++) {
       const int v = o.tok[j];
-      const double tv = c.tot[v];
+      const Cluster::Tok* e = c.sparse ? c.find(v) : nullptr;
+      const double tv = c.sparse ? (e ? e->tot : 0.0) : c.tot[v];
       if (tv == 0) {
         s += czero[i][j];
         rec.a[j] = R_NaN;
@@ -471,12 +628,11 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
         const double lg = (m0 && m0->a[j] == q) ? m0->g[j] : lgam(q);
         rec.a[j] = q;
         rec.g[j] = lg;
-        s += lg - c.lgt[v];
+        s += lg - (c.sparse ? e->lgt : c.lgt[v]);
       }
     }
-    if (y[i] >= 0 && lam > 0) {
-      s += lam * std::log((c.carry_lab[y[i]] + c.now_lab[y[i]] + lb) /
-                          (c.carry_lab_total + c.now_lab_total + L * lb));
+    if (!bag[i].empty() && lam > 0) {
+      s += lam * lab_pred(i, c.carry_lab, c.now_lab, c.carry_lab_total + c.now_lab_total);
     }
     return s;
   };
@@ -484,15 +640,28 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
   // Cluster k's part of the slice's log joint: its CRP prior given the carried mass, the marginal of its
   // observations in this slice given its prior, and the tempered label marginal. The split-merge
   // acceptance ratio is a difference of these.
+  std::vector<int> sp_keys;  // scratch for log_slice
   auto log_slice = [&](int k) {
     const Cluster& c = K[k];
     const double nk = c.n_now;
     if (!nk) return 0.0;
     double s = c.fresh() ? std::log(alpha) + lgam(nk) : lgam(c.mass + nk) - lgam(c.mass);
     s += lgam(c.lik_total - c.now_total + Vb) - lgam(c.lik_total + Vb);
-    for (int v = 0; v < V; v++) {
-      const double a = c.now_tok[v];
-      if (a != 0) s += lgam(c.tot[v] + b) - lgam(c.tot[v] - a + b);
+    if (c.sparse) {
+      // In token order, as the dense loop adds them; now_tok = tot here.
+      sp_keys.clear();
+      for (const auto& kv : c.sp) sp_keys.push_back(kv.first);
+      std::sort(sp_keys.begin(), sp_keys.end());
+      for (int v : sp_keys) {
+        const double tv = c.sp.find(v)->second.tot;
+        const double a = tv;
+        if (a != 0) s += lgam(tv + b) - lgam(tv - a + b);
+      }
+    } else {
+      for (int v = 0; v < V; v++) {
+        const double a = c.now_tok[v];
+        if (a != 0) s += lgam(c.tot[v] + b) - lgam(c.tot[v] - a + b);
+      }
     }
     if (lam > 0 && L) {
       for (int l = 0; l < L; l++) {
@@ -710,12 +879,12 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
           if (jt == g.ti.end()) { g.ti.emplace(o.tok[j], static_cast<int>(g.tok.size())); g.tok.push_back(o.tok[j]); g.x.push_back(merge_evidence * o.val[j]); }
           else g.x[jt->second] += merge_evidence * o.val[j];
         }
-        if (y[i] >= 0) {
-          auto lt = g.li.find(y[i]);
-          if (lt == g.li.end()) { g.li.emplace(y[i], static_cast<int>(g.lab.size())); g.lab.push_back(y[i]); g.lc.push_back(1); }
+        for (int l : bag[i]) {
+          auto lt = g.li.find(l);
+          if (lt == g.li.end()) { g.li.emplace(l, static_cast<int>(g.lab.size())); g.lab.push_back(l); g.lc.push_back(1); }
           else g.lc[lt->second] += 1;
-          g.named++;
         }
+        if (!bag[i].empty()) g.named++;
       }
     }
     std::vector<MGroup*> G;
@@ -958,7 +1127,7 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
             const Cluster& c = K[k];
             const double w = c.n_now + c.mass;
             double sc = lgam(w + g) - lgam(w) + lgam(c.lik_total + Vb) - lgam(c.lik_total + XG + Vb);
-            for (int v : group_tok) sc += lgam(c.tot[v] + b + group_count[v]) - lgam(c.tot[v] + b);
+            for (int v : group_tok) sc += lgam(c.T(v) + b + group_count[v]) - lgam(c.T(v) + b);
             if (lam > 0) {
               const double cc = c.carry_lab[yl] + c.now_lab[yl] + lb;
               const double N = c.carry_lab_total + c.now_lab_total + L * lb;
@@ -1049,6 +1218,23 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
       Cluster& c = K[k];
       c.split_from = -1;
       if (!c.open) continue;
+
+      // A sparse cluster (opened this slice) that is about to close needs no dense arrays: take it out of
+      // the Holders and free it. Any other is made dense before its counts are folded in.
+      if (c.sparse && delta * (c.mass + c.n_now) < min_mass) {
+        c.mass = delta * (c.mass + c.n_now);
+        c.n_now = 0;
+        for (auto& kv : c.sp) {
+          if (kv.second.pos >= 0) {
+            kv.second.tot = 0;
+            sync(k, kv.first);
+          }
+        }
+        c.open = false;
+        c.free_tokens();
+        continue;
+      }
+      c.make_dense(V);
 
       for (int v = 0; v < V; v++) {
         c.carry_tok[v] = delta * (c.carry_tok[v] + c.now_tok[v]);

@@ -35,6 +35,21 @@
   `near`, 0.65) to a lineage of the slice before is marked as an inferred `offshoot` of it. Also
   `signature_items()`, `item_drift()`, `variant_shares()` and `slice_diagnostics()`.
 
+* `lineage_fit()` uses far less memory on large vocabularies. A cluster opened in the current slice now
+  stores only the tokens it holds, and gets full-vocabulary arrays only if it is still open at the end of
+  the slice. The first slice starts with one cluster per unlabelled observation, which with dense arrays
+  ran to gigabytes. Fits are bit for bit the same. On 61k EMBER2024 malware samples (23k imports) peak
+  memory fell from 4.0 to 1.6 GB at about the same speed; 122k samples (38k imports), which ran out of
+  memory on a 15 GB machine, fit in 2.9 GB. Split-merge fits are about 20% slower.
+
+* `lineage_fit()` takes several names per observation: give `label` as a list of character vectors. Each
+  name in an observation's bag is a further noisy observation of its cluster, scored one after another under
+  the cluster's Dirichlet-multinomial name mix (tempered by `label_weight`), so overlapping memberships and
+  names from several sources can be used together. `min_label` counts the observations carrying each name;
+  rarer names are dropped from the bags. The first kept name guides the label-guided start. The output
+  shows a bag as its names joined by `"|"`, and `lineages()` takes the majority over the single names.
+  Bags of one name give exactly the single-label fit.
+
 * New `lineage_tune()`: tunes `lineage_fit()` (or `lineage_variants()`, with `model = "variants"`) on any
   data. It fits a random joint search (default, `n = 30`) or a grid over a search space, by default the
   ranges of Paper 1's sensitivity analysis (`tune_space()`; set your own with value vectors and

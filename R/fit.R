@@ -95,6 +95,10 @@
 #'   observation id or in the order the ids first appear in `data`.
 #' @param label Optional external label of each observation, laid out like `date`. `NA`, `""` and
 #'   labels with fewer than `min_label` observations count as no label. `NULL` fits the items alone.
+#'   A list gives each observation a bag of names (a character vector each, possibly empty): every
+#'   name is a further noisy observation of the cluster, scored in turn, so bags of one give exactly
+#'   the single-label fit. The first kept name of a bag guides the label-guided start. In the output
+#'   a bag is shown as its names joined by `"|"`.
 #' @param item_weights Optional named vector: copies of each named item count this much. Items not
 #'   named count 1. A weight of 0 drops the item.
 #' @param part_weights Optional named vector: copies in each named part count this much. Parts not
@@ -302,21 +306,42 @@ lineage_fit <- function(data,
     stop("every observation needs a date (observation ", first_missing, " has none)", call. = FALSE)
   }
 
-  labs <- if (is.null(label)) rep("", n) else as.character(per_obs(label, ids, "label"))
-  labs[is.na(labs)] <- ""
-  labs <- trimws(labs)
+  # A list gives each observation a bag of names (several noisy observations of its cluster);
+  # a vector gives it one name or none.
+  multi <- is.list(label)
+  if (multi) {
+    bags <- lapply(per_obs(label, ids, "label"), function(b) {
+      b <- trimws(as.character(unlist(b)))
+      unique(b[!is.na(b) & b != ""])
+    })
+    labs <- vapply(bags, paste, "", collapse = "|")
+  } else {
+    labs <- if (is.null(label)) rep("", n) else as.character(per_obs(label, ids, "label"))
+    labs[is.na(labs)] <- ""
+    labs <- trimws(labs)
+  }
 
   # Rare labels carry little information and add a category each, so they are dropped. The sampler
   # numbers labels 0, 1, ... from the most common; ties go alphabetically (radix sort, so the order
   # does not depend on the locale).
-  label_counts <- table(labs[labs != ""])
+  label_counts <- if (multi) table(unlist(bags)) else table(labs[labs != ""])
   labels_used <- as.character(names(label_counts)[label_counts >= min_label])
   if (length(labels_used) > 0) {
     by_count <- order(-as.integer(label_counts[labels_used]), labels_used, method = "radix")
     labels_used <- labels_used[by_count]
   }
-  y <- match(labs, labels_used) - 1L
-  y[is.na(y)] <- -1L  # -1: no label
+  lab_ptr <- integer(0)
+  lab_idx <- integer(0)
+  if (multi) {
+    # Names below min_label are dropped from each bag; y is the first name left (it guides the start).
+    idx <- lapply(bags, function(b) { k <- match(b, labels_used) - 1L; k[!is.na(k)] })
+    lab_ptr <- c(0L, cumsum(lengths(idx)))
+    lab_idx <- as.integer(unlist(idx))
+    y <- vapply(idx, function(k) if (length(k)) k[1] else -1L, 0L)
+  } else {
+    y <- match(labs, labels_used) - 1L
+    y[is.na(y)] <- -1L  # -1: no label
+  }
 
   held <- if (is.null(holdout)) logical(0) else as.logical(per_obs(holdout, ids, "holdout"))
   if (anyNA(held)) stop("`holdout` must be TRUE or FALSE for every observation", call. = FALSE)
@@ -415,7 +440,9 @@ lineage_fit <- function(data,
     guard_lo = if (is.null(guard)) 0.15 else guard[["lo"]],
     anneal = as.integer(anneal),
     temp0 = anneal_temp,
-    group_start = as.integer(group_start)
+    group_start = as.integer(group_start),
+    lab_ptr = as.integer(lab_ptr),
+    lab_idx = as.integer(lab_idx)
   )
 
   # ---- Tidy the output -----------------------------------------------------------------------------
