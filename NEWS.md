@@ -1,5 +1,10 @@
 # lineagedp (development version)
 
+* New `tree_consensus()`: combines `lineage_tree()` runs grown with different seeds on the same fit into one
+  tree. Inside each lineage it cuts top-down on the co-association of observations across runs (average
+  linkage, `cut = 0.5`). With `gate = TRUE` (the default when `data` is given), each consensus child must also pass
+  the tree's stop rule. `tree_cut()` accepts the result. On MTGO Standard, 20 seeds of the tuned tree with the
+  gated consensus raised the within-lineage agreement between seed sets from 0.82 to 0.95.
 * New `lineage_tree()`: grows a tree of unknown depth inside each lineage by running the temporal variants
   pass recursively. Each node sheds *offshoots* round after round; what is left stays with the node, so an
   observation can end in an inner node (as a B.1 genome keeps the Pango name B.1). A stop rule keeps an

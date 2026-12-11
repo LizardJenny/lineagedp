@@ -7,7 +7,7 @@
 tree_cut(tree, depth)
 }
 \arguments{
-\item{tree}{A \code{lineage_tree} from \code{\link[=lineage_tree]{lineage_tree()}}.}
+\item{tree}{A \code{lineage_tree} from \code{\link[=lineage_tree]{lineage_tree()}}, or a \code{tree_consensus} from \code{\link[=tree_consensus]{tree_consensus()}}.}
 
 \item{depth}{The depth to cut at (0 or more); \code{Inf} gives the node each observation ends in.}
 }

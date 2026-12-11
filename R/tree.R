@@ -426,12 +426,12 @@ tree_heldout <- function(nodes, node_members, held_index, lineage, obs_rows, tok
 #' The group of each observation at `depth`: the path of its node at that depth, or of the node it ends in
 #' when that is shallower. Depth 0 gives the lineages; depth 1 the first split, like [lineage_variants()].
 #'
-#' @param tree A `lineage_tree` from [lineage_tree()].
+#' @param tree A `lineage_tree` from [lineage_tree()], or a `tree_consensus` from [tree_consensus()].
 #' @param depth The depth to cut at (0 or more); `Inf` gives the node each observation ends in.
 #' @return A data frame with `obs` and `group` (a path such as `"12.2"`).
 #' @export
 tree_cut <- function(tree, depth) {
-  stopifnot(inherits(tree, "lineage_tree"), is.numeric(depth), length(depth) == 1, depth >= 0)
+  stopifnot(inherits(tree, c("lineage_tree", "tree_consensus")), is.numeric(depth), length(depth) == 1, depth >= 0)
   path <- tree$obs$path
   if (is.finite(depth)) {
     parts <- strsplit(path[!is.na(path)], ".", fixed = TRUE)
