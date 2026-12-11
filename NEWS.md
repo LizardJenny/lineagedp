@@ -1,5 +1,10 @@
 # lineagedp (development version)
 
+* `lineage_tune(model = "tree")` and `model = "variants"` take a list of lineage fits in `fit`, one per seed.
+  Seed `k` splits fit `k`, and `"stability"` then compares whole paths across the fits, so it counts the
+  noise from refitting the lineages as well as the tree's own. With a single fit, stability only compares
+  splits of that one fit, which overstated the tree's stability on MTGO (0.96 in tuning against 0.84-0.88
+  across seeds' fits).
 * New `lineage_tree()`: grows a tree of unknown depth inside each lineage by running the temporal variants
   pass recursively. Each node sheds *offshoots* round after round; what is left stays with the node, so an
   observation can end in an inner node (as a B.1 genome keeps the Pango name B.1). A stop rule keeps an

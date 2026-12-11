@@ -124,7 +124,11 @@
 #'   within each lineage, as for variants); the count column is `nodes`, the nodes below the lineages
 #'   with 5 or more observations. `"ncrp"` tunes [lineage_ncrp()]; see the Trees of unknown depth section.
 #' @param fit For `model = "variants"` or `"tree"`: the `lineage_fit` (or data frame with `obs` and
-#'   `lineage`) whose lineages are split.
+#'   `lineage`) whose lineages are split. It can also be a list of them, one per seed in `seeds`: seed
+#'   `k` then splits fit `k`, and `"stability"` compares whole paths (lineage and builds) across the
+#'   fits, so it also counts the noise that comes from refitting the lineages. With one fit, stability
+#'   only compares the splits of that fit within each lineage, which can overstate how stable the
+#'   builds are once the lineages are refitted with another seed.
 #' @param depth For `model = "ncrp"`: the depth at which trees are cut before they are compared by
 #'   `"stability"`, `"halves"` and `"labels"` (see [ncrp_cut()]). `NULL` (the default) or `Inf` compares
 #'   whole paths.
@@ -248,6 +252,7 @@ lineage_tune <- function(data,
     fixed$method <- method
   }
   split_model <- model %in% c("variants", "tree")
+  across_fits <- FALSE
   if (!split_model) {
     target <- switch(model, fit = lineage_fit, baseline = lineage_baseline, ncrp = lineage_ncrp)
     if (is.null(date)) stop("`date` is needed to fit lineages", call. = FALSE)
@@ -256,8 +261,12 @@ lineage_tune <- function(data,
   } else {
     target <- if (model == "tree") lineage_tree else lineage_variants
     if (is.null(fit)) stop("`model = \"", model, "\"` needs the `fit` whose lineages are split", call. = FALSE)
-    lin <- lineage_table(fit)
-    known <- if (inherits(fit, "lineage_fit")) fit$obs else fit
+    # One fit for every seed, or a list of fits, one per seed (seed k splits fit k).
+    fits_in <- if (inherits(fit, "lineage_fit") || is.data.frame(fit)) list(fit) else fit
+    if (!is.list(fits_in) || !(length(fits_in) %in% c(1, length(seeds)))) {
+      stop("`fit` must be one lineage_fit (or data frame), or a list of them with one per seed", call. = FALSE)
+    }
+    known <- if (inherits(fits_in[[1]], "lineage_fit")) fits_in[[1]]$obs else fits_in[[1]]
     dates <- if (!is.null(date)) {
       as.Date(per_obs(date, ids, "date"))
     } else if ("date" %in% names(known)) {
@@ -266,8 +275,12 @@ lineage_tune <- function(data,
       rep(as.Date(NA), length(ids))
     }
     dates <- stats::setNames(dates, ids)
-    fit_df <- data.frame(obs = ids, lineage = lin$lineage[match(ids, lin$obs)], date = dates,
-                         stringsAsFactors = FALSE)
+    fit_dfs <- lapply(fits_in, function(f) {
+      lin <- lineage_table(f)
+      data.frame(obs = ids, lineage = lin$lineage[match(ids, lin$obs)], date = dates, stringsAsFactors = FALSE)
+    })
+    across_fits <- length(fit_dfs) > 1
+    fit_for <- function(k) fit_dfs[[if (across_fits) k else 1]]
     labs <- NULL
   }
 
@@ -399,6 +412,7 @@ lineage_tune <- function(data,
         keep_ids <- if (job$role == "half") halves[[job$seed_index]] else ids
         rows <- as.character(data$obs) %in% keep_ids
         args <- fit_args(config, fixed, data[rows, , drop = FALSE], tempering = FALSE)
+        fit_df <- fit_for(job$seed_index)
         args$fit <- fit_df[fit_df$obs %in% keep_ids, , drop = FALSE]
         if (!is.null(date)) args$date <- dates[keep_ids]
         if (heldout_wanted && job$role == "main") args$holdout <- stats::setNames(held, ids)[keep_ids]
@@ -417,6 +431,7 @@ lineage_tune <- function(data,
         keep_ids <- if (job$role == "half") halves[[job$seed_index]] else ids
         rows <- as.character(data$obs) %in% keep_ids
         args <- fit_args(config, fixed, data[rows, , drop = FALSE], tempering = FALSE)
+        fit_df <- fit_for(job$seed_index)
         args$fit <- fit_df[fit_df$obs %in% keep_ids, , drop = FALSE]
         if (!is.null(date)) args$date <- dates[keep_ids]
         args$seed <- s
@@ -476,7 +491,7 @@ lineage_tune <- function(data,
         vapply(main, function(x) adjusted_rand(x$partition, truth[names(x$partition)]), numeric(1))
       } else if (crit == "stability") {
         pairs <- utils::combn(length(main), 2)
-        ari <- apply(pairs, 2, function(p) agreement(main[[p[1]]], main[[p[2]]], model))
+        ari <- apply(pairs, 2, function(p) agreement(main[[p[1]]], main[[p[2]]], model, across_fits))
         vapply(seq_along(main), function(k2) mean(ari[pairs[1, ] == k2 | pairs[2, ] == k2], na.rm = split_model),
                numeric(1))
       } else if (crit == "halves") {
@@ -993,9 +1008,12 @@ recommended_args <- function(rec, fixed, model) {
 
 # Agreement of two fits' partitions on the observations both fitted. For variants: within each lineage
 # that either fit splits, weighted by its size; NA if neither splits any.
-agreement <- function(a, b, model) {
+agreement <- function(a, b, model, across_fits = FALSE) {
   shared <- intersect(names(a$partition)[!is.na(a$partition)], names(b$partition)[!is.na(b$partition)])
   if (!(model %in% c("variants", "tree"))) return(adjusted_rand(a$partition[shared], b$partition[shared]))
+  # Splits of different lineage fits: their lineages don't correspond, so compare whole paths (lineage and
+  # everything below it) over the observations both placed.
+  if (across_fits) return(adjusted_rand(a$partition[shared], b$partition[shared]))
 
   lin <- a$lineage[shared]
   split_a <- tapply(a$partition[shared], lin, function(p) length(unique(p)) > 1)
