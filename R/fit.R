@@ -48,6 +48,23 @@
 #' cluster, so this seldom opens a lineage for a new deck in its first week; it is there to measure what
 #' the grouped placement adds.
 #'
+#' @section Label accuracy:
+#' The flat name prior (`label_beta`) says nothing about how often names are right. If you can measure that
+#' on a calibration period with known truth (with [label_accuracy()]), `label_accuracy` builds it into the
+#' prior: each lineage has an *own* name, and its name mix is Dirichlet with mean `p` on the own name and
+#' `(1 - p) / (L - 1)` on each of the other `L` names, and total `label_strength`, which says how closely
+#' each lineage keeps to that accuracy. The own name is not fixed by hand: it is a latent variable, equally
+#' likely to be any name for a new lineage, summed out of the marginal, so its weight follows the names a
+#' lineage collects, and a lineage that is renamed moves to its new name. A single accuracy predicts a new
+#' lineage's first name with probability `1 / L`, as the flat prior does. `label_accuracy` can also give
+#' each name its own accuracy (a named vector, its unnamed entry the accuracy of the rest); the time spent
+#' on names grows with the number of distinct accuracies, so keep that small. Accuracy measured in one
+#' period may not hold in another: with `label_accuracy_half_life`, the accuracy of the slice starting on
+#' day `t` is pulled towards `1 / L` (names carry no information) by `0.5^(|t - date| / half_life)`, from
+#' `label_accuracy_date`. At `1 / L` the prior is the flat one with `label_beta = label_strength / L`.
+#' `label_weight` still tempers the names' likelihood. With `label_accuracy = NULL` (the default) fits are
+#' bit for bit as without it.
+#'
 #' @section Flux:
 #' Some dates bring sudden change: a ban or a set release in a card game, a new parliament, a major
 #' framework release. Lineages then change many items at once and a strong carried prior would cut them
@@ -119,7 +136,17 @@
 #' @param beta Dirichlet smoothing of a cluster's item mix.
 #' @param label_weight Weight of the label as evidence (0 turns the label likelihood off, but labels
 #'   still guide the starting placement).
-#' @param label_beta Dirichlet smoothing of a cluster's label mix.
+#' @param label_beta Dirichlet smoothing of a cluster's label mix (not used with `label_accuracy`, other than
+#'   to set the default `label_strength`).
+#' @param label_accuracy Optional accuracy of the names (see the Label accuracy section): one share from 0
+#'   to 1, a named vector of per-name shares with one unnamed entry for all other names, or the result of
+#'   [label_accuracy()]. `NULL` uses the flat prior.
+#' @param label_strength Total of the Dirichlet name prior with `label_accuracy`. `NULL`: the strength
+#'   estimated by [label_accuracy()] if it is given, else `L * label_beta` (the flat prior's total).
+#' @param label_accuracy_half_life Half-life in days of the accuracy's pull towards `1 / L`, away from
+#'   `label_accuracy_date`. `Inf` (the default): no drift.
+#' @param label_accuracy_date The date the accuracy holds on (for example the end of the calibration
+#'   period). `NULL`: the start of the first slice.
 #' @param min_label A label needs at least this many observations to be used.
 #' @param group_start Place each slice's observations that share a label together, as a group, before the
 #'   sweeps (the default). `FALSE` places them one at a time after the first slice (see the Labels section).
@@ -196,6 +223,10 @@ lineage_fit <- function(data,
                         beta = 0.03,
                         label_weight = 1,
                         label_beta = 0.5,
+                        label_accuracy = NULL,
+                        label_strength = NULL,
+                        label_accuracy_half_life = Inf,
+                        label_accuracy_date = NULL,
                         min_label = 5,
                         group_start = TRUE,
                         min_mass = 0.05,
@@ -389,6 +420,10 @@ lineage_fit <- function(data,
     sig_item <- match(pairs$i, unique(pairs$i)) - 1L
   }
 
+  # Label-accuracy prior: one accuracy per label used, its strength, and the day it holds on.
+  acc <- accuracy_prior(label_accuracy, labels_used, label_strength, label_beta,
+                        label_accuracy_half_life, label_accuracy_date, t0)
+
   # ---- Fit -----------------------------------------------------------------------------------------
   out <- dp_temporal_cpp(
     row_obs = match(as.character(data$obs), ids) - 1L,
@@ -437,7 +472,11 @@ lineage_fit <- function(data,
     temp0 = anneal_temp,
     group_start = as.integer(group_start),
     lab_ptr = as.integer(lab_ptr),
-    lab_idx = as.integer(lab_idx)
+    lab_idx = as.integer(lab_idx),
+    acc_p = acc$p,
+    acc_c = acc$strength,
+    acc_half = acc$half_life,
+    acc_day = acc$day
   )
 
   # ---- Tidy the output -----------------------------------------------------------------------------
@@ -525,6 +564,10 @@ lineage_fit <- function(data,
     beta = beta,
     label_weight = label_weight,
     label_beta = label_beta,
+    label_accuracy = if (length(acc$p)) {
+      list(accuracy = stats::setNames(acc$p, labels_used), strength = acc$strength,
+           half_life = label_accuracy_half_life, date = as.Date(acc$day, origin = "1970-01-01"))
+    },
     min_label = min_label,
     group_start = group_start,
     item_weights = item_weights,
@@ -591,4 +634,48 @@ check_split_guard <- function(guard) {
     stop("`split_guard` hi and lo must be shares from 0 to 1", call. = FALSE)
   }
   out
+}
+
+# The label-accuracy prior's settings for the sampler: `p`, one accuracy per label used (empty when off),
+# `strength`, `half_life` (0: no drift) and `day` (the day the accuracy holds on, as a number).
+accuracy_prior <- function(accuracy, labels_used, strength, label_beta, half_life, date, t0) {
+  off <- list(p = numeric(0), strength = 0, half_life = 0, day = NA_real_)
+  if (is.null(accuracy)) {
+    if (!is.null(strength)) stop("`label_strength` needs `label_accuracy`", call. = FALSE)
+    return(off)
+  }
+  L <- length(labels_used)
+  if (inherits(accuracy, "label_accuracy")) {
+    if (is.null(strength)) strength <- accuracy$strength
+    accuracy <- accuracy$prior
+  }
+  if (!(is.numeric(accuracy) && length(accuracy) >= 1 && all(is.finite(accuracy)) &&
+        all(accuracy > 0 & accuracy < 1))) {
+    stop("`label_accuracy` must hold shares above 0 and below 1", call. = FALSE)
+  }
+  nm <- names(accuracy)
+  if (is.null(nm)) nm <- rep("", length(accuracy))
+  nm[is.na(nm)] <- ""
+  if (sum(nm == "") != 1) {
+    stop("`label_accuracy` needs exactly one unnamed entry: the accuracy of names not listed", call. = FALSE)
+  }
+  if (anyDuplicated(nm[nm != ""])) stop("`label_accuracy` names a label twice", call. = FALSE)
+  if (is.null(strength)) strength <- L * label_beta
+  if (!(is.numeric(strength) && length(strength) == 1 && is.finite(strength) && strength > 0)) {
+    stop("`label_strength` must be one positive number", call. = FALSE)
+  }
+  if (!(is.numeric(half_life) && length(half_life) == 1 && !is.na(half_life) && half_life > 0)) {
+    stop("`label_accuracy_half_life` must be a positive number of days, or Inf", call. = FALSE)
+  }
+  day <- t0
+  if (!is.null(date)) {
+    day <- if (length(date) == 1) as.numeric(tryCatch(as.Date(date), error = function(e) NA)) else NA
+    if (is.na(day)) stop("`label_accuracy_date` must be one date or \"YYYY-MM-DD\" string", call. = FALSE)
+  }
+  if (L < 2) return(off)  # one name or none: names carry no information either way
+  p <- rep(accuracy[[which(nm == "")]], L)
+  hit <- match(labels_used, nm)
+  p[!is.na(hit)] <- accuracy[hit[!is.na(hit)]]
+  list(p = unname(as.numeric(p)), strength = strength, half_life = if (is.finite(half_life)) half_life else 0,
+       day = as.numeric(day))
 }
