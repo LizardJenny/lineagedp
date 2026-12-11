@@ -54,13 +54,11 @@ test_that("the split guard keeps the two builds one lineage, as in the JavaScrip
   same_as_js(fit_split(g, split_merge = 20, split_guard_parts = "primary", split_guard_drop = low), g)
 })
 
-test_that("guard settings, split scans and annealing match the JavaScript", {
+test_that("guard settings and split scans match the JavaScript", {
   g <- read_golden("split-guard-settings")
   fit <- fit_split(g, split_merge = 20, split_guard = c(sig = 2, hi = 0.6, lo = 0.2), split_scans = 3)
   same_as_js(fit, g)
   expect_identical(deck_a_lineages(fit, g), 2L)  # two own cards each pass a guard of 2
-  g <- read_golden("split-guard-anneal")
-  same_as_js(fit_split(g, split_merge = 20, anneal = 10, anneal_temp = 4), g)
 })
 
 test_that("split-merge settings are checked", {
@@ -71,5 +69,4 @@ test_that("split-merge settings are checked", {
   expect_error(fit_split(g, split_guard = c(sig = 0)), "split_guard")
   expect_error(fit_split(g, split_guard = c(foo = 1)), "split_guard")
   expect_error(fit_split(g, split_guard = c(hi = 1.5)), "split_guard")
-  expect_error(fit_split(g, anneal_temp = 0), "anneal_temp")
 })

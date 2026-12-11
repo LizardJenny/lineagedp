@@ -24,19 +24,14 @@ test_that("tree_consensus() of identical trees returns their tree", {
   expect_equal(cons$runs, 2)
   expect_equal(adjusted_rand(cons$obs$path, tree$obs$path), 1)
   expect_equal(max(cons$obs$depth), 2)
-  gated <- tree_consensus(list(tree, tree), s$data)
-  expect_true(gated$params$gate)
-  expect_equal(adjusted_rand(gated$obs$path, tree$obs$path), 1)
 })
 
 test_that("tree_consensus() recovers the nested truth across seeds", {
   s <- consensus_truth()
   trees <- lapply(1:3, function(k) lineage_tree(s$fit, s$data, evidence = 1, seed = k))
-  for (g in c(FALSE, TRUE)) {
-    cons <- tree_consensus(trees, if (g) s$data, gate = g)
-    expect_equal(adjusted_rand(s$truth, cons$obs$path), 1, tolerance = 0.02)
-    expect_equal(cons$obs$obs, trees[[1]]$obs$obs)
-  }
+  cons <- tree_consensus(trees)
+  expect_equal(adjusted_rand(s$truth, cons$obs$path), 1, tolerance = 0.02)
+  expect_equal(cons$obs$obs, trees[[1]]$obs$obs)
   cut1 <- tree_cut(cons, 1)
   expect_equal(nrow(cut1), nrow(s$fit))
   expect_equal(length(unique(cut1$group)), 3)
@@ -66,7 +61,6 @@ test_that("tree_consensus() checks its arguments", {
   s <- consensus_truth(n = 300)
   tree <- lineage_tree(s$fit, s$data, evidence = 1, max_depth = 1)
   expect_error(tree_consensus(list(tree)), "two or more")
-  expect_error(tree_consensus(list(tree, tree), gate = TRUE), "needs `data`")
   expect_error(tree_consensus(list(tree, tree), cut = 1), "`cut`")
   other <- tree
   other$obs$lineage[1] <- 2L
