@@ -1,5 +1,10 @@
 # lineagedp (development version)
 
+* `lineage_tune(model = "variants")` and `model = "tree"` (with one lineage fit): the `"stability"` score
+  leaves out pairs of seeds where neither fit splits anything, as the per-seed values in `by_seed` already
+  did. Before, one such pair made the whole score `NA`, so with three or more seeds a configuration that
+  split in some seeds but not others dropped out of the ranking. With two seeds (one pair) nothing changes.
+
 * Faster split-merge moves, with the same fits bit for bit (checked against the previous version on 43 fits
   across settings, and on the SARS-CoV-2 sample at 100 and 500 a week). During a move the per-token holder
   lists that only the Gibbs draw reads are brought up to date once at its end instead of after every
