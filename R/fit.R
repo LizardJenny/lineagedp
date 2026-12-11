@@ -105,10 +105,6 @@
 #' `split_guard_drop` and items in parts other than `split_guard_parts`; by default the items and parts
 #' given a weight below 1 (lands and the sideboard in the card-game setup). `split_guard = NULL` turns the
 #' guard off.
-#'
-#' Annealing: with `anneal` above 0, the first `anneal` sweeps of each slice run at a temperature falling
-#' geometrically from `anneal_temp` to 1 (the Gibbs conditionals and the split-merge acceptance use the log
-#' target divided by it).
 #' @param data A data frame with one row per item of each observation: columns `obs` (the
 #'   observation's id), `item` and `count`, and optionally `part` (any labels; all one part if absent).
 #' @param date The date of each observation: a `Date` or `"YYYY-MM-DD"` vector, either named by
@@ -171,7 +167,6 @@
 #' @param split_guard_parts,split_guard_drop Parts whose items the guard reads, and items it ignores.
 #'   `NULL` (the defaults): the parts not given a weight below 1 in `part_weights`, and the items given a
 #'   weight below 1 in `item_weights`.
-#' @param anneal,anneal_temp Sweeps of each slice that are annealed (0: none), and the starting temperature.
 #' @param holdout Optional logical vector, laid out like `date`: observations to leave out of the fit
 #'   and score by their log predictive probability (`heldout` in the value). Comparing these scores
 #'   across settings is the way to tune `carry` and the rest without ground truth.
@@ -255,9 +250,7 @@ lineage_fit <- function(data,
                         split_scans = 5,
                         split_guard = TRUE,
                         split_guard_parts = NULL,
-                        split_guard_drop = NULL,
-                        anneal = 0,
-                        anneal_temp = 4) {
+                        split_guard_drop = NULL) {
   fit_temporal(data = data,
                date = date,
                label = label,
@@ -298,9 +291,7 @@ lineage_fit <- function(data,
                split_scans = split_scans,
                split_guard = split_guard,
                split_guard_parts = split_guard_parts,
-               split_guard_drop = split_guard_drop,
-               anneal = anneal,
-               anneal_temp = anneal_temp)
+               split_guard_drop = split_guard_drop)
 }
 
 # The sampler behind lineage_fit() and lineage_baseline(). `rho` adds the decayed carried counts on top of
@@ -347,8 +338,6 @@ fit_temporal <- function(data,
                          split_guard = TRUE,
                          split_guard_parts = NULL,
                          split_guard_drop = NULL,
-                         anneal = 0,
-                         anneal_temp = 4,
                          rho = 0) {
   # ---- Check the arguments -------------------------------------------------------------------------
   stopifnot(is.data.frame(data))
@@ -412,7 +401,7 @@ fit_temporal <- function(data,
   } else {
     stop("`merge_names` must be \"never\", a share from 0 to 1, or NULL", call. = FALSE)
   }
-  for (arg in c("split_merge", "split_scans", "anneal")) {
+  for (arg in c("split_merge", "split_scans")) {
     value <- get(arg)
     if (!(is.numeric(value) && length(value) == 1 && is.finite(value) && value >= 0 && value == floor(value))) {
       stop("`", arg, "` must be one whole number of 0 or more", call. = FALSE)
@@ -421,9 +410,6 @@ fit_temporal <- function(data,
   if (!(is.numeric(split_near) && length(split_near) == 1 && is.finite(split_near) &&
         split_near >= 0 && split_near <= 1)) {
     stop("`split_near` must be a share from 0 to 1", call. = FALSE)
-  }
-  if (!(is.numeric(anneal_temp) && length(anneal_temp) == 1 && is.finite(anneal_temp) && anneal_temp > 0)) {
-    stop("`anneal_temp` must be one positive number", call. = FALSE)
   }
   guard <- check_split_guard(split_guard)
   item_weights <- check_weights(item_weights, "item_weights")
@@ -580,8 +566,6 @@ fit_temporal <- function(data,
     guard_sig = if (is.null(guard)) 5L else as.integer(guard[["sig"]]),
     guard_hi = if (is.null(guard)) 0.75 else guard[["hi"]],
     guard_lo = if (is.null(guard)) 0.15 else guard[["lo"]],
-    anneal = as.integer(anneal),
-    temp0 = anneal_temp,
     group_start = as.integer(group_start),
     lab_ptr = as.integer(lab_ptr),
     lab_idx = as.integer(lab_idx),
@@ -702,8 +686,7 @@ fit_temporal <- function(data,
                                      names = merge_names, names_min = merge_names_min),
     split_merge = split_merge,
     split_settings = if (split_merge > 0) list(near = split_near, scans = split_scans, guard = guard,
-                                               guard_parts = split_guard_parts, guard_drop = split_guard_drop,
-                                               anneal = anneal, anneal_temp = anneal_temp),
+                                               guard_parts = split_guard_parts, guard_drop = split_guard_drop),
     labels_used = labels_used,
     vocabulary = out$V,
     delta = out$delta,

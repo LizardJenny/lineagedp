@@ -61,12 +61,6 @@
 #' @param max_depth Deepest level of the tree.
 #' @param split_merge Split-merge proposals after each sweep (0: none).
 #' @param split_scans Restricted Gibbs scans that set up each proposal.
-#' @param split_far Share of split-merge pairs whose second observation is drawn towards those whose items
-#'   differ most from the first's (the rest are drawn uniformly). Both are drawn from the first observation's
-#'   node and that node's fresh, childless children, so either way the move is reversible.
-#' @param anneal,anneal_temp Sweeps of each slice that are annealed (0: none), and the starting temperature:
-#'   the Gibbs conditionals and the split-merge acceptance use the log target divided by a temperature
-#'   falling geometrically from `anneal_temp` to 1, as in [lineage_fit()].
 #' @param stop_after A slice stops once no observation has moved for this many sweeps (0: run every sweep).
 #' @param holdout Optional logical, per observation: leave these out and score them by their log
 #'   predictive probability (items and tree only), before (`ahead`) and after (`within`) their slice.
@@ -110,9 +104,6 @@ lineage_ncrp <- function(data,
                          stop_after = 3,
                          split_merge = 0,
                          split_scans = 2,
-                         split_far = 0,
-                         anneal = 0,
-                         anneal_temp = 4,
                          holdout = NULL,
                          seed = 1) {
   for (arg in c("carry", "half_life", "slice_days", "gamma", "lambda", "stop_strength", "base", "beta",
@@ -126,9 +117,7 @@ lineage_ncrp <- function(data,
     v <- get(arg)
     if (!(is.numeric(v) && length(v) == 1 && v >= 1 && v == floor(v))) stop("`", arg, "` must be one whole number of 1 or more", call. = FALSE)
   }
-  if (!(is.numeric(split_far) && length(split_far) == 1 && split_far >= 0 && split_far <= 1)) stop("`split_far` must be a share from 0 to 1", call. = FALSE)
-  if (!(is.numeric(anneal_temp) && length(anneal_temp) == 1 && anneal_temp >= 1)) stop("`anneal_temp` must be one number of 1 or more", call. = FALSE)
-  for (arg in c("stop_after", "split_merge", "split_scans", "min_label", "anneal")) {
+  for (arg in c("stop_after", "split_merge", "split_scans", "min_label")) {
     v <- get(arg)
     if (!(is.numeric(v) && length(v) == 1 && v >= 0 && v == floor(v))) stop("`", arg, "` must be one whole number of 0 or more", call. = FALSE)
   }
@@ -194,8 +183,7 @@ lineage_ncrp <- function(data,
     tight = carry, gamma = gamma, lambda = lambda, nu = stop, stop_strength = stop_strength, stop_carry = if (is.null(stop_carry)) 0 else stop_carry, base = base,
     beta = beta, label_weight = label_weight, label_beta = label_beta, max_depth = as.integer(max_depth),
     min_mass = min_mass, sweeps = as.integer(sweeps), stop_after = as.integer(stop_after),
-    split_merge = as.integer(split_merge), sm_scans = as.integer(split_scans), split_far = split_far,
-    anneal = as.integer(anneal), anneal_temp = anneal_temp, seed = seed
+    split_merge = as.integer(split_merge), sm_scans = as.integer(split_scans), seed = seed
   )
 
   # node table; nodes renumbered 1, 2, ... in the order they were opened, root 0; only nodes that ever held
@@ -234,7 +222,7 @@ lineage_ncrp <- function(data,
     params = list(carry = carry, half_life = half_life, slice_days = slice_days, gamma = gamma, lambda = lambda,
                   stop = stop, stop_strength = stop_strength, stop_carry = stop_carry, base = base, beta = beta, max_depth = max_depth,
                   label_weight = label_weight, label_beta = label_beta, min_label = min_label, min_mass = min_mass,
-                  sweeps = sweeps, split_merge = split_merge, split_far = split_far, anneal = anneal, anneal_temp = anneal_temp,
+                  sweeps = sweeps, split_merge = split_merge,
                   anchored = !is.null(top), seed = seed, levels_used = levels_used,
                   vocabulary = out$V, delta = out$delta)
   ), class = "lineage_ncrp")

@@ -1,5 +1,13 @@
 # lineagedp (development version)
 
+* Removed options that tests showed to be dead ends:
+  - `lineage_fit()` loses `anneal` and `anneal_temp`. Annealing added nothing to guarded split-merge in the
+    paper's simulation (lineage ARI 0.992 with or without it).
+  - `lineage_ncrp()` loses `anneal`, `anneal_temp` and `split_far`. Neither raised the clade score on
+    SARS-CoV-2 over 3 seeds. Fits at the old defaults are unchanged bit for bit.
+  - `tree_consensus()` loses `gate` and the arguments only the gate used (`data`, `signature`, `hi`, `lo`,
+    `item_weights`, `part_weights`). It is now always the plain consensus, which on MTGO scored the same as
+    the gated one and was more stable. `tree_consensus(trees, data)` must become `tree_consensus(trees)`.
 * `options(lineagedp.threads = k)` builds the split-merge nearest-neighbour table on `k` threads (default 1).
   Each observation's neighbours are computed as with one thread, so fits are identical for any `k`. A
   12,000-observation one-slice fit with split-merge went from 22.9 s to 15.7 s with 4 threads.

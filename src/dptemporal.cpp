@@ -9,7 +9,7 @@
 // plain recurrent CRP. At rho = 0 every sum below is exactly what it was before rho was ported. `base_strength` is off for lineage_fit()
 // and on for lineage_variants() (the JavaScript's rcrpBuilds), which runs this same sampler inside each lineage.
 // Split-merge moves are on for lineage_variants() and an option of lineage_fit() (off by default), with the
-// split guard and annealing of the JavaScript's guarded split-merge sampler.
+// split guard of the JavaScript's guarded split-merge sampler.
 //
 // Vocabulary used below:
 //   observation  one dated set of counted items (a decklist, a bill, a malware sample)
@@ -47,10 +47,6 @@
 // observation's signature items are given by (sig_obs, sig_item), distinct per observation (in a card game,
 // the non-land main-deck cards). A split that fails would be two builds of one lineage, which is the variants'
 // job, not a new lineage. The guard draws no random number.
-//
-// Annealing (the JavaScript's anneal and temp0; off unless anneal > 0). The first `anneal` sweeps of each slice
-// run at a temperature falling geometrically from temp0 to 1: the Gibbs conditionals and the split-merge
-// acceptance use the log target divided by it.
 
 #include "common.h"
 
@@ -197,7 +193,6 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
                      double merge_names = NA_REAL, int merge_names_min_lists = 10,
                      IntegerVector sig_obs = IntegerVector(), IntegerVector sig_item = IntegerVector(),
                      int guard = 0, int guard_sig = 5, double guard_hi = 0.75, double guard_lo = 0.15,
-                     int anneal = 0, double temp0 = 1,
                      int group_start = 1,
                      IntegerVector lab_ptr = IntegerVector(), IntegerVector lab_idx = IntegerVector(),
                      NumericVector acc_p = NumericVector(), double acc_c = 0,
@@ -772,8 +767,6 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
     return mx + std::log(a) - std::log(W);
   };
 
-  double temp = 1;  // annealing temperature of the current sweep
-
   // lgam by argument, for the arguments that repeat across the clusters of one draw (clusters with the
   // same total, such as the one-observation clusters of a first slice). Exact: a stored value is used only
   // for the same double argument.
@@ -832,9 +825,6 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
     }
     lp[c] = std::log(alpha) + new_ll[i] + (!bag[i].empty() ? lam * (use_acc ? acc_new(i) : bag_new[i]) : 0);
     cand[c++] = -1;
-    if (temp != 1) {
-      for (int q = 0; q < c; q++) lp[q] /= temp;
-    }
 
     const int k = cand[sample_log(lp, c, rng)];
     return k < 0 ? make() : k;
@@ -1090,7 +1080,7 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
       lq_fwd = scan(nullptr);
     }
     const double after = log_slice(A) + log_slice(B);
-    const double accept = (after - before) / temp + lq_rev - lq_fwd;
+    const double accept = (after - before) + lq_rev - lq_fwd;
 
     sm_tried[type]++;
     bool ok = std::log(rng()) < accept;
@@ -1479,7 +1469,6 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
       if (stop_after > 0) for (int i : E) snap.push_back(z[i]);
       int still = 0;
       for (int sw = 0; sw < sweeps; sw++) {
-        temp = anneal > 0 && sw < anneal ? std::pow(temp0, 1 - static_cast<double>(sw) / anneal) : 1;
         for (int q = static_cast<int>(order.size()) - 1; q > 0; q--) {
           const int j = static_cast<int>(std::floor(rng() * (q + 1)));
           std::swap(order[q], order[j]);
@@ -1504,7 +1493,6 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
           if (still >= stop_after) break;
         }
       }
-      temp = 1;
     }
 
     for (int i : held_by_slice[t]) within[i] = predict(i);
