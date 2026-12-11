@@ -55,6 +55,7 @@
 #include "common.h"
 
 #include <algorithm>
+#include <thread>
 #include <unordered_map>
 
 namespace {
@@ -207,6 +208,16 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
 
   const double b = beta;
   const double Vb = V * b;
+  // Threads for the split-merge nearest-neighbour table: options(lineagedp.threads = ), default 1. Read
+  // here, on R's thread; the worker threads never touch R.
+  int n_threads = 1;
+  {
+    SEXP opt = Rf_GetOption1(Rf_install("lineagedp.threads"));
+    if (opt != R_NilValue && Rf_length(opt) == 1 && (Rf_isReal(opt) || Rf_isInteger(opt))) {
+      const double v = Rf_asReal(opt);
+      if (R_FINITE(v) && v >= 1) n_threads = static_cast<int>(std::min(v, 256.0));
+    }
+  }
   const double lb = label_beta;
   const double lam = label_weight;
   const double delta = std::pow(0.5, slice_days / half_life);  // per-slice decay of carried mass
@@ -961,34 +972,47 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
       std::copy(e.tok.begin(), e.tok.end(), ptok.begin() + start[c]);
       std::copy(e.val.begin(), e.val.end(), pval.begin() + start[c]);
     }
-    std::vector<double> dense(V, 0.0);
     // The nn best so far, best first, ordered as a stable sort by similarity would order them (ties in
     // index order). Scanning c upwards, a newcomer enters only if strictly better than the last kept, so
     // the list is the first nn of the full stable sort, without storing or sorting all nE similarities.
-    std::vector<double> best_v(nn + 1);
-    std::vector<int> best_c(nn + 1);
+    // Rows are independent, so with n_threads > 1 they are shared out among threads (row a to thread
+    // a % n_threads). Each row is computed exactly as with one thread, so the table is the same.
     near.assign(nE, std::vector<int>());
-    for (int a = 0; a < nE; a++) {
-      const Obs& o = obs[E[a]];
-      for (size_t j = 0; j < o.tok.size(); j++) dense[o.tok[j]] = o.val[j];
-      int kept = 0;
-      for (int c = 0; c < nE; c++) {
-        if (c == a) continue;
-        double s = 0;
-        for (size_t j = start[c]; j < start[c + 1]; j++) s += dense[ptok[j]] * pval[j];
-        const double sim = s / norm[a] / norm[c];
-        if (kept == nn && !(sim > best_v[nn - 1])) continue;
-        int r = kept < nn ? kept++ : nn - 1;
-        while (r > 0 && sim > best_v[r - 1]) {
-          best_v[r] = best_v[r - 1];
-          best_c[r] = best_c[r - 1];
-          r--;
+    auto rows = [&](int first, int step) {
+      std::vector<double> dense(V, 0.0);
+      std::vector<double> best_v(nn + 1);
+      std::vector<int> best_c(nn + 1);
+      for (int a = first; a < nE; a += step) {
+        const Obs& o = obs[E[a]];
+        for (size_t j = 0; j < o.tok.size(); j++) dense[o.tok[j]] = o.val[j];
+        int kept = 0;
+        for (int c = 0; c < nE; c++) {
+          if (c == a) continue;
+          double s = 0;
+          for (size_t j = start[c]; j < start[c + 1]; j++) s += dense[ptok[j]] * pval[j];
+          const double sim = s / norm[a] / norm[c];
+          if (kept == nn && !(sim > best_v[nn - 1])) continue;
+          int r = kept < nn ? kept++ : nn - 1;
+          while (r > 0 && sim > best_v[r - 1]) {
+            best_v[r] = best_v[r - 1];
+            best_c[r] = best_c[r - 1];
+            r--;
+          }
+          best_v[r] = sim;
+          best_c[r] = c;
         }
-        best_v[r] = sim;
-        best_c[r] = c;
+        for (size_t j = 0; j < o.tok.size(); j++) dense[o.tok[j]] = 0;
+        near[a].assign(best_c.begin(), best_c.begin() + kept);
       }
-      for (size_t j = 0; j < o.tok.size(); j++) dense[o.tok[j]] = 0;
-      near[a].assign(best_c.begin(), best_c.begin() + kept);
+    };
+    const int nt = std::max(1, std::min(n_threads, nE / 64));
+    if (nt == 1) {
+      rows(0, 1);
+    } else {
+      std::vector<std::thread> pool;
+      for (int t = 1; t < nt; t++) pool.emplace_back(rows, t, nt);
+      rows(0, nt);
+      for (std::thread& th : pool) th.join();
     }
   };
 

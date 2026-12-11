@@ -92,6 +92,9 @@
 #' the slice (Jain and Neal 2004, with a restricted Gibbs launch of `split_scans` scans): split a cluster
 #' in two, merge a cluster opened this slice into another, or reshuffle two clusters' observations. A
 #' share `split_near` of the pairs is drawn from each observation's 10 nearest observations in the slice.
+#' Finding those neighbours compares every pair of observations in the slice, which dominates a large
+#' one-slice fit. `options(lineagedp.threads = k)` spreads it over `k` threads (default 1); the neighbours,
+#' and so the fit, are the same for any `k`.
 #' Paper 1 reports the plain Gibbs fit and uses guarded split-merge (`split_merge = 20`) as a check on it.
 #'
 #' Split guard: an unguarded sampler cuts a lineage with two builds into two lineages whenever the

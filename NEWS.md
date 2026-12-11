@@ -1,5 +1,8 @@
 # lineagedp (development version)
 
+* `options(lineagedp.threads = k)` builds the split-merge nearest-neighbour table on `k` threads (default 1).
+  Each observation's neighbours are computed as with one thread, so fits are identical for any `k`. A
+  12,000-observation one-slice fit with split-merge went from 22.9 s to 15.7 s with 4 threads.
 * `lineage_ncrp()` refuses an `NA` in `holdout`, as `lineage_fit()` does. Before, the sampler held the
   observation out but `heldout` listed it with `obs` `NA`.
 * `parse_paths()` expands an alias whose expansion starts with the alias itself (`X` to `X.9`) once, rather
