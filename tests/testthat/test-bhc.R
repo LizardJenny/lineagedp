@@ -25,3 +25,20 @@ test_that("lineage_bhc runs inside lineages, with time and a holdout", {
   lin <- fit$obs$lineage[match(x$obs$obs, fit$obs$obs)]
   expect_equal(sub("\\..*", "", x$obs$path), as.character(lin))
 })
+
+test_that("lineage_bhc gives the same tree on any thread count, and with fast terms", {
+  sim <- simulate_lineages(weeks = 8, obs_per_week = 25, seed = 3)
+  run <- function(threads, fast, exact_max) {
+    old <- options(lineagedp.threads = threads, lineagedp.bhc_fast = fast)
+    on.exit(options(old))
+    lineage_bhc(sim$data, date = setNames(sim$info$date, sim$info$obs), carry = 4, half_life = 14,
+                item_weights = sim$item_weights, part_weights = sim$part_weights, exact_max = exact_max)
+  }
+  for (em in c(1500, 60)) {
+    a <- run(1, FALSE, em)
+    expect_identical(run(3, FALSE, em), a)
+    f <- run(3, TRUE, em)
+    expect_identical(f$obs$path, a$obs$path)
+    expect_equal(f$nodes$logr, a$nodes$logr, tolerance = 1e-8)
+  }
+})

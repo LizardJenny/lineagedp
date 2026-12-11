@@ -1,5 +1,12 @@
 # lineagedp (development version)
 
+* `lineage_bhc()` is faster with the same tree. Candidate merges are scored on `options(lineagedp.threads)`
+  threads, pairs are scored without building their merged statistics, and the temporal likelihood reuses
+  each cluster's cached running sum for the slices before the other cluster starts. All of this is bit for
+  bit the same as before. `options(lineagedp.bhc_fast = TRUE)` also rearranges the temporal terms (equal in
+  exact arithmetic, log r differs by about 1e-10). Temporal BHC on 4,000 MTGO Standard lists went from
+  932 s to 185 s on 4 threads, and to 53 s with `lineagedp.bhc_fast`, with an identical tree.
+
 * `tree_consensus()` clusters distinct path patterns (observations with the same node in every run) rather
   than observations, weighting each by its count, and builds the distances in C++ without a full matrix. On
   a 12,000-observation lineage with 20 runs, peak memory fell from 6.0 GB to 0.9-1.6 GB and time from

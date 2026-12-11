@@ -11,8 +11,8 @@ Rcpp::Rostream<false>& Rcpp::Rcerr = Rcpp::Rcpp_cerr_get();
 #endif
 
 // bhc_cpp
-List bhc_cpp(List obs_tok, List obs_lev, IntegerVector slice, NumericVector w, NumericVector prior, int L, List groups, double alpha, double carry, double delta, int m, double seed);
-RcppExport SEXP _lineagedp_bhc_cpp(SEXP obs_tokSEXP, SEXP obs_levSEXP, SEXP sliceSEXP, SEXP wSEXP, SEXP priorSEXP, SEXP LSEXP, SEXP groupsSEXP, SEXP alphaSEXP, SEXP carrySEXP, SEXP deltaSEXP, SEXP mSEXP, SEXP seedSEXP) {
+List bhc_cpp(List obs_tok, List obs_lev, IntegerVector slice, NumericVector w, NumericVector prior, int L, List groups, double alpha, double carry, double delta, int m, double seed, bool fast);
+RcppExport SEXP _lineagedp_bhc_cpp(SEXP obs_tokSEXP, SEXP obs_levSEXP, SEXP sliceSEXP, SEXP wSEXP, SEXP priorSEXP, SEXP LSEXP, SEXP groupsSEXP, SEXP alphaSEXP, SEXP carrySEXP, SEXP deltaSEXP, SEXP mSEXP, SEXP seedSEXP, SEXP fastSEXP) {
 BEGIN_RCPP
     Rcpp::RObject rcpp_result_gen;
     Rcpp::RNGScope rcpp_rngScope_gen;
@@ -28,7 +28,8 @@ BEGIN_RCPP
     Rcpp::traits::input_parameter< double >::type delta(deltaSEXP);
     Rcpp::traits::input_parameter< int >::type m(mSEXP);
     Rcpp::traits::input_parameter< double >::type seed(seedSEXP);
-    rcpp_result_gen = Rcpp::wrap(bhc_cpp(obs_tok, obs_lev, slice, w, prior, L, groups, alpha, carry, delta, m, seed));
+    Rcpp::traits::input_parameter< bool >::type fast(fastSEXP);
+    rcpp_result_gen = Rcpp::wrap(bhc_cpp(obs_tok, obs_lev, slice, w, prior, L, groups, alpha, carry, delta, m, seed, fast));
     return rcpp_result_gen;
 END_RCPP
 }
@@ -183,7 +184,7 @@ END_RCPP
 }
 
 static const R_CallMethodDef CallEntries[] = {
-    {"_lineagedp_bhc_cpp", (DL_FUNC) &_lineagedp_bhc_cpp, 12},
+    {"_lineagedp_bhc_cpp", (DL_FUNC) &_lineagedp_bhc_cpp, 13},
     {"_lineagedp_bhc_predict_cpp", (DL_FUNC) &_lineagedp_bhc_predict_cpp, 7},
     {"_lineagedp_consensus_dist_cpp", (DL_FUNC) &_lineagedp_consensus_dist_cpp, 1},
     {"_lineagedp_dp_ncrp_cpp", (DL_FUNC) &_lineagedp_dp_ncrp_cpp, 30},
