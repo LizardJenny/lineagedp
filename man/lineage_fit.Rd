@@ -164,6 +164,11 @@ and \code{carried} (its decayed mass coming into the slice).}
 one), \code{merged} (the lineage that joined), \code{into}, \code{cos} and \code{log_bf}. \code{NULL} otherwise.}
 \item{\code{split_merge}}{With \code{split_merge} above 0, one row per kind of proposal (\code{split}, \code{merge},
 \code{realloc}): \code{tried}, \code{taken}, and \code{guarded} (splits the guard refused). \code{NULL} otherwise.}
+\item{\code{splits}}{With \code{split_merge} above 0, one row per accepted split whose new lineage still had
+observations at the end of the slice: \code{slice}, \code{lineage} (the new lineage, as in \code{obs$lineage_raw}
+with merges, \code{obs$lineage} without) and \code{parent} (the lineage it was split from; \code{NA} if that
+cluster kept no observations). \code{NULL} otherwise. Without split-merge the sampler never splits a
+lineage: every new lineage is opened from the base measure, with no parent.}
 \item{\code{heldout}}{With \code{holdout}, one row per held-out observation: \code{obs}, and its log predictive
 probability \code{ahead} (before its slice is fitted, as a forecast) and \code{within} (after).}
 \item{\code{params}}{The settings, the labels used, the vocabulary size and the per-slice decay.}

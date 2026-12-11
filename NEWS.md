@@ -1,5 +1,40 @@
 # lineagedp (development version)
 
+* Plots and a summary for fits. `plot()` on a `lineage_fit` gains `type`, with six views: `"shares"` (the
+  default, as before, now also `style = "stacked"`), `"timeline"` (births, splits, merges, returns and deaths per
+  lineage), `"variants"` (a lineage's variants, or builds, over time), `"signature"` (the items that set each
+  lineage or variant apart), `"drift"` (one lineage's item mix slice by slice) and `"diagnostics"` (per-slice
+  counts and held-out scores). `autoplot()` draws the same views with ggplot2 (in Suggests). `plot_seeds()` draws
+  the agreement between the seeds of `lineage_seeds()`.
+
+* `plot_clusters()` (also `plot(fit, "clusters")`) maps the observations, one point each, placed by item mix
+  (the first two principal components of the square-root item mixes, so distances approximate Hellinger
+  distances) and coloured by lineage, or by variant within one lineage. `slices` maps a window.
+  `cluster_map()` gives the coordinates.
+
+* `plot_labels()` (also `plot(fit, "labels")`) and `label_table()`: fitted lineages against the labels of their
+  observations, or any labels you pass, as a heat map of each label's share in each lineage.
+
+* Tuning diagnostics. `lineage_tune()` results gain `by_seed`, each criterion seed by seed (stability per seed is
+  its mean agreement with the other seeds; the means are the scores, as before). `plot()` on a `lineage_tune`
+  gains `type = "pairs"` (every pair of criteria and the lineage count), `"count"` (each criterion against the
+  lineage count), `"heatmap"` (a criterion over two settings, binned, nothing smoothed) and `"seeds"` (the spread
+  between seeds of the best configurations). `tune_refit()` refits the current and recommended settings, and
+  `plot_compare()` draws two fits side by side (`"shares"`, `"timeline"`, `"clusters"`) or as a cross-table of
+  their lineages (`"crosstab"`).
+
+* `summary()` on a `lineage_fit`: lineages and variants, events, the biggest lineages with their share, peak
+  share and signature items, the settings and diagnostics, with a print method.
+
+* `lineage_fit()` with `split_merge` above 0 now records the splits the sampler keeps: `fit$splits` has the slice,
+  the new lineage and the lineage it was split from, for each accepted split whose new lineage still has
+  observations at the end of the slice. Output only: fits are unchanged.
+
+* New functions behind the plots: `lineage_events()` lists the events of each lineage. Splits and merges are
+  read from the fit. The plain Gibbs fit never splits a lineage, so a new lineage close (Hellinger distance
+  `near`, 0.65) to a lineage of the slice before is marked as an inferred `offshoot` of it. Also
+  `signature_items()`, `item_drift()`, `variant_shares()` and `slice_diagnostics()`.
+
 * `lineage_fit()` can build measured name accuracy into the name prior (`label_accuracy`, off by default; fits
   without it are bit for bit the same). Each lineage has a latent own name, uniform over the names and summed
   out, and given it a Dirichlet name mix with mean `p` on the own name and `(1 - p) / (L - 1)` on each other

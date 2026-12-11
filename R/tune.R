@@ -116,6 +116,10 @@
 #'     setting, one per criterion, `lineages` (or `variants`), `pareto` (on the Pareto front), `score` (the mean percentile
 #'     rank used by `select = "balanced"`), `seconds` (summed over its fits) and `error` (the first error any
 #'     of its fits gave, if one failed).}
+#'   \item{`by_seed`}{One row per configuration, seed and criterion: `config`, `seed`, `criterion` and `value`,
+#'     the criterion for that seed alone (for `"stability"`, the seed's mean agreement with the other seeds),
+#'     so the spread between seeds shows how much of a difference between configurations is noise.
+#'     Configurations that failed have no rows.}
 #'   \item{`recommended`}{The arguments given in `...` with the recommended settings in place, a named list
 #'     ready for [do.call()] with the model (see the examples).}
 #'   \item{`best`}{The row of `results` recommended.}
@@ -345,6 +349,9 @@ lineage_tune <- function(data,
   seconds <- numeric(nrow(configs))
   errors <- rep(NA_character_, nrow(configs))
 
+  # Each criterion per seed: what the means in `scores` average. Stability per seed is the seed's mean
+  # agreement with every other seed, so its mean over seeds is the stability score.
+  by_seed <- list()
   for (r in seq_len(nrow(configs))) {
     mine <- which(jobs$config == configs$config[r])
     seconds[r] <- sum(vapply(fits[mine], function(x) x$seconds, numeric(1)))
@@ -359,19 +366,28 @@ lineage_tune <- function(data,
 
     for (k in seq_along(criteria)) {
       crit <- criteria[[k]]
-      scores[r, k] <- if (is.function(crit)) {
-        mean(vapply(main, function(x) x$custom[[crit_names[k]]], numeric(1)))
+      per_seed <- if (is.function(crit)) {
+        vapply(main, function(x) x$custom[[crit_names[k]]], numeric(1))
       } else if (crit == "heldout") {
-        mean(vapply(main, function(x) x$heldout, numeric(1)))
+        vapply(main, function(x) x$heldout, numeric(1))
       } else if (crit == "labels") {
-        mean(vapply(main, function(x) adjusted_rand(x$partition, truth[names(x$partition)]), numeric(1)))
+        vapply(main, function(x) adjusted_rand(x$partition, truth[names(x$partition)]), numeric(1))
       } else if (crit == "stability") {
         pairs <- utils::combn(length(main), 2)
-        mean(apply(pairs, 2, function(p) agreement(main[[p[1]]], main[[p[2]]], model)))
+        ari <- apply(pairs, 2, function(p) agreement(main[[p[1]]], main[[p[2]]], model))
+        vapply(seq_along(main), function(k2) mean(ari[pairs[1, ] == k2 | pairs[2, ] == k2], na.rm = model == "variants"),
+               numeric(1))
       } else if (crit == "halves") {
-        mean(vapply(seq_along(main), function(k2) agreement(main[[k2]], half[[k2]], model), numeric(1)),
-             na.rm = model == "variants")
+        vapply(seq_along(main), function(k2) agreement(main[[k2]], half[[k2]], model), numeric(1))
       }
+      scores[r, k] <- if (identical(crit, "stability")) {
+        mean(ari)
+      } else {
+        mean(per_seed, na.rm = identical(crit, "halves") && model == "variants")
+      }
+      by_seed[[length(by_seed) + 1]] <- data.frame(config = configs$config[r], seed = seeds,
+                                                   criterion = crit_names[k], value = per_seed,
+                                                   stringsAsFactors = FALSE)
     }
   }
   scores[is.nan(scores)] <- NA_real_
@@ -389,6 +405,9 @@ lineage_tune <- function(data,
   results$score <- rank_score(scores)
   results$seconds <- seconds
   results$error <- errors
+  by_seed <- if (length(by_seed) > 0) do.call(rbind, by_seed) else
+    data.frame(config = integer(), seed = numeric(), criterion = character(), value = numeric())
+  by_seed$value[is.nan(by_seed$value)] <- NA_real_
 
   best <- pick_best(results, scores, select, space, configs[1, , drop = FALSE])
   recommended <- recommended_args(as.list(results[best, names(space), drop = FALSE]), fixed, model)
@@ -396,6 +415,7 @@ lineage_tune <- function(data,
   structure(
     list(
       results = results,
+      by_seed = by_seed,
       recommended = recommended,
       best = best,
       criteria = criteria,
@@ -498,14 +518,32 @@ print.lineage_tune <- function(x, ...) {
 #' `summary()` lists the best configurations and, for each setting and criterion, how much the criterion
 #' moves across the setting's range: the spread of its mean between the lowest, middle and highest third of
 #' the values tried (or between the values, for a setting with a few values), and the rank correlation.
-#' Settings with a small spread are flat: any value in the range does about as well. `plot()` draws each
-#' setting against a criterion (`type = "settings"`), or the first two criteria against each other
-#' (`type = "criteria"`), with the Pareto front joined up.
+#' Settings with a small spread are flat: any value in the range does about as well.
+#'
+#' `plot()` draws:
+#' * `type = "settings"`: each setting against a criterion.
+#' * `type = "criteria"`: the first two criteria against each other, with the Pareto front joined up.
+#' * `type = "pairs"`: every pair of criteria, and the count of lineages, in one grid; where they pull apart.
+#' * `type = "count"`: each criterion against the number of lineages (or variants) a configuration finds.
+#'   A criterion that rises with the count may be rewarding a fit that cuts the data finer.
+#' * `type = "heatmap"`: the mean of a criterion over two `settings` (by default the first two tuned), for
+#'   interactions the one-setting panels hide. Grid values are their own cells; ranges from a random search
+#'   are cut into `bins`, and cells no configuration fell in are left blank (nothing is smoothed). Each cell
+#'   shows its mean and, in brackets, how many configurations it holds. Best suited to a grid search.
+#' * `type = "seeds"`: each criterion seed by seed for the `top` configurations by score and the current
+#'   settings (the bar is the mean, the line the range over seeds): whether the recommendation is clearly
+#'   better or within the noise between seeds.
+#'
+#' To see what the recommendation changes in the lineages themselves, refit with [tune_refit()] and draw
+#' both with [plot_compare()].
 #'
 #' @param object,x A `lineage_tune` from [lineage_tune()].
 #' @param top Number of configurations to list, best `score` first.
-#' @param type `"settings"` or `"criteria"`.
-#' @param criterion For `type = "settings"`: the criterion on the vertical axis (a name or number).
+#' @param type The view; see the description.
+#' @param criterion For `type = "settings"` and `"heatmap"`: the criterion shown (a name or number).
+#' @param settings For `type = "heatmap"`: the two settings on the axes.
+#' @param bins For `type = "heatmap"`: cells per range from a random search.
+#' @param top For `type = "seeds"`: configurations shown besides the current settings.
 #' @param ... Passed on to [graphics::plot()].
 #'
 #' @return `summary()`: an object of class `summary.lineage_tune`, a list with `top` (the best
@@ -518,6 +556,10 @@ print.lineage_tune <- function(x, ...) {
 #' summary(tuned)
 #' plot(tuned)
 #' plot(tuned, type = "criteria")
+#' plot(tuned, type = "pairs")
+#' plot(tuned, type = "count")
+#' plot(tuned, type = "heatmap", settings = c("carry", "half_life"))
+#' plot(tuned, type = "seeds")
 #' @export
 summary.lineage_tune <- function(object, top = 5, ...) {
   r <- object$results[is.na(object$results$error), , drop = FALSE]
@@ -561,8 +603,27 @@ print.summary.lineage_tune <- function(x, ...) {
 
 #' @rdname summary.lineage_tune
 #' @export
-plot.lineage_tune <- function(x, type = c("settings", "criteria"), criterion = 1, ...) {
+plot.lineage_tune <- function(x, type = c("settings", "criteria", "pairs", "count", "heatmap", "seeds"),
+                              criterion = 1, settings = NULL, bins = 5, top = 8, ...) {
   type <- match.arg(type)
+  switch(type,
+    pairs = {
+      tune_plot_pairs(x, ...)
+      return(invisible(x))
+    },
+    count = {
+      tune_plot_count(x, ...)
+      return(invisible(x))
+    },
+    heatmap = {
+      tune_plot_heatmap(x, settings = settings, criterion = criterion, bins = bins, ...)
+      return(invisible(x))
+    },
+    seeds = {
+      tune_plot_seeds(x, top = top, ...)
+      return(invisible(x))
+    }
+  )
   r <- x$results[is.na(x$results$error), , drop = FALSE]
   crit <- names(x$criteria)
   best <- r$config == x$results$config[x$best]
