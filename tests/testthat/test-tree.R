@@ -1,0 +1,84 @@
+# lineage_tree(): a nested truth that emerges over time. The root holds a core; branches 1 and 2 add three
+# items each from day 21; 1.1 and 1.2 add three more on top of branch 1's from day 42.
+nested_truth <- function(n = 1200, seed = 2) {
+  set.seed(seed)
+  own <- list(r = character(), `1` = c("a1", "a2", "a3"), `2` = c("b1", "b2", "b3"),
+              `1.1` = c("a1", "a2", "a3", "c1", "c2", "c3"), `1.2` = c("a1", "a2", "a3", "d1", "d2", "d3"))
+  start <- c(r = 0, `1` = 21, `2` = 21, `1.1` = 42, `1.2` = 42)
+  day <- sort(sample(0:83, n, TRUE))
+  truth <- vapply(day, function(d) {
+    ok <- names(start)[start <= d]
+    ok[sample.int(length(ok), 1)]
+  }, "")
+  core <- paste0("k", 1:20)
+  rows <- lapply(seq_len(n), function(i) {
+    items <- c(core[stats::runif(20) < 0.95], own[[truth[i]]][stats::runif(length(own[[truth[i]]])) < 0.97],
+               paste0("n", sample(200, 3)))
+    data.frame(obs = sprintf("o%04d", i), item = items, count = 1)
+  })
+  list(data = do.call(rbind, rows), truth = truth,
+       fit = data.frame(obs = sprintf("o%04d", seq_len(n)), lineage = 1L,
+                        date = as.Date("2024-01-01") + day))
+}
+
+test_that("lineage_tree() recovers a two-level nested truth", {
+  s <- nested_truth()
+  tree <- lineage_tree(s$fit, s$data, evidence = 1)
+  expect_s3_class(tree, "lineage_tree")
+  expect_equal(max(tree$nodes$depth), 2)
+  expect_equal(nrow(tree$nodes), 5)
+  # Every true group maps onto one node, and every node onto one true group.
+  tab <- table(s$truth, tree$obs$path)
+  expect_gt(sum(apply(tab, 1, max)) / sum(tab), 0.99)
+  expect_gt(sum(apply(tab, 2, max)) / sum(tab), 0.99)
+  expect_equal(adjusted_rand(s$truth, tree$obs$path), 1, tolerance = 0.02)
+  # Signature items name the true defining items.
+  sig <- tree$nodes$signature[tree$nodes$depth == 2]
+  expect_true(all(vapply(sig, function(d) all(substr(d$item, 1, 1) %in% c("c", "d")), TRUE)))
+  # Node bookkeeping adds up.
+  expect_equal(sum(tree$nodes$own), nrow(s$fit))
+  expect_equal(tree$nodes$n[1], nrow(s$fit))
+})
+
+test_that("tree_cut() truncates paths", {
+  s <- nested_truth()
+  tree <- lineage_tree(s$fit, s$data, evidence = 1)
+  top <- tree_cut(tree, 0)
+  expect_equal(unique(top$group), "1")
+  one <- tree_cut(tree, 1)
+  expect_true(all(lengths(strsplit(one$group, ".", fixed = TRUE)) <= 2))
+  expect_equal(tree_cut(tree, Inf)$group, tree$obs$path)
+  # At depth 1, branch 1 and its two sublineages are one group.
+  family <- one$group[s$truth %in% c("1", "1.1", "1.2")]
+  expect_gt(max(table(family)) / length(family), 0.99)
+})
+
+test_that("the stop rule holds back splits the ungated tree makes", {
+  s <- nested_truth()
+  gated <- lineage_tree(s$fit, s$data, evidence = 1)
+  ungated <- lineage_tree(s$fit, s$data, evidence = 1, gate = FALSE)
+  expect_gt(nrow(ungated$nodes), nrow(gated$nodes))
+  expect_true(all(lengths(ungated$nodes$signature) == 3))
+})
+
+test_that("max_depth = 1 without the gate gives lineage_variants()' split at depth 1", {
+  s <- nested_truth()
+  v <- lineage_variants(s$fit, s$data, evidence = 1)
+  tree <- lineage_tree(s$fit, s$data, evidence = 1, gate = FALSE, max_depth = 1, max_rounds = 1)
+  expect_equal(adjusted_rand(v$obs$variant, tree$obs$path), 1)
+})
+
+test_that("small lineages and max_depth stop the tree", {
+  s <- nested_truth(n = 300)
+  tree <- lineage_tree(s$fit, s$data, evidence = 1, min_n = 1000)
+  expect_equal(tree$nodes$status, "small")
+  tree <- lineage_tree(s$fit, s$data, evidence = 1, max_depth = 0)
+  expect_equal(tree$nodes$status, "max_depth")
+})
+
+test_that("lineage_tree() checks its arguments", {
+  s <- nested_truth(n = 100)
+  expect_error(lineage_tree(s$fit, s$data, hi = 2), "`hi`")
+  expect_error(lineage_tree(s$fit, s$data, gate = NA), "`gate`")
+  expect_error(lineage_tree(s$fit, s$data, alpha = 0), "`alpha`")
+})

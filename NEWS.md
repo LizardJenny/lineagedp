@@ -1,5 +1,13 @@
 # lineagedp (development version)
 
+* New `lineage_tree()`: grows a tree of unknown depth inside each lineage by running the temporal variants
+  pass recursively. Each node sheds *offshoots* round after round; what is left stays with the node, so an
+  observation can end in an inner node (as a B.1 genome keeps the Pango name B.1). A stop rule keeps an
+  offshoot only if it has `signature` items held by at least `hi` of it and at most `lo` of the rest of its
+  node; with `regroup = TRUE` each offshoot is first rebuilt from its candidate items, since the sampler's
+  branches are seldom pure. `gate = FALSE` keeps every split. `tree_cut()` gives the groups at one depth.
+* `lineage_variants(method = "temporal")` looks up each lineage's data rows once instead of matching over
+  all rows per lineage; results are unchanged.
 * New `lineage_baseline()`: three baselines fitted with the package's own sampler, so they can be compared
   with `lineage_fit()` and tuned the same way. `"rcrp"` is the plain recurrent CRP (the decayed carried
   counts as the prior, no fixed carry: the JavaScript's `rho = 1, tight = 0`, now ported to the C++

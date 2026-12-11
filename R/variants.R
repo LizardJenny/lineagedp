@@ -149,6 +149,7 @@ lineage_variants <- function(fit,
 
   if (temporal) {
     days <- variant_days(fit, date, ids)
+    obs_rows <- rows_by_obs(row_obs, length(ids))
     # Each lineage is fitted alone with the same seed, so running them in parallel gives the same answer.
     # Biggest first (the order of `groups`), each handed out as a process frees up.
     each <- if (cores > 1 && .Platform$OS.type == "unix") {
@@ -157,7 +158,7 @@ lineage_variants <- function(fit,
       lapply
     }
     split <- each(groups, function(members) {
-      temporal_variants(members, row_obs, token, x, days, alpha = alpha, carry = carry, base = base,
+      temporal_variants(members, obs_rows, token, x, days, alpha = alpha, carry = carry, base = base,
                         split_merge = split_merge, split_near = split_near,
                         split_scans = split_scans, stop_after = stop_after, slice_days = slice_days, half_life = half_life,
                         beta = beta, min_mass = min_mass, sweeps = sweeps, min_size = min_size,
@@ -208,8 +209,9 @@ lineage_variants <- function(fit,
 }
 
 # The temporal variants of one lineage. `members` are the lineage's observations (indices into the
-# observation ids, in data order). Returns a list of index vectors, biggest variant first.
-temporal_variants <- function(members, row_obs, token, x, days, alpha, carry, base, split_merge,
+# observation ids, in data order); `obs_rows` lists each observation's data rows (from rows_by_obs()).
+# Returns a list of index vectors, biggest variant first.
+temporal_variants <- function(members, obs_rows, token, x, days, alpha, carry, base, split_merge,
                               split_near, split_scans, stop_after, slice_days, half_life, beta, min_mass, sweeps,
                               min_size, seed) {
   n <- length(members)
@@ -217,12 +219,11 @@ temporal_variants <- function(members, row_obs, token, x, days, alpha, carry, ba
 
   # The lineage's rows, observation by observation in the lineage's order, so that tokens are numbered as
   # the JavaScript numbers them (sums in the sampler run in token order).
-  local <- match(row_obs, members)
-  rows <- which(!is.na(local))
-  rows <- rows[order(local[rows])]
+  rows <- unlist(obs_rows[members], use.names = FALSE)
+  local <- rep.int(seq_along(members), lengths(obs_rows[members]))
 
   out <- dp_temporal_cpp(
-    row_obs = local[rows] - 1L,
+    row_obs = local - 1L,
     row_key = token[rows],
     row_x = x[rows],
     n = n,
@@ -259,6 +260,11 @@ temporal_variants <- function(members, row_obs, token, x, days, alpha, carry, ba
   if (length(keep) == 0) return(list(members))
   for (g in found[lengths(found) < min_size]) keep[[1]] <- c(keep[[1]], g)
   keep[order(-lengths(keep))]
+}
+
+# The data rows of each observation (indices 1..n), each in data order.
+rows_by_obs <- function(row_obs, n) {
+  unname(split(seq_along(row_obs), factor(row_obs, levels = seq_len(n))))
 }
 
 # Day numbers of the observations, for the temporal variants: from `date` if given, else from the fit.
