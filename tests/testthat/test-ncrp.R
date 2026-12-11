@@ -62,3 +62,32 @@ test_that("names as paths count as evidence, and held-out scores are finite", {
   top2 <- top2[!is.na(top2$node), ]
   expect_gt(adjusted_rand(top2$cut, truth2), 0.8)
 })
+
+test_that("top anchors the top level and the tree grows only below it", {
+  sim <- simulate_tree(weeks = 14, per_week = 80, seed = 6)
+  dt <- setNames(sim$info$date, sim$info$obs)
+  truth1 <- setNames(sub("\\..*$", "", sim$info$path), sim$info$obs)
+  held <- setNames(seq_len(nrow(sim$info)) %% 12 == 0, sim$info$obs)
+  fit <- lineage_ncrp(sim$data, dt, top = truth1, holdout = held, split_merge = 5, sweeps = 10, seed = 1)
+  expect_true(fit$params$anchored)
+  o <- fit$obs[!is.na(fit$obs$node), ]
+  expect_false(any(held[o$obs]))
+  # one top-level node per anchored group, and every group keeps one node for its whole life
+  tops <- sub("\\..*$", "", o$path)
+  expect_equal(adjusted_rand(tops, truth1[o$obs]), 1)
+  expect_equal(length(unique(tops)), length(unique(truth1[o$obs])))
+  expect_equal(o$top, unname(truth1[o$obs]))
+  expect_true(all(is.finite(fit$heldout$ahead)) && all(is.finite(fit$heldout$within)))
+  # below the top it still finds structure
+  expect_gt(max(o$depth), 1)
+  # a lineage_fit object is accepted as `top`
+  flat <- lineage_fit(sim$data, dt)
+  f2 <- lineage_ncrp(sim$data, dt, top = flat, sweeps = 5, seed = 2)
+  o2 <- f2$obs[!is.na(f2$obs$node), ]
+  expect_equal(adjusted_rand(sub("\\..*$", "", o2$path), flat$obs$lineage[match(o2$obs, flat$obs$obs)]), 1)
+  # NA leaves an observation free
+  part <- truth1; part[seq(1, length(part), 5)] <- NA
+  f3 <- lineage_ncrp(sim$data, dt, top = part, sweeps = 5, seed = 3)
+  o3 <- f3$obs[!is.na(f3$obs$node) & !is.na(f3$obs$top), ]
+  expect_equal(adjusted_rand(sub("\\..*$", "", o3$path), o3$top), 1)
+})

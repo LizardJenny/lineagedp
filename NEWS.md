@@ -5,6 +5,15 @@
   noise from refitting the lineages as well as the tree's own. With a single fit, stability only compares
   splits of that one fit, which overstated the tree's stability on MTGO (0.96 in tuning against 0.84-0.88
   across seeds' fits).
+* New `tree_consensus()`: combines `lineage_tree()` runs grown with different seeds on the same fit into one
+  tree. Inside each lineage it cuts top-down on the co-association of observations across runs (average
+  linkage, `cut = 0.5`). With `gate = TRUE` (the default when `data` is given), each consensus child must also pass
+  the tree's stop rule. `tree_cut()` accepts the result. On MTGO Standard, 20 seeds of the tuned tree with the
+  gated consensus raised the within-lineage agreement between seed sets from 0.82 to 0.95.
+* `lineage_ncrp(top = )` anchors the top level: each observation's top-level lineage is fixed (for example
+  to a `lineage_fit()`'s lineages, by passing the fit), and the nested CRP learns only the levels below it.
+  Anchored lineages stay open while they still have observations to come, and split-merge never moves an
+  observation between them. `NA` leaves an observation free.
 * New `lineage_tree()`: grows a tree of unknown depth inside each lineage by running the temporal variants
   pass recursively. Each node sheds *offshoots* round after round; what is left stays with the node, so an
   observation can end in an inner node (as a B.1 genome keeps the Pango name B.1). A stop rule keeps an

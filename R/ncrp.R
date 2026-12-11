@@ -29,6 +29,14 @@
 #' says has a cost. A coarse name (fewer levels than the tree) says nothing about the levels below it. Name levels seen fewer than `min_label` times
 #' are ignored.
 #'
+#' @section Anchored top level:
+#' `top` fixes each observation's top-level lineage, for example to the lineages of a [lineage_fit()]
+#' (pass the fit itself). The walk then goes from the root straight to that lineage's node, and only the
+#' levels below it are sampled. A top-level node opens in the first slice with its observations and stays
+#' open while later slices still have some, whatever its decayed size. Observations whose `top` is `NA` walk
+#' from the root as usual, and can open new top-level lineages. Split-merge never acts at the root, so
+#' it never moves an observation between anchored lineages.
+#'
 #' @section Tree moves:
 #' With `split_merge` above 0, each sweep is followed by that many Jain-Neal proposals adapted to the
 #' tree: split part of a node's observations into a new child ("split down"), or fold a child opened in
@@ -40,6 +48,8 @@
 #' @param label_sep Separator of the levels in a character `label`.
 #' @param alias Optional named character vector to expand the first level of each name before splitting
 #'   (see [parse_paths()]); for Pango names, the alias key.
+#' @param top Optional fixed top-level lineage of each observation (any labels, `NA`: not fixed), laid out
+#'   like `date`. A [lineage_fit()] object is also accepted: its lineages are used.
 #' @param gamma Weight of a new child of the root (a new top-level lineage).
 #' @param lambda Factor on `gamma` for each level down.
 #' @param stop Prior share of observations that stop at a node rather than going on to a child.
@@ -77,6 +87,7 @@ lineage_ncrp <- function(data,
                          label = NULL,
                          label_sep = ".",
                          alias = NULL,
+                         top = NULL,
                          item_weights = NULL,
                          part_weights = NULL,
                          carry = 300,
@@ -154,6 +165,17 @@ lineage_ncrp <- function(data,
   }
   name_ptr <- c(0L, cumsum(lengths(name_ids)))
 
+  top_id <- integer(0)
+  if (!is.null(top)) {
+    if (inherits(top, "lineage_fit")) {
+      if (!all(c("obs", "lineage") %in% names(top$obs))) stop("`top` fit has no `obs` table with lineages", call. = FALSE)
+      top <- setNames(top$obs$lineage, as.character(top$obs$obs))
+    }
+    tv <- as.character(per_obs(top, ids, "top"))
+    top_id <- match(tv, unique(tv[!is.na(tv)])) - 1L
+    top_id[is.na(top_id)] <- -1L
+  }
+
   held <- if (is.null(holdout)) logical(0) else as.logical(per_obs(holdout, ids, "holdout"))
   t0 <- min(as.numeric(dates))
   if (!is.null(origin)) {
@@ -165,7 +187,7 @@ lineage_ncrp <- function(data,
 
   out <- dp_ncrp_cpp(
     row_obs = match(as.character(data$obs), ids) - 1L, row_key = token, row_x = x, n = n,
-    name_ptr = as.integer(name_ptr), name_idx = as.integer(unlist(name_ids)), Ld_in = as.integer(Ld),
+    name_ptr = as.integer(name_ptr), name_idx = as.integer(unlist(name_ids)), Ld_in = as.integer(Ld), top_in = top_id,
     day = as.numeric(dates), held_in = held, t0 = t0, slice_days = slice_days, half_life = half_life,
     tight = carry, gamma = gamma, lambda = lambda, nu = stop, stop_strength = stop_strength, stop_carry = if (is.null(stop_carry)) 0 else stop_carry, base = base,
     beta = beta, label_weight = label_weight, label_beta = label_beta, max_depth = as.integer(max_depth),
@@ -197,6 +219,7 @@ lineage_ncrp <- function(data,
                     depth = ifelse(is.na(zz), NA_integer_, nodes$depth[match(zz, nodes$node)]),
                     path = ifelse(is.na(zz), NA_character_, path_of[zz + 1L]), stringsAsFactors = FALSE)
   if (!is.null(label)) obs$label <- vapply(paths, paste, "", collapse = label_sep)
+  if (!is.null(top)) obs$top <- tv
   ns <- length(out$slice_n)
   structure(list(
     obs = obs,
@@ -210,7 +233,7 @@ lineage_ncrp <- function(data,
                   stop = stop, stop_strength = stop_strength, stop_carry = stop_carry, base = base, beta = beta, max_depth = max_depth,
                   label_weight = label_weight, label_beta = label_beta, min_label = min_label, min_mass = min_mass,
                   sweeps = sweeps, split_merge = split_merge, split_far = split_far, anneal = anneal, anneal_temp = anneal_temp,
-                  seed = seed, levels_used = levels_used,
+                  anchored = !is.null(top), seed = seed, levels_used = levels_used,
                   vocabulary = out$V, delta = out$delta)
   ), class = "lineage_ncrp")
 }
