@@ -7,18 +7,30 @@
 \usage{
 \method{summary}{lineage_tune}(object, top = 5, ...)
 
-\method{plot}{lineage_tune}(x, type = c("settings", "criteria"), criterion = 1, ...)
+\method{plot}{lineage_tune}(
+  x,
+  type = c("settings", "criteria", "pairs", "count", "heatmap", "seeds"),
+  criterion = 1,
+  settings = NULL,
+  bins = 5,
+  top = 8,
+  ...
+)
 }
 \arguments{
 \item{object, x}{A \code{lineage_tune} from \code{\link[=lineage_tune]{lineage_tune()}}.}
 
-\item{top}{Number of configurations to list, best \code{score} first.}
+\item{top}{For \code{type = "seeds"}: configurations shown besides the current settings.}
 
 \item{...}{Passed on to \code{\link[graphics:plot.default]{graphics::plot()}}.}
 
-\item{type}{\code{"settings"} or \code{"criteria"}.}
+\item{type}{The view; see the description.}
 
-\item{criterion}{For \code{type = "settings"}: the criterion on the vertical axis (a name or number).}
+\item{criterion}{For \code{type = "settings"} and \code{"heatmap"}: the criterion shown (a name or number).}
+
+\item{settings}{For \code{type = "heatmap"}: the two settings on the axes.}
+
+\item{bins}{For \code{type = "heatmap"}: cells per range from a random search.}
 }
 \value{
 \code{summary()}: an object of class \code{summary.lineage_tune}, a list with \code{top} (the best
@@ -29,9 +41,27 @@ configurations), \code{effects} (one row per setting and criterion: \code{settin
 \code{summary()} lists the best configurations and, for each setting and criterion, how much the criterion
 moves across the setting's range: the spread of its mean between the lowest, middle and highest third of
 the values tried (or between the values, for a setting with a few values), and the rank correlation.
-Settings with a small spread are flat: any value in the range does about as well. \code{plot()} draws each
-setting against a criterion (\code{type = "settings"}), or the first two criteria against each other
-(\code{type = "criteria"}), with the Pareto front joined up.
+Settings with a small spread are flat: any value in the range does about as well.
+}
+\details{
+\code{plot()} draws:
+\itemize{
+\item \code{type = "settings"}: each setting against a criterion.
+\item \code{type = "criteria"}: the first two criteria against each other, with the Pareto front joined up.
+\item \code{type = "pairs"}: every pair of criteria, and the count of lineages, in one grid; where they pull apart.
+\item \code{type = "count"}: each criterion against the number of lineages (or variants) a configuration finds.
+A criterion that rises with the count may be rewarding a fit that cuts the data finer.
+\item \code{type = "heatmap"}: the mean of a criterion over two \code{settings} (by default the first two tuned), for
+interactions the one-setting panels hide. Grid values are their own cells; ranges from a random search
+are cut into \code{bins}, and cells no configuration fell in are left blank (nothing is smoothed). Each cell
+shows its mean and, in brackets, how many configurations it holds. Best suited to a grid search.
+\item \code{type = "seeds"}: each criterion seed by seed for the \code{top} configurations by score and the current
+settings (the bar is the mean, the line the range over seeds): whether the recommendation is clearly
+better or within the noise between seeds.
+}
+
+To see what the recommendation changes in the lineages themselves, refit with \code{\link[=tune_refit]{tune_refit()}} and draw
+both with \code{\link[=plot_compare]{plot_compare()}}.
 }
 \examples{
 sim <- simulate_lineages(weeks = 8, obs_per_week = 30, seed = 1)
@@ -39,4 +69,8 @@ tuned <- lineage_tune(sim$data, sim$info$date, sim$info$label, n = 8)
 summary(tuned)
 plot(tuned)
 plot(tuned, type = "criteria")
+plot(tuned, type = "pairs")
+plot(tuned, type = "count")
+plot(tuned, type = "heatmap", settings = c("carry", "half_life"))
+plot(tuned, type = "seeds")
 }

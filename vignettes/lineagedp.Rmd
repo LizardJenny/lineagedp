@@ -217,6 +217,39 @@ summary(tuned)
 plot(tuned)
 ```
 
+A few more views of the run. `"pairs"` puts every pair of criteria (and the lineage count) in one grid, to show
+where they pull apart. `"count"` puts each criterion against the number of lineages a configuration finds; a
+criterion that rises with the count may be rewarding a finer cut rather than a better one. `"heatmap"` shows the
+mean of a criterion over two settings, for interactions the one-setting panels hide (ranges from a random search
+are cut into bins, and empty cells stay blank). `"seeds"` shows each criterion seed by seed for the best
+configurations, so you can see whether the recommendation is clearly better or within the noise between seeds.
+
+```{r, fig.height = 6}
+plot(tuned, type = "pairs")
+```
+
+```{r, fig.height = 4}
+plot(tuned, type = "count")
+plot(tuned, type = "seeds")
+```
+
+```{r, fig.height = 5}
+plot(tuned, type = "heatmap", settings = c("carry", "half_life"), bins = 3)
+```
+
+`tune_refit()` fits the current and recommended settings on all the data, and `plot_compare()` draws the two
+side by side, or as a cross-table of their lineages: a column with two strong cells is a lineage of the
+recommended fit that the current settings cut in two.
+
+```{r, fig.width = 10, fig.height = 4}
+fits <- tune_refit(tuned, sim$data, sim$info$date, sim$info$label)
+plot_compare(fits)
+```
+
+```{r, fig.height = 5.5}
+plot_compare(fits, "crosstab")
+```
+
 The recommended settings come with the fixed arguments, ready to refit:
 
 ```{r}
@@ -275,6 +308,108 @@ runs <- lineage_seeds(sim$data, sim$info$date, sim$info$label,
                       flux_dates = sim$flux_date,
                       seeds = 1:4)
 round(runs$agreement, 3)
+```
+
+## Summary and plots
+
+`summary()` puts what the fit found in one place: lineages and variants, the events of their history, the
+biggest lineages with their signature items (given the data), the settings and some diagnostics.
+
+```{r}
+summary(fit, data = sim$data, variants = v)
+```
+
+The events come from `lineage_events()`. Merges and splits are what the sampler did, read from the fit. The plain
+Gibbs fit (`split_merge = 0`, the default) never splits a lineage: it opens every new lineage from the base
+measure, with no parent. So a new lineage whose first observations are close to a lineage of the slice before
+(Hellinger distance of the item mixes at most `near`, 0.65 by default) is marked as an `offshoot` of it, an
+inference rather than something the model did, and any other new lineage as a `birth`. The offshoot planted in
+week 10 should come out as an offshoot of its parent, and the lineages born in weeks 6 and 18 as births. The
+small lineage that is cut in two at the flux event shows as a death and a second birth:
+
+```{r}
+ev <- lineage_events(fit, sim$data)
+ev[ev$event != "present", ]
+```
+
+With split-merge on, the sampler records each split it keeps (`fit$splits`), and those come out as `split`
+events, with the lineage it was split from. Fitted on the items alone, the offshoot is opened by such a split:
+
+```{r}
+sm <- lineage_fit(sim$data, sim$info$date,
+                  item_weights = sim$item_weights, part_weights = sim$part_weights,
+                  flux_dates = sim$flux_date, split_merge = 20, split_guard = NULL)
+sm$splits
+```
+
+`plot()` draws eight views of a fit with base graphics, chosen by `type`. `"shares"` (the default) is the share of
+each lineage over time, as lines or stacked:
+
+```{r}
+plot(fit, style = "stacked")
+```
+
+`"timeline"` has one row per lineage, with births, splits (an arrow from the parent), offshoots (a dotted arrow),
+merges, returns and deaths marked. Flux slices are shaded:
+
+```{r, fig.height = 4.5}
+plot(fit, "timeline", data = sim$data)
+```
+
+`"variants"` shows how a lineage's observations are shared between its variants (builds) over time, here for the
+biggest lineage that was split. `"signature"` shows the items that set each of the biggest lineages apart (blue:
+share of the lineage's observations holding the item; grey: share of the others'), or with `variants`, the items
+that set each variant apart from the lineage's other variants. Items and parts weighted below 1 are left out.
+
+```{r}
+plot(fit, "variants", variants = v)
+```
+
+```{r, fig.height = 6}
+plot(fit, "signature", data = sim$data)
+```
+
+`"drift"` follows one lineage's item mix slice by slice, with its Hellinger distance from its first slice and from
+the slice before. Each swapped item shows as a step, and the flux event as a bigger one:
+
+```{r, fig.height = 5}
+plot(fit, "drift", data = sim$data)
+```
+
+`"diagnostics"` shows per-slice counts: observations, lineages (and new ones), the share of the biggest lineage and
+of small lineages, and held-out scores for a fit with `holdout`. `plot_seeds()` draws the agreement between the
+seeds of `lineage_seeds()`.
+
+```{r, fig.height = 5}
+plot(fit, "diagnostics")
+plot_seeds(runs)
+```
+
+`plot_labels()` (or `plot(fit, "labels")`) sets the fitted lineages against the labels of their observations, such
+as community deck names: each cell is the share of a label's observations in a lineage. A column with two strong
+cells is a name the fit cuts in two; a row with several is a lineage that takes in several names. Pass `labels`
+to check against labels the fit didn't see, such as hand labels:
+
+```{r, fig.height = 5.5}
+plot_labels(fit)
+```
+
+`plot_clusters()` (or `plot(fit, "clusters", data = ...)`) maps the observations, one point each, so that
+observations with similar item mixes sit close together, and colours them by lineage. Distances on the map
+approximate Hellinger distances. A long window mixes far-apart dates, so here are the six weeks around the
+offshoot, which sits beside its parent but apart from it:
+
+```{r, fig.height = 5.5}
+plot_clusters(fit, sim$data, slices = 8:13)
+```
+
+The tables behind the plots are functions of their own: `lineage_events()`, `signature_items()`, `item_drift()`,
+`variant_shares()`, `slice_diagnostics()` and `cluster_map()`. With ggplot2 installed, `autoplot()` draws the same views as ggplot
+objects, which can be themed and saved like any other:
+
+```{r, eval = requireNamespace("ggplot2", quietly = TRUE)}
+library(ggplot2)
+autoplot(fit, "timeline", data = sim$data) + ggtitle("Lineages of the simulated half year")
 ```
 
 ## Other domains

@@ -18,7 +18,7 @@ Encoding: UTF-8
 Roxygen: list(markdown = TRUE)
 RoxygenNote: 7.3.1
 LinkingTo: Rcpp
-Imports: Rcpp, parallel
-Suggests: testthat (>= 3.0.0), jsonlite, knitr, rmarkdown, future, future.apply
+Imports: Rcpp, parallel, graphics, grDevices, stats, utils
+Suggests: testthat (>= 3.0.0), jsonlite, knitr, rmarkdown, ggplot2 (>= 3.4.0), future, future.apply
 Config/testthat/edition: 3
 VignetteBuilder: knitr
