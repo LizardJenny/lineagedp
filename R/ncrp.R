@@ -57,6 +57,12 @@
 #' @param anneal,anneal_temp Sweeps of each slice that are annealed (0: none), and the starting temperature:
 #'   the Gibbs conditionals and the split-merge acceptance use the log target divided by a temperature
 #'   falling geometrically from `anneal_temp` to 1, as in [lineage_fit()].
+#' @param emission How a genome's items are scored. `"whole"` (the default): each node holds the whole item mix
+#'   of the genomes that stop at it, smoothed towards its parent's. `"edge"`: per-item edge credit, as in
+#'   hierarchical LDA; each item of a genome is credited to one level of its path (root included), and a node
+#'   holds only the items credited to its own edge, so a child's mix is what it adds to its ancestors'. Split
+#'   and merge moves in this mode are accepted on the collapsed joint as a stochastic search, not exact MCMC.
+#' @param level_alpha Edge mode only: Dirichlet smoothing of each genome's shares over the levels of its path.
 #' @param stop_after A slice stops once no observation has moved for this many sweeps (0: run every sweep).
 #' @param holdout Optional logical, per observation: leave these out and score them by their log
 #'   predictive probability (items and tree only), before (`ahead`) and after (`within`) their slice.
@@ -102,8 +108,12 @@ lineage_ncrp <- function(data,
                          split_far = 0,
                          anneal = 0,
                          anneal_temp = 4,
+                         emission = c("whole", "edge"),
+                         level_alpha = 1,
                          holdout = NULL,
                          seed = 1) {
+  emission <- match.arg(emission)
+  if (!(is.numeric(level_alpha) && length(level_alpha) == 1 && is.finite(level_alpha) && level_alpha > 0)) stop("`level_alpha` must be one positive number", call. = FALSE)
   for (arg in c("carry", "half_life", "slice_days", "gamma", "lambda", "stop_strength", "base", "beta",
                 "label_beta", "min_mass")) {
     v <- get(arg)
@@ -171,7 +181,8 @@ lineage_ncrp <- function(data,
     beta = beta, label_weight = label_weight, label_beta = label_beta, max_depth = as.integer(max_depth),
     min_mass = min_mass, sweeps = as.integer(sweeps), stop_after = as.integer(stop_after),
     split_merge = as.integer(split_merge), sm_scans = as.integer(split_scans), split_far = split_far,
-    anneal = as.integer(anneal), anneal_temp = anneal_temp, seed = seed
+    anneal = as.integer(anneal), anneal_temp = anneal_temp,
+    edge = as.integer(emission == "edge"), level_alpha = level_alpha, seed = seed
   )
 
   # node table; nodes renumbered 1, 2, ... in the order they were opened, root 0; only nodes that ever held
@@ -210,7 +221,7 @@ lineage_ncrp <- function(data,
                   stop = stop, stop_strength = stop_strength, stop_carry = stop_carry, base = base, beta = beta, max_depth = max_depth,
                   label_weight = label_weight, label_beta = label_beta, min_label = min_label, min_mass = min_mass,
                   sweeps = sweeps, split_merge = split_merge, split_far = split_far, anneal = anneal, anneal_temp = anneal_temp,
-                  seed = seed, levels_used = levels_used,
+                  emission = emission, level_alpha = level_alpha, seed = seed, levels_used = levels_used,
                   vocabulary = out$V, delta = out$delta)
   ), class = "lineage_ncrp")
 }

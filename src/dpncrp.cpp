@@ -39,6 +39,7 @@
 #include "common.h"
 
 #include <algorithm>
+#include <numeric>
 #include <unordered_map>
 
 namespace {
@@ -82,6 +83,13 @@ struct Sampler {
   double lam = 1, lb = 0.5, min_mass = 0.05, stop_carry = 1e300;
   double split_far = 0.5;  // share of split-merge pairs drawn towards distant observations
   double temp = 1;         // annealing temperature of the current sweep
+  // Edge credit (emission = "edge"): each node's mix holds only the items credited to the edge from its
+  // parent. An observation on path root = a_0, a_1, ..., a_D credits each of its tokens to one level of the
+  // path (lev), and is the union of what it draws from each level.
+  bool edge = false;
+  double lev_alpha = 1;                 // Dirichlet prior on an observation's level proportions
+  std::vector<std::vector<int>> lev;    // per observation and token: the level it is credited to (-1: unplaced)
+  std::vector<double> levsum;           // total weight credited to each level, over placed observations
   std::vector<int> Ld;  // number of names at each depth (index d, 1-based)
   double bV = 0, lgbV = 0;
 
@@ -181,6 +189,7 @@ struct Sampler {
         Lnew[u] = lpass[u] + ld + std::log(G) - lden + stopnew(U.depth + 1) + lab_pass[u] + lab_new(i, U.depth + 1);
       }
     }
+    if (edge) { edge_lik(i); return; }
     // likelihood
     const double cz = czsum[i], czF = czsumF[i];
     const double lnew_den = lgam(base) - lgam(base + n);
@@ -207,7 +216,7 @@ struct Sampler {
   }
 
   // ---- one candidate's score (stop at v), for split-merge; v may be an empty pinned child (= new) ----------
-  double score_one(int i, int v) {
+  double score_one(int i, int v, bool with_lik = true) {
     const Node& Vn = nodes[v];
     const Obs& o = obs[i];
     const auto& nm = name[i];
@@ -229,6 +238,7 @@ struct Sampler {
     }
     if (mass(Vn) > 0) { double ls, ld; urn(Vn, ls, ld); s += ls; } else s += stopnew(Vn.depth);
     s += lab_deep(i, Vn);
+    if (!with_lik) return s;
     // likelihood at v: tot = f ctok + ntok
     const double b = Vn.pseudo ? beta_f : beta;
     double lik = (Vn.pseudo ? czsumF[i] : czsum[i]) + lgam(Vn.T + b * V) - lgam(Vn.T + b * V + o.total);
@@ -240,6 +250,238 @@ struct Sampler {
       if (T > 0) lik += D1(T + b, o.val[q]) - D1(b, o.val[q]);
     }
     return s + lik;
+  }
+
+
+  // ---- edge credit ------------------------------------------------------------------------------------
+  double tot_of(int u, int t) const {
+    const Node& U = nodes[u];
+    auto it = U.hpos.find(t);
+    return it == U.hpos.end() ? 0.0 : holders[t].tot[it->second];
+  }
+  double bet(int u) const { return nodes[u].pseudo ? beta_f : beta; }
+  double phi(int u, int t) const { const double b = bet(u); return (tot_of(u, t) + b) / (nodes[u].T + b * V); }
+  // A new child's edge predictive: its pseudo-counts are base x u's current edge mix, as in whole mode, so
+  // a child can be opened for observations that u's edge now explains only through its subtree's share.
+  double phi_new(int u, int t) const {
+    const double m = nodes[u].T > 0 ? tot_of(u, t) / nodes[u].T : 0.0;
+    return (pscale * m + beta_f) / (pscale + beta_f * V);
+  }
+  void tok_add(int u, int t, double x) {
+    Node& U = nodes[u];
+    U.ntok[t] += x; U.ntot += x; U.T += x;
+    auto it = U.hpos.find(t);
+    if (it == U.hpos.end()) hold(u, t, x, 0.0); else holders[t].tot[it->second] += x;
+  }
+  std::vector<int> path_to(int v) const {
+    std::vector<int> P;
+    for (int u = v; u >= 0; u = nodes[u].parent) { P.push_back(u); if (u == 0) break; }
+    std::reverse(P.begin(), P.end());
+    return P;  // P[0] = root, P[d] = the node at depth d
+  }
+  // Level weights of observation i (index = level): its credited weight per level, or for an observation
+  // not yet placed, its total spread as the placed observations' levels are.
+  std::vector<double> level_weights(int i) const {
+    std::vector<double> nl(max_depth + 2, 0.0);
+    const Obs& o = obs[i];
+    if (!lev[i].empty() && lev[i][0] >= 0) {
+      for (size_t q = 0; q < o.tok.size(); q++) nl[std::min(lev[i][q], max_depth)] += o.val[q];
+    } else {
+      double tot = 0;
+      for (double x : levsum) tot += x;
+      for (int l = 0; l <= max_depth; l++) nl[l] = tot > 0 ? o.total * levsum[l] / tot : (l == 0 ? o.total : 0.0);
+    }
+    return nl;
+  }
+  // Likelihood of every candidate under edge credit, added to Lstop / Lnew (which hold prior and names).
+  // Each token's probability on a path is the mixture over the path's levels of the level node's edge
+  // mix, weighted by the observation's level proportions (its levels below the candidate's depth are
+  // folded into the deepest level). Computed top down, one running mixture per node.
+  void edge_lik(int i) {
+    const Obs& o = obs[i];
+    const int K = static_cast<int>(o.tok.size());
+    const std::vector<double> nl = level_weights(i);
+    std::vector<double> nge(max_depth + 3, 0.0);
+    for (int d = max_depth; d >= 0; d--) nge[d] = nge[d + 1] + nl[d];
+    const double a = lev_alpha, n = o.total;
+    std::vector<std::vector<double>> M(max_depth + 2, std::vector<double>(K, 0.0));
+    std::vector<std::pair<int, int>> st{{0, 0}};  // (node, depth)
+    while (!st.empty()) {
+      const int u = st.back().first, d = st.back().second;
+      st.pop_back();
+      const Node& U = nodes[u];
+      std::vector<double>& Mu = M[d];
+      const double W = n + (d + 1) * a;
+      double sstop = 0;
+      for (int q = 0; q < K; q++) {
+        const double ph = phi(u, o.tok[q]);
+        const double base_mix = d == 0 ? 0.0 : M[d - 1][q];
+        if (u != 0) sstop += o.val[q] * std::log((base_mix + (nge[d] + a) * ph) / W);
+        Mu[q] = base_mix + (nl[d] + a) * ph;
+      }
+      if (u != 0) Lstop[u] += sstop;
+      if (d < max_depth && Lnew[u] > R_NegInf) {
+        const double W1 = n + (d + 2) * a;
+        double snew = 0;
+        for (int q = 0; q < K; q++) snew += o.val[q] * std::log((Mu[q] + (nge[d + 1] + a) * phi_new(u, o.tok[q])) / W1);
+        Lnew[u] += snew;
+      }
+      for (int q = static_cast<int>(U.kids.size()) - 1; q >= 0; q--) st.push_back({U.kids[q], d + 1});
+    }
+  }
+  // Give a newly placed observation levels on the path to v: each token to a level drawn in proportion
+  // to (placed observations' share of that level) x (the level node's edge mix).
+  void init_levels(int i, int v) {
+    const std::vector<int> P = path_to(v);
+    const int D = static_cast<int>(P.size()) - 1;
+    const Obs& o = obs[i];
+    std::vector<double> nl = level_weights(i);
+    lev[i].assign(o.tok.size(), 0);
+    std::vector<double> lp(D + 1);
+    for (size_t q = 0; q < o.tok.size(); q++) {
+      for (int l = 0; l <= D; l++) lp[l] = std::log((l == D ? std::accumulate(nl.begin() + D, nl.end(), 0.0) : nl[l]) + lev_alpha) + std::log(phi(P[l], o.tok[q]));
+      lev[i][q] = sample_log(lp, D + 1, rng);
+    }
+  }
+  // One Gibbs pass over observation i's token levels (i is added).
+  void level_step(int i) {
+    const std::vector<int> P = path_to(at[i]);
+    const int D = static_cast<int>(P.size()) - 1;
+    const Obs& o = obs[i];
+    std::vector<double> nl(D + 1, 0.0);
+    for (size_t q = 0; q < o.tok.size(); q++) nl[lev[i][q]] += o.val[q];
+    std::vector<double> lp(D + 1);
+    for (size_t q = 0; q < o.tok.size(); q++) {
+      const int t = o.tok[q]; const double x = o.val[q]; const int l0 = lev[i][q];
+      tok_add(P[l0], t, -x); nl[l0] -= x; levsum[l0] -= x;
+      for (int l = 0; l <= D; l++) lp[l] = std::log(nl[l] + lev_alpha) + std::log(phi(P[l], t));
+      const int l1 = sample_log(lp, D + 1, rng);
+      lev[i][q] = l1; tok_add(P[l1], t, x); nl[l1] += x; levsum[l1] += x;
+    }
+  }
+  void add_edge_tokens(int i, int v, double sign) {
+    const std::vector<int> P = path_to(v);
+    const int D = static_cast<int>(P.size()) - 1;
+    const Obs& o = obs[i];
+    for (size_t q = 0; q < o.tok.size(); q++) {
+      if (sign > 0 && lev[i][q] > D) lev[i][q] = D;
+      const int l = lev[i][q];
+      tok_add(P[l], o.tok[q], sign * o.val[q]);
+      levsum[l] += sign * o.val[q];
+    }
+  }
+  // Exact collapsed log joint of observation i placed at v with its current levels, given everything
+  // already added (tree prior and names, its level proportions, and each token's sequential predictive
+  // at its level node); adds i as it goes.
+  double add_scored(int i, int v) {
+    double s = score_one(i, v, false);
+    const std::vector<int> P = path_to(v);
+    const int D = static_cast<int>(P.size()) - 1;
+    const Obs& o = obs[i];
+    std::vector<double> nl(D + 1, 0.0);
+    for (size_t q = 0; q < o.tok.size(); q++) { if (lev[i][q] > D) lev[i][q] = D; nl[lev[i][q]] += o.val[q]; }
+    s += lgam((D + 1) * lev_alpha) - lgam(o.total + (D + 1) * lev_alpha);
+    for (int l = 0; l <= D; l++) s += lgam(nl[l] + lev_alpha) - lgam(lev_alpha);
+    add_tree(i, v, 1.0);
+    for (size_t q = 0; q < o.tok.size(); q++) {
+      const int u = P[lev[i][q]]; const double x = o.val[q];
+      const double T = tot_of(u, o.tok[q]);
+      const double b = bet(u);
+      s += D1(T + b, x) - D1(nodes[u].T + b * V, x);
+      tok_add(u, o.tok[q], x); levsum[lev[i][q]] += x;
+    }
+    return s;
+  }
+  double joint_edge(const std::vector<int>& S, const std::vector<int>& z, const std::vector<std::vector<int>>& L) {
+    double s = 0;
+    for (size_t k = 0; k < S.size(); k++) { lev[S[k]] = L[k]; s += add_scored(S[k], z[k]); }
+    for (size_t k = 0; k < S.size(); k++) add(S[k], z[k], -1.0);
+    return s;
+  }
+
+  // Split down / merge up under edge credit. The same pair draw as split_merge(); the partition is launched
+  // from the anchors' distinguishing items and refined by restricted scans on the mixture score. A split
+  // credits to the new child the items at the parent's level that most of the moved observations have and
+  // few of the others do; a merge folds the child's level back into the parent's. Accepted on the exact
+  // collapsed joint (a stochastic search: the level relabelling is not reversed exactly).
+  void split_merge_edge(const std::vector<int>& sl, int scans) {
+    const int n = static_cast<int>(sl.size());
+    if (n < 2) return;
+    const int i = sl[static_cast<int>(rng() * n)];
+    if (at[i] <= 0) return;
+    std::vector<int> pool;
+    for (int k : sl) {
+      if (k == i || at[k] <= 0) continue;
+      const Node& K = nodes[at[k]];
+      if (at[k] == at[i] || (K.parent == at[i] && K.fresh && K.kids.empty())) pool.push_back(k);
+    }
+    if (pool.empty()) return;
+    const int j = pool[static_cast<int>(rng() * pool.size())];
+    const int u = at[i], w = at[j];
+    const bool split = (u == w) && nodes[u].depth < max_depth;
+    const bool merge = !split && nodes[w].parent == u && nodes[w].fresh && nodes[w].kids.empty();
+    if (!split && !merge) return;
+    sm_tried[split ? 0 : 1]++;
+    std::vector<int> S;
+    for (int k : sl) if (at[k] == u || at[k] == w) S.push_back(k);
+    std::vector<int> z0(S.size());
+    std::vector<std::vector<int>> L0(S.size());
+    for (size_t k = 0; k < S.size(); k++) { z0[k] = at[S[k]]; L0[k] = lev[S[k]]; }
+    const int du = nodes[u].depth;
+
+    nodes[u].sm_pin++;
+    if (merge) nodes[w].sm_pin++;
+    for (int k : S) add(k, at[k], -1.0);
+    const int c = split ? new_child(u) : w;
+    nodes[c].sm_pin++;
+    dfs();
+
+    std::vector<int> z1(S.size());
+    std::vector<std::vector<int>> L1(S.size());
+    if (split) {
+      // launch from the anchors' distinguishing items, then restricted scans on the mixture score
+      std::unordered_map<int, int> side;
+      for (int t : obs[j].tok) side[t] = 1;
+      for (int t : obs[i].tok) { auto it = side.find(t); if (it == side.end()) side[t] = -1; else it->second = 0; }
+      for (size_t k = 0; k < S.size(); k++) {
+        if (S[k] == i) { z1[k] = u; continue; }
+        if (S[k] == j) { z1[k] = c; continue; }
+        int sc = 0;
+        for (int t : obs[S[k]].tok) { auto it = side.find(t); if (it != side.end()) sc += it->second; }
+        z1[k] = sc > 0 ? c : sc < 0 ? u : (rng() < 0.5 ? u : c);
+      }
+      // credit to c the parent-level items enriched among the moved observations
+      std::unordered_map<int, double> fin, fout; double nin = 0, nout = 0;
+      for (size_t k = 0; k < S.size(); k++) {
+        auto& f = z1[k] == c ? fin : fout; (z1[k] == c ? nin : nout) += 1;
+        for (int t : obs[S[k]].tok) f[t] += 1;
+      }
+      for (size_t k = 0; k < S.size(); k++) {
+        L1[k] = L0[k];
+        if (z1[k] != c) continue;
+        const Obs& o = obs[S[k]];
+        for (size_t q = 0; q < o.tok.size(); q++) {
+          if (L1[k][q] < du) continue;
+          const int t = o.tok[q];
+          const double a = fin[t] / std::max(1.0, nin), b = nout > 0 ? fout[t] / nout : 0.0;
+          L1[k][q] = (a >= 0.5 && a - b >= 0.4) ? du + 1 : du;
+        }
+      }
+      (void)scans;
+    } else {
+      for (size_t k = 0; k < S.size(); k++) {
+        z1[k] = u; L1[k] = L0[k];
+        for (auto& l : L1[k]) if (l > du) l = du;
+      }
+    }
+    const double l1 = joint_edge(S, z1, L1), l0 = joint_edge(S, z0, L0);
+    const bool accept = std::log(rng()) < (l1 - l0) / temp;
+    for (size_t k = 0; k < S.size(); k++) { lev[S[k]] = accept ? L1[k] : L0[k]; add(S[k], accept ? z1[k] : z0[k], 1.0); }
+    nodes[u].sm_pin--; nodes[c].sm_pin--;
+    if (merge) nodes[w].sm_pin--;
+    if (accept) sm_taken[split ? 0 : 1]++;
+    if (nodes[c].fresh && nodes[c].s_n < 0.5 && nodes[c].kids.empty()) kill(c);
+    dfs();
   }
 
   // ---- tree edits ----------------------------------------------------------------------------------
@@ -256,7 +498,15 @@ struct Sampler {
     nodes.push_back(c);
     nodes[u].kids.push_back(id);
     Node& C = nodes[id];
-    if (u != 0) {
+    if (edge) {
+      // pseudo-counts base * (u's current edge mix)
+      const Node& U = nodes[u];
+      if (U.T > 0) for (const auto& kv : U.hpos) {
+        const double m = holders[kv.first].tot[kv.second] / U.T;
+        if (m > 0) { C.ctok[kv.first] = pscale * m; hold(id, kv.first, pscale * m, m); }
+      }
+      C.ctot = pscale; C.T = pscale; C.pseudo = true;
+    } else if (u != 0) {
       // pseudo-counts base * (u's carried mix); its carried mix is then u's
       const Node& U = nodes[u];
       for (const auto& kv : U.hpos) {
@@ -279,10 +529,9 @@ struct Sampler {
   }
 
   void add(int i, int v, double sign) {
-    at[i] = sign > 0 ? v : -1;
+    add_tree(i, v, sign);
+    if (edge) { add_edge_tokens(i, v, sign); return; }
     Node& Vn = nodes[v];
-    Vn.s_n += sign;
-    for (int u = Vn.parent; u != 0; u = nodes[u].parent) nodes[u].p_n += sign;
     const Obs& o = obs[i];
     for (size_t q = 0; q < o.tok.size(); q++) {
       const int t = o.tok[q];
@@ -293,6 +542,13 @@ struct Sampler {
       else holders[t].tot[it->second] += x;
     }
     Vn.ntot += sign * o.total; Vn.T += sign * o.total;
+  }
+  // the tree counts and names of observation i at v (no items)
+  void add_tree(int i, int v, double sign) {
+    at[i] = sign > 0 ? v : -1;
+    Node& Vn = nodes[v];
+    Vn.s_n += sign;
+    for (int u = Vn.parent; u != 0; u = nodes[u].parent) nodes[u].p_n += sign;
     const auto& nm = name[i];
     for (int d = 1; d <= static_cast<int>(nm.size()); d++) {
       if (nm[d - 1] < 0) continue;
@@ -340,7 +596,7 @@ struct Sampler {
   // ---- slice boundaries ------------------------------------------------------------------------------
   void carry_in(bool first) {
     for (auto& H : holders) { H.node.clear(); H.tot.clear(); H.cmix.clear(); }
-    for (size_t u = 1; u < nodes.size(); u++) {
+    for (size_t u = edge ? 0 : 1; u < nodes.size(); u++) {
       Node& U = nodes[u];
       if (!U.alive) continue;
       U.fresh = false;
@@ -356,9 +612,10 @@ struct Sampler {
   }
 
   void carry_out(double delta) {
-    for (size_t u = 1; u < nodes.size(); u++) {
+    for (size_t u = edge ? 0 : 1; u < nodes.size(); u++) {
       Node& U = nodes[u];
       if (!U.alive) continue;
+      if (edge && U.pseudo) { U.ctok.clear(); U.ctot = 0; }  // edge: a new child carries only what was credited to it
       for (const auto& kv : U.ntok) U.ctok[kv.first] += kv.second;
       for (auto it = U.ctok.begin(); it != U.ctok.end();) {
         it->second *= delta;
@@ -537,7 +794,7 @@ List dp_ncrp_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVector r
                  double tight, double gamma, double lambda, double nu, double stop_strength, double base,
                  double stop_carry, double beta, double label_weight, double label_beta, int max_depth, double min_mass,
                  int sweeps, int stop_after, int split_merge, int sm_scans, double split_far, int anneal,
-                 double anneal_temp, double seed) {
+                 double anneal_temp, int edge, double level_alpha, double seed) {
   Sampler S(static_cast<uint32_t>(seed));
   int V = 0;
   S.obs = tokenise(row_obs, row_key, row_x, n, V);
@@ -558,6 +815,10 @@ List dp_ncrp_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVector r
     S.czsum[i] = s; S.czsumF[i] = sf;
   }
   S.holders.resize(V);
+  S.edge = edge != 0; S.lev_alpha = level_alpha;
+  S.lev.assign(n, std::vector<int>());
+  for (int i = 0; i < n; i++) S.lev[i].assign(S.obs[i].tok.size(), -1);
+  S.levsum.assign(max_depth + 2, 0.0);
   S.nodes.emplace_back();  // root
   S.nodes[0].fresh = false;
 
@@ -578,7 +839,12 @@ List dp_ncrp_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVector r
     S.temp = 1;
     for (int i : held_slice[t]) ahead[i] = S.logsum_all(i);
     const auto& sl = by_slice[t];
-    for (int i : sl) { int v = S.draw(i); S.add(i, v, 1.0); }
+    for (int i : sl) {
+      int v = S.draw(i);
+      if (S.edge) S.init_levels(i, v);
+      S.add(i, v, 1.0);
+      if (S.edge) S.level_step(i);
+    }
     int quiet = 0;
     for (int sw = 0; sw < sweeps; sw++) {
       // annealing: the first `anneal` sweeps run at a temperature falling geometrically from anneal_temp to 1
@@ -589,9 +855,10 @@ List dp_ncrp_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVector r
         S.remove(i);
         const int v = S.draw(i);
         S.add(i, v, 1.0);
+        if (S.edge) S.level_step(i);
         if (v != old) moved++;
       }
-      for (int m = 0; m < split_merge; m++) S.split_merge(sl, sm_scans);
+      for (int m = 0; m < split_merge; m++) { if (S.edge) S.split_merge_edge(sl, sm_scans); else S.split_merge(sl, sm_scans); }
       if (moved == 0 && sw >= anneal) { if (++quiet >= stop_after && stop_after > 0) break; } else quiet = 0;
     }
     S.temp = 1;
