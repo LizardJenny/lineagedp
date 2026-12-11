@@ -34,6 +34,10 @@ of runs that count them together. Each consensus node is split by average-linkag
 least half the runs put their observations together. Groups under \code{min_size} stay with the node. A node with a single group left is not
 split. Each group is then split again, one level deeper, until no node splits or the runs' deepest level is
 reached. Children are numbered biggest first.
+
+Observations with the same node in every run are clustered as one item weighted by their number, which
+gives the same average linkage with far less memory. Ties are broken in a fixed order (observations and
+runs sorted), so the consensus does not depend on the order the trees or their observations come in.
 }
 
 \examples{

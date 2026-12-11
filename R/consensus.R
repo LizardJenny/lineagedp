@@ -14,6 +14,10 @@
 #' split. Each group is then split again, one level deeper, until no node splits or the runs' deepest level is
 #' reached. Children are numbered biggest first.
 #'
+#' Observations with the same node in every run are clustered as one item weighted by their number, which
+#' gives the same average linkage with far less memory. Ties are broken in a fixed order (observations and
+#' runs sorted), so the consensus does not depend on the order the trees or their observations come in.
+#'
 #' @param trees A list of two or more `lineage_tree`s from [lineage_tree()], grown on the same fit (for
 #'   example with `seed = 1:20`).
 #' @param cut Share of runs (averaged over pairs, by average linkage) that must put two groups together for the
