@@ -11,6 +11,16 @@
   default space `tune_space("tree")`.
 * `lineage_variants(method = "temporal")` looks up each lineage's data rows once instead of matching over
   all rows per lineage; results are unchanged.
+* New `lineage_ncrp()`: a temporal nested CRP. Lineages form a tree of unknown depth, not one level. Every
+  node carries its item mix from slice to slice, as a lineage does in `lineage_fit()`. An observation can stop
+  at an inner node. A new child starts from its parent's carried mix (`base`). Names can be paths, such as
+  Pango lineages, MeSH tree numbers or patent classes, with one name term per level. Optional split-down and
+  merge-up moves are available (`split_merge`). The sampler is a new C++ file, `src/dpncrp.cpp`.
+  `dptemporal.cpp` is untouched, so `lineage_fit()` fits are bit for bit unchanged. Helpers:
+  - `ncrp_cut()` cuts the tree at a depth;
+  - `parse_paths()` splits dotted names, with an alias table such as the Pango alias key;
+  - `simulate_tree()` simulates data with a known tree.
+
 * New `lineage_baseline()`: three baselines fitted with the package's own sampler, so they can be compared
   with `lineage_fit()` and tuned the same way. `"rcrp"` is the plain recurrent CRP (the decayed carried
   counts as the prior, no fixed carry: the JavaScript's `rho = 1, tight = 0`, now ported to the C++

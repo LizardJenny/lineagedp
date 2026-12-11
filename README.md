@@ -155,6 +155,21 @@ settings were chosen with that pass). You can also pass it variants from `lineag
 Pass both functions the same weights as the fit. Their results match the paper's JavaScript exactly for
 the same seed.
 
+## Trees of lineages
+
+`lineage_ncrp()` lets the data decide how deep the lineages go: a lineage can have sublineages, and those
+their own, as in a virus's named lineages (BA.2 > BA.2.12 > BA.2.12.1). Each node of the tree is a lineage
+as above, with a carried item mix and a half-life. A new sublineage starts from its parent's mix, so it pays
+only for the items it adds. Names can be paths, with one name term per level.
+
+```r
+sim <- simulate_tree(weeks = 30)
+tree <- lineage_ncrp(sim$data, setNames(sim$info$date, sim$info$obs), split_merge = 10)
+tree                                  # nodes by depth
+head(tree$obs)                        # each observation's node and path ("2.6.14")
+top <- ncrp_cut(tree, 1)              # the partition at depth 1, as a flat fit
+```
+
 ## Choosing settings
 
 The settings below are arguments of `lineage_fit()`, then of `lineage_variants()` and `promote_variants()`.
