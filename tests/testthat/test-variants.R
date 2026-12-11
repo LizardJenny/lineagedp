@@ -199,3 +199,31 @@ test_that("bad input is refused", {
   expect_error(lineage_variants(data.frame(obs = "1", lineage = 1L), data.frame(obs = 1, item = "x", count = 1),
                                 method = "other"), "should be one of")
 })
+
+test_that("flex weights favour items that vary within a lineage and keep the lineage's total", {
+  # 4 observations: a core item in all, a flex item in half, a rare item in one.
+  data <- data.frame(obs = rep(1:4, each = 3),
+                     item = rep(c("core", "flex", "rare"), 4),
+                     count = c(4, 2, 1, 4, 2, 0, 4, 0, 0, 4, 0, 0))
+  token <- paste("", data$item, sep = "\r")
+  x <- data$count
+  w <- lineagedp:::flex_weights(x, token, data$obs, data$count, list(1:4), flex = 1)
+  expect_equal(sum(w), sum(x))
+  expect_true(all(w[data$item == "core"] == 0))
+  per <- w / ifelse(x > 0, x, NA)
+  expect_gt(per[data$item == "flex"][1], per[data$item == "rare"][1])
+  expect_identical(lineagedp:::flex_weights(x, token, data$obs, data$count, list(1:4), flex = 0) * 1, x * 1)
+})
+
+test_that("flex = 0 is the default pass, and flex is checked", {
+  sim <- simulate_lineages(weeks = 8, obs_per_week = 30, seed = 2)
+  fit <- lineage_fit(sim$data, sim$info$date, sim$info$label, item_weights = sim$item_weights,
+                     part_weights = sim$part_weights)
+  a <- lineage_variants(fit, sim$data, sim$item_weights, sim$part_weights, min_n = 20)
+  b <- lineage_variants(fit, sim$data, sim$item_weights, sim$part_weights, min_n = 20, flex = 0)
+  expect_identical(a$obs, b$obs)
+  f <- lineage_variants(fit, sim$data, sim$item_weights, sim$part_weights, min_n = 20, flex = 1)
+  expect_identical(f$params$flex, 1)
+  expect_equal(nrow(f$obs), nrow(a$obs))
+  expect_error(lineage_variants(fit, sim$data, flex = 2), "flex")
+})

@@ -27,6 +27,7 @@ lineage_variants(
   init = 4,
   sweeps = 30,
   min_size = 5,
+  flex = 0,
   seed = 1,
   cores = 1
 )
@@ -72,6 +73,10 @@ sweeps in a row (0 runs all \code{sweeps}).}
 
 \item{min_size}{Variants with fewer observations are folded into the biggest.}
 
+\item{flex}{From 0 to 1: how far each lineage's items are reweighted by how much they vary within it,
+so its core counts less and its flex slots more (see Per-lineage item weights). 0, the default,
+turns it off.}
+
 \item{seed}{Seed for the sampler. The temporal method restarts it for each lineage; the pooled method
 uses one stream across lineages, biggest first.}
 
@@ -112,6 +117,20 @@ drifting lineage into eras. \code{\link[=promote_variants]{promote_variants()}} 
 
 Either way the counts are tempered: every weighted copy counts \code{evidence}, because copies in one
 observation are not independent draws, and counting them in full splits lineages too readily.
+}
+
+\section{Per-lineage item weights}{
+
+With \code{flex > 0}, each lineage's items are weighted by how well they could tell its variants apart,
+learned from the lineage itself (no labels). An item held by nearly every observation of the lineage
+(its core) or by almost none says little about which variant an observation belongs to; an item held
+by some observations and not others (a flex slot) says the most. For an item held by a share \code{p} of
+the lineage's observations, the weight is \code{(1 - flex) + flex * H(p)}, where \code{H(p)} is the binary
+entropy in bits (1 at \code{p = 0.5}, 0 at \code{p = 0} or 1). Items are counted per part, so a card in the
+main deck and the same card in the sideboard are weighted apart. The weights then are scaled so the
+lineage's total weighted count is unchanged, so \code{evidence} keeps its meaning: the core counts less and
+the flex slots count more. The shares pool the lineage over time and count observations holding an
+item, not copies. \code{flex = 0} (the default) leaves the weights as they are.
 }
 
 \examples{

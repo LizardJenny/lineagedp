@@ -1,5 +1,11 @@
 # lineagedp (development version)
 
+* `lineage_variants(flex = )` learns per-lineage item weights for the variants pass, with no labels. An item
+  held by a share p of a lineage's observations is weighted `(1 - flex) + flex * H(p)` (binary entropy), then
+  rescaled so the lineage's total is unchanged: its core counts less and its flex slots more. `flex = 0`, the
+  default, is the pass as before. On MTGO Standard (cards only), `flex = 1` gave the same build scores in every
+  seed (Goldfish-name build proxy 0.63, Landfall Mono-Green / Selesnya split 0.69; before 0.54-0.63 and 0.44-0.69),
+  but lower agreement between seeds (0.90 against 0.96).
 * New `tree_consensus()`: combines `lineage_tree()` runs grown with different seeds on the same fit into one
   tree. Inside each lineage it cuts top-down on the co-association of observations across runs (average
   linkage, `cut = 0.5`). With `gate = TRUE` (the default when `data` is given), each consensus child must also pass

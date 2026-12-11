@@ -23,6 +23,18 @@
 #' Either way the counts are tempered: every weighted copy counts `evidence`, because copies in one
 #' observation are not independent draws, and counting them in full splits lineages too readily.
 #'
+#' @section Per-lineage item weights:
+#' With `flex > 0`, each lineage's items are weighted by how well they could tell its variants apart,
+#' learned from the lineage itself (no labels). An item held by nearly every observation of the lineage
+#' (its core) or by almost none says little about which variant an observation belongs to; an item held
+#' by some observations and not others (a flex slot) says the most. For an item held by a share `p` of
+#' the lineage's observations, the weight is `(1 - flex) + flex * H(p)`, where `H(p)` is the binary
+#' entropy in bits (1 at `p = 0.5`, 0 at `p = 0` or 1). Items are counted per part, so a card in the
+#' main deck and the same card in the sideboard are weighted apart. The weights then are scaled so the
+#' lineage's total weighted count is unchanged, so `evidence` keeps its meaning: the core counts less and
+#' the flex slots count more. The shares pool the lineage over time and count observations holding an
+#' item, not copies. `flex = 0` (the default) leaves the weights as they are.
+#'
 #' @param fit A `lineage_fit`, or a data frame with columns `obs` and `lineage`.
 #' @param data The data the fit was made from, as for [lineage_fit()].
 #' @param item_weights,part_weights As for [lineage_fit()]; use the same weights as the fit.
@@ -45,6 +57,9 @@
 #' @param init Pooled only: number of variants the sampler starts from (fewer in small lineages).
 #' @param sweeps Gibbs sweeps (per slice for the temporal method, per lineage for the pooled one).
 #' @param min_size Variants with fewer observations are folded into the biggest.
+#' @param flex From 0 to 1: how far each lineage's items are reweighted by how much they vary within it,
+#'   so its core counts less and its flex slots more (see Per-lineage item weights). 0, the default,
+#'   turns it off.
 #' @param seed Seed for the sampler. The temporal method restarts it for each lineage; the pooled method
 #'   uses one stream across lineages, biggest first.
 #' @param cores Temporal only: lineages fitted at once, in forked processes (Unix only; elsewhere one at a
@@ -97,6 +112,7 @@ lineage_variants <- function(fit,
                              init = 4,
                              sweeps = 30,
                              min_size = 5,
+                             flex = 0,
                              seed = 1,
                              cores = 1) {
   method <- match.arg(method)
@@ -122,6 +138,9 @@ lineage_variants <- function(fit,
   if (!(is.numeric(split_near) && length(split_near) == 1 && split_near >= 0 && split_near <= 1)) {
     stop("`split_near` must be a number from 0 to 1", call. = FALSE)
   }
+  if (!(is.numeric(flex) && length(flex) == 1 && is.finite(flex) && flex >= 0 && flex <= 1)) {
+    stop("`flex` must be a number from 0 to 1", call. = FALSE)
+  }
   if (!(is.numeric(seed) && length(seed) == 1 && is.finite(seed) &&
         seed >= 0 && seed < 2^32 && seed == floor(seed))) {
     stop("`seed` must be a whole number from 0 to 2^32 - 1", call. = FALSE)
@@ -146,6 +165,7 @@ lineage_variants <- function(fit,
   x <- row_weights(data, item_weights, part_weights) * evidence
   token <- paste(row_parts(data), as.character(data$item), sep = "\r")
   row_obs <- match(as.character(data$obs), ids)
+  if (flex > 0) x <- flex_weights(x, token, row_obs, as.numeric(data$count), groups, flex)
 
   if (temporal) {
     days <- variant_days(fit, date, ids)
@@ -203,7 +223,7 @@ lineage_variants <- function(fit,
   } else {
     list(init = init)
   })
-  params <- c(params, list(sweeps = sweeps, min_size = min_size, seed = seed, split = big))
+  params <- c(params, list(sweeps = sweeps, min_size = min_size, flex = flex, seed = seed, split = big))
 
   structure(list(obs = obs_table, variants = counts, params = params), class = "lineage_variants")
 }
@@ -260,6 +280,33 @@ temporal_variants <- function(members, obs_rows, token, x, days, alpha, carry, b
   if (length(keep) == 0) return(list(members))
   for (g in found[lengths(found) < min_size]) keep[[1]] <- c(keep[[1]], g)
   keep[order(-lengths(keep))]
+}
+
+# Per-lineage item weights (see the Per-lineage item weights section): within each lineage in `groups`,
+# multiply each row's weighted count by (1 - flex) + flex * H(p), p the share of the lineage's observations
+# holding the row's token, then rescale so the lineage's total is unchanged. Rows of other observations
+# are left alone.
+flex_weights <- function(x, token, row_obs, count, groups, flex) {
+  lineage_of <- integer(max(c(0L, row_obs), na.rm = TRUE))
+  for (g in seq_along(groups)) lineage_of[groups[[g]]] <- g
+  row_lineage <- lineage_of[row_obs]
+  for (g in seq_along(groups)) {
+    rows <- which(row_lineage == g & x > 0)
+    if (length(rows) == 0) next
+    held <- rows[count[rows] > 0]
+    # Observations holding each token, once each.
+    pairs <- unique(data.frame(t = token[held], o = row_obs[held], stringsAsFactors = FALSE))
+    p <- table(pairs$t) / length(groups[[g]])
+    q <- pmin(pmax(as.numeric(p[token[rows]]), 0), 1)
+    q[is.na(q)] <- 0
+    h <- ifelse(q <= 0 | q >= 1, 0, -(q * log2(q) + (1 - q) * log2(1 - q)))
+    m <- (1 - flex) + flex * h
+    total <- sum(x[rows])
+    new <- sum(x[rows] * m)
+    if (new <= 0) next
+    x[rows] <- x[rows] * m * (total / new)
+  }
+  x
 }
 
 # The data rows of each observation (indices 1..n), each in data order.
