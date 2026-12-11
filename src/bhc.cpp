@@ -595,6 +595,9 @@ int bhc_random(Engine& e, Engine& es, const std::vector<int>& ids, std::vector<N
   });
   std::vector<int> left, right;
   for (size_t q = 0; q < ids.size(); q++) (go_left[q] ? left : right).push_back(ids[q]);
+  // the sample's copies of every leaf are not needed below: free them before recursing
+  std::vector<Node>().swap(tn);
+  std::vector<Stat>().swap(ts);
   if (left.empty() || right.empty()) return bhc_exact(e, ids, nodes, stats, log_alpha, false);
   const int a = bhc_random(e, es, left, nodes, stats, log_alpha, m, rng, depth + 1);
   const int b = bhc_random(e, es, right, nodes, stats, log_alpha, m, rng, depth + 1);
