@@ -35,7 +35,8 @@ lineage_tree(
   min_size = 5,
   seed = 1,
   cores = 1,
-  holdout = NULL
+  holdout = NULL,
+  hybrid = NULL
 )
 }
 \arguments{
@@ -99,6 +100,9 @@ time). Each lineage is fitted alone with the same seed, so the answer does not d
 \item{holdout}{Optional logical vector, laid out like \code{date}: observations to leave out of growing the
 tree. Each is then placed in the tree and scored (\code{heldout} in the value), which is how
 \code{\link[=lineage_tune]{lineage_tune()}} compares trees without ground truth. They keep the lineage \code{fit} gives them.}
+
+\item{hybrid}{\code{NULL} (the default, off) or a posterior from 0 to 1: an observation whose best child's
+posterior is below it stays with the node (see the section on lists between branches).}
 }
 \value{
 An object of class \code{lineage_tree}, a list with:
@@ -112,7 +116,8 @@ Held-out observations are placed as described under \code{heldout}.}
 shedding offshoots: \code{"small"}, \code{"no_split"}, \code{"gate"}, \code{"max_rounds"} or \code{"max_depth"}), \code{own}
 (observations that end in the node itself) and a list column \code{signature}: the node's signature items
 against the rest of its parent (\code{item}, \code{share}, \code{share_other}; empty for lineages and with
-\code{gate = FALSE}).}
+\code{gate = FALSE}). With \code{hybrid} set, also \code{core} (\code{TRUE} for a node's core child, which has the
+status its parent's last round gave and is not split again).}
 \item{\code{heldout}}{With \code{holdout}, one row per held-out observation: \code{obs}, \code{node} (where it was placed)
 and \code{score}. An observation starts at its lineage and moves down to the child whose item mix (the
 child and all below it) predicts it best, while that beats the mix of the observations that stay
@@ -160,6 +165,25 @@ stop rule is applied to that regrouped offshoot. An observation claimed by two o
 whose signature items it holds the larger share of. This is how Pango assigns a genome to a sublineage,
 by its defining mutations. With \code{regroup = FALSE} the rule is applied to the sampler's branches as they
 are. With \code{gate = FALSE} every branch but the biggest becomes an offshoot, which over-splits dense data.
+}
+
+\section{Lists between branches (\code{hybrid})}{
+
+By default a node that sheds offshoots keeps the observations no offshoot claimed as its own, so the
+node's own observations are one more branch (often its main build). Some observations mix two branches
+(a hybrid list that plays cards of both builds) and are forced into one of them. With \code{hybrid} set to a
+number, the node's own observations become an explicit child too (its \emph{core}, numbered with the
+offshoots, biggest first), and each observation of the node is then given a posterior over the node's
+children. Each child is modelled as independent copy features ("holds 1+ copies of item x in part p",
+"2+ copies", ... up to 4), each with the child's Jeffreys-smoothed share and weighted by the item's and
+part's weights, so a card a list lacks counts against a child that mostly plays it. The likelihood is
+leave-one-out for the observation's own child and tempered by \code{evidence}, as in the sampler; the prior
+is the child's size. An observation
+whose best child has a posterior below \code{hybrid} stays with the node itself, before the children are
+grown further. So with \code{hybrid} on, an observation that ends in an inner node is one that does not clearly
+belong to any of its children. A child left with fewer than \code{min_size} observations gives them back to the
+node; if fewer than two children would be left, no observation moves. \code{hybrid = 0} makes the core child
+explicit but moves nothing. Tune \code{hybrid} blind, with \code{\link[=lineage_tune]{lineage_tune()}} (held-out score and stability).
 }
 
 \examples{

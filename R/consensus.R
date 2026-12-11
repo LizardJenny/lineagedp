@@ -4,6 +4,11 @@
 #' even though the lineage level (which comes from the fit) never moves. `tree_consensus()` combines many runs
 #' on the same fit into one tree.
 #'
+#' @section Lists between branches:
+#' With `hybrid = TRUE` (the default for trees grown with `hybrid` set), an observation that ends at a
+#' node's depth or above in at least `cut` of the runs stays with the consensus node and takes no part in
+#' clustering it.
+#'
 #' @section How the consensus is cut:
 #' Inside each lineage, the tree is cut from the top down. At depth `d`, two observations are counted together
 #' in a run when they share their depth-`d` node there. An observation that ends in an inner node shares that
@@ -23,6 +28,12 @@
 #' @param cut Share of runs (averaged over pairs, by average linkage) that must put two groups together for the
 #'   consensus to keep them together.
 #' @param min_size Smallest consensus child. By default, the trees' own `min_size`.
+#' @param hybrid Keep observations that most runs leave at a node with that node. With trees grown with
+#'   [lineage_tree()]'s `hybrid` option, an observation that ends in an inner node is one that does not
+#'   clearly belong to any child, so it should not form a consensus child of its own. With `hybrid = TRUE`,
+#'   an observation stays with a consensus node when, in at least `cut` of the runs, it ends at that node's
+#'   depth or above; only the others are clustered. By default `TRUE` when every tree was grown with
+#'   `hybrid` set, otherwise `FALSE` (observations ending in an inner node are clustered like the rest).
 #'
 #' @return A `tree_consensus`: a list with `obs` (a data frame with `obs`, `lineage`, `depth` and `path`,
 #'   laid out like a tree's `obs`), `runs` (the number of trees) and `params`. [tree_cut()] cuts it at any depth.
@@ -37,7 +48,8 @@
 #' @export
 tree_consensus <- function(trees,
                            cut = 0.5,
-                           min_size = NULL) {
+                           min_size = NULL,
+                           hybrid = NULL) {
   if (!(is.list(trees) && length(trees) >= 2 && all(vapply(trees, inherits, TRUE, "lineage_tree")))) {
     stop("`trees` must be a list of two or more lineage_tree objects", call. = FALSE)
   }
@@ -52,6 +64,8 @@ tree_consensus <- function(trees,
   }
   p1 <- trees[[1]]$params
   if (is.null(min_size)) min_size <- p1$min_size
+  if (is.null(hybrid)) hybrid <- all(vapply(trees, function(tr) !is.null(tr$params$hybrid), TRUE))
+  if (!(is.logical(hybrid) && length(hybrid) == 1 && !is.na(hybrid))) stop("`hybrid` must be TRUE or FALSE", call. = FALSE)
   if (!(is.numeric(cut) && length(cut) == 1 && cut > 0 && cut < 1)) stop("`cut` must be a number between 0 and 1", call. = FALSE)
   if (!(is.numeric(min_size) && length(min_size) == 1 && min_size >= 1)) stop("`min_size` must be one number, 1 or more", call. = FALSE)
 
@@ -74,6 +88,11 @@ tree_consensus <- function(trees,
 
   path <- ifelse(is.na(lineage), NA_character_, as.character(lineage))
   split_node <- function(rows, node, d) {
+    if (hybrid && length(rows) > 0) {
+      # Observations that end at this node or above in at least `cut` of the runs stay with it.
+      ends_here <- matrix(lengths(parts[rows, , drop = FALSE]) < d, nrow = length(rows))
+      rows <- rows[rowMeans(ends_here) < cut]
+    }
     if (length(rows) < 2 * min_size || d > max_level) return(invisible())
     lab <- at_depth(rows, d)
     # Observations with the same node in every run (the same pattern) have the same co-association with
@@ -117,7 +136,7 @@ tree_consensus <- function(trees,
   obs_table <- data.frame(obs = ids, lineage = lineage, depth = depth, path = path, stringsAsFactors = FALSE)
   obs_table <- obs_table[match(shown, ids), , drop = FALSE]
   rownames(obs_table) <- NULL
-  params <- list(cut = cut, min_size = min_size)
+  params <- list(cut = cut, min_size = min_size, hybrid = hybrid)
   structure(list(obs = obs_table, runs = length(trees), params = params), class = "tree_consensus")
 }
 

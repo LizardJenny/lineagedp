@@ -36,7 +36,26 @@
 #' by its defining mutations. With `regroup = FALSE` the rule is applied to the sampler's branches as they
 #' are. With `gate = FALSE` every branch but the biggest becomes an offshoot, which over-splits dense data.
 #'
+#' @section Lists between branches (`hybrid`):
+#' By default a node that sheds offshoots keeps the observations no offshoot claimed as its own, so the
+#' node's own observations are one more branch (often its main build). Some observations mix two branches
+#' (a hybrid list that plays cards of both builds) and are forced into one of them. With `hybrid` set to a
+#' number, the node's own observations become an explicit child too (its *core*, numbered with the
+#' offshoots, biggest first), and each observation of the node is then given a posterior over the node's
+#' children. Each child is modelled as independent copy features ("holds 1+ copies of item x in part p",
+#' "2+ copies", ... up to 4), each with the child's Jeffreys-smoothed share and weighted by the item's and
+#' part's weights, so a card a list lacks counts against a child that mostly plays it. The likelihood is
+#' leave-one-out for the observation's own child and tempered by `evidence`, as in the sampler; the prior
+#' is the child's size. An observation
+#' whose best child has a posterior below `hybrid` stays with the node itself, before the children are
+#' grown further. So with `hybrid` on, an observation that ends in an inner node is one that does not clearly
+#' belong to any of its children. A child left with fewer than `min_size` observations gives them back to the
+#' node; if fewer than two children would be left, no observation moves. `hybrid = 0` makes the core child
+#' explicit but moves nothing. Tune `hybrid` blind, with [lineage_tune()] (held-out score and stability).
+#'
 #' @inheritParams lineage_variants
+#' @param hybrid `NULL` (the default, off) or a posterior from 0 to 1: an observation whose best child's
+#'   posterior is below it stays with the node (see the section on lists between branches).
 #' @param max_depth Deepest level to split to: depth 0 is the lineage, depth 1 its first split (the
 #'   variants of [lineage_variants()]), and so on.
 #' @param gate Apply the stop rule (see the section above).
@@ -61,7 +80,8 @@
 #'     shedding offshoots: `"small"`, `"no_split"`, `"gate"`, `"max_rounds"` or `"max_depth"`), `own`
 #'     (observations that end in the node itself) and a list column `signature`: the node's signature items
 #'     against the rest of its parent (`item`, `share`, `share_other`; empty for lineages and with
-#'     `gate = FALSE`).}
+#'     `gate = FALSE`). With `hybrid` set, also `core` (`TRUE` for a node's core child, which has the
+#'     status its parent's last round gave and is not split again).}
 #'   \item{`heldout`}{With `holdout`, one row per held-out observation: `obs`, `node` (where it was placed)
 #'     and `score`. An observation starts at its lineage and moves down to the child whose item mix (the
 #'     child and all below it) predicts it best, while that beats the mix of the observations that stay
@@ -110,7 +130,8 @@ lineage_tree <- function(fit,
                          min_size = 5,
                          seed = 1,
                          cores = 1,
-                         holdout = NULL) {
+                         holdout = NULL,
+                         hybrid = NULL) {
   lin <- lineage_table(fit)
   stopifnot(is.data.frame(data), all(c("obs", "item", "count") %in% names(data)))
   for (arg in c("alpha", "carry", "evidence", "slice_days", "half_life", "beta", "min_mass")) {
@@ -132,6 +153,9 @@ lineage_tree <- function(fit,
     }
   }
   if (!(is.logical(gate) && length(gate) == 1 && !is.na(gate))) stop("`gate` must be TRUE or FALSE", call. = FALSE)
+  if (!is.null(hybrid) && !(is.numeric(hybrid) && length(hybrid) == 1 && !is.na(hybrid) && hybrid >= 0 && hybrid <= 1)) {
+    stop("`hybrid` must be NULL or a number from 0 to 1", call. = FALSE)
+  }
   if (!(is.numeric(cores) && length(cores) == 1 && is.finite(cores) && cores >= 1 && cores == floor(cores))) {
     stop("`cores` must be a whole number, 1 or more", call. = FALSE)
   }
@@ -184,6 +208,62 @@ lineage_tree <- function(fit,
   }
   no_items <- data.frame(item = character(), share = numeric(), share_other = numeric(),
                          stringsAsFactors = FALSE)
+
+  # For `hybrid`: each observation's copy features, once each. A row with `count` copies of an item holds
+  # features "1+ copies", "2+ copies", ... up to 4 (a playset; more copies count as 4), each weighted by the
+  # item's and part's weights, so both cards played and copy counts are evidence.
+  if (!is.null(hybrid)) {
+    w_one <- lookup_weight(part, part_weights) * lookup_weight(item, item_weights)
+    n_copies <- pmin(4L, as.integer(floor(as.numeric(data$count))))
+    has <- n_copies > 0
+    feat_row <- rep(which(has), n_copies[has])
+    feat_level <- sequence(n_copies[has])
+    feat_key <- paste(token[feat_row], feat_level, sep = "\r")
+    feat_names <- unique(feat_key)
+    feat_id <- match(feat_key, feat_names)
+    feat_w <- numeric(length(feat_names))
+    feat_w[feat_id] <- w_one[feat_row]
+    obs_feat <- lapply(split(feat_id, factor(row_obs[feat_row], levels = seq_along(ids))), unique)
+  }
+  # Posterior of each observation over a node's children (`kids`, a list of member indices). Each child is a
+  # product of independent Bernoulli features with Jeffreys-smoothed shares (leave-one-out for the child the
+  # observation is in), so a feature an observation lacks counts against a child that mostly holds it. The
+  # log-likelihood is tempered by `evidence`, as in the sampler, and the prior is the child's size. Returns
+  # the observations that stay with the node (best child's posterior under `hybrid`) and the children
+  # without them.
+  hybrid_split <- function(kids) {
+    members <- unlist(kids, use.names = FALSE)
+    kid_of <- rep(seq_along(kids), lengths(kids))
+    f <- obs_feat[members]
+    vocab <- sort(unique(unlist(f, use.names = FALSE)))
+    X <- matrix(0, length(members), length(vocab))
+    X[cbind(rep(seq_along(members), lengths(f)), match(unlist(f, use.names = FALSE), vocab))] <- 1
+    v <- feat_w[vocab]
+    ll <- matrix(0, length(members), length(kids))
+    for (k in seq_along(kids)) {
+      mine <- kid_of == k
+      n_k <- sum(mine)
+      held_k <- colSums(X[mine, , drop = FALSE])
+      # Observations of other children: shares from all of child k.
+      p <- (held_k + 0.5) / (n_k + 1)
+      ll[!mine, k] <- X[!mine, , drop = FALSE] %*% (v * log(p)) + (1 - X[!mine, , drop = FALSE]) %*% (v * log(1 - p))
+      # Observations of child k: leave each one out (a feature it holds counts once less).
+      p_held <- (held_k - 0.5) / n_k
+      p_not <- (held_k + 0.5) / n_k
+      l_held <- log(pmax(p_held, 1e-12))
+      l_not <- log(pmax(1 - p_not, 1e-12))  # only where the observation lacks the feature, so held_k < n_k
+      ll[mine, k] <- X[mine, , drop = FALSE] %*% (v * l_held) + (1 - X[mine, , drop = FALSE]) %*% (v * l_not)
+      ll[, k] <- evidence * ll[, k] + log(n_k - mine)
+    }
+    ll <- ll - apply(ll, 1, max)
+    post <- exp(ll) / rowSums(exp(ll))
+    stay <- apply(post, 1, max) < hybrid
+    kept <- lapply(seq_along(kids), function(k) members[kid_of == k & !stay])
+    small <- lengths(kept) < min_size
+    if (sum(!small) < 2) return(list(kids = kids, stay = integer(), moved = FALSE))
+    stay_members <- sort(c(members[stay], unlist(kept[small], use.names = FALSE)))
+    list(kids = kept, stay = stay_members, small = small, moved = TRUE)
+  }
 
   # The stop rule on one node's branches (biggest first). Returns the offshoots and their signature items,
   # and what is left of the node (`own`), or NULL when no branch passes.
@@ -269,6 +349,7 @@ lineage_tree <- function(fit,
                       path = as.character(roots), n = lengths(node_members), children = 0L,
                       status = NA_character_, stringsAsFactors = FALSE)
   node_sig <- rep(list(no_items), length(roots))
+  node_core <- rep(FALSE, length(roots))
 
   # One node: split what is left of it again and again, each round taking off the branches that pass the
   # stop rule as offshoots, until a round finds none. What is left stays with the node itself.
@@ -313,20 +394,39 @@ lineage_tree <- function(fit,
       nodes$status[parent] <- got$status
       node_members[[parent]] <- got$own
       if (length(got$offshoots) == 0) next
-      # Offshoots numbered biggest first.
-      ord <- order(-lengths(got$offshoots))
-      kids <- got$offshoots[ord]
+      kids <- got$offshoots
+      kid_sig <- got$signature
+      is_core <- rep(FALSE, length(kids))
+      if (!is.null(hybrid)) {
+        # The node's own observations become its core child; observations between children stay with it.
+        kids <- c(list(got$own), kids)
+        kid_sig <- c(list(no_items), kid_sig)
+        is_core <- c(TRUE, is_core)
+        hs <- hybrid_split(kids)
+        node_members[[parent]] <- hs$stay
+        if (hs$moved) {
+          kids <- hs$kids[!hs$small]
+          kid_sig <- kid_sig[!hs$small]
+          is_core <- is_core[!hs$small]
+        }
+      }
+      # Children numbered biggest first.
+      ord <- order(-lengths(kids))
+      kids <- kids[ord]
       first <- nrow(nodes) + 1L
       new <- data.frame(node = first + seq_along(kids) - 1L, parent = parent,
                         lineage = nodes$lineage[parent], depth = nodes$depth[parent] + 1L,
                         path = paste(nodes$path[parent], seq_along(kids), sep = "."),
                         n = lengths(kids), children = 0L, status = NA_character_,
                         stringsAsFactors = FALSE)
+      if (!is.null(hybrid)) new$status[is_core[ord]] <- got$status
       nodes <- rbind(nodes, new)
       node_members <- c(node_members, kids)
-      node_sig <- c(node_sig, got$signature[ord])
+      node_sig <- c(node_sig, kid_sig[ord])
+      node_core <- c(node_core, is_core[ord])
       nodes$children[parent] <- length(kids)
-      frontier <- c(frontier, new$node)
+      # A core child is what the node's own rounds could not split further: it is not grown again.
+      frontier <- c(frontier, new$node[!is_core[ord]])
     }
   }
 
@@ -345,13 +445,14 @@ lineage_tree <- function(fit,
   obs_table <- data.frame(obs = ids, lineage = lineage, node = home, depth = nodes$depth[home],
                           path = nodes$path[home], held_out = is_held, stringsAsFactors = FALSE)
   nodes$signature <- node_sig
+  if (!is.null(hybrid)) nodes$core <- node_core
 
   params <- list(item_weights = item_weights, part_weights = part_weights, max_depth = max_depth,
                  min_n = min_n, gate = gate, signature = signature, hi = hi, lo = lo,
                  regroup = regroup, regroup_share = regroup_share, max_rounds = max_rounds, alpha = alpha, carry = carry, evidence = evidence, base = base, split_merge = split_merge,
                  split_near = split_near, split_scans = split_scans, stop_after = stop_after,
                  slice_days = slice_days, half_life = half_life, beta = beta, min_mass = min_mass,
-                 sweeps = sweeps, min_size = min_size, seed = seed)
+                 sweeps = sweeps, min_size = min_size, seed = seed, hybrid = hybrid)
   structure(list(obs = obs_table, nodes = nodes, heldout = heldout_table, params = params), class = "lineage_tree")
 }
 

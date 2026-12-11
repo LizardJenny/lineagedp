@@ -1,5 +1,14 @@
 # lineagedp (development version)
 
+* `lineage_tree()` gains `hybrid` (default `NULL`, off). With a number from 0 to 1, a node that sheds
+  offshoots turns its own observations into an explicit core child, and an observation whose best child has a
+  posterior under `hybrid` stays with the node itself: a list that mixes two builds sits at the deck level
+  instead of being forced into one build. The posterior is a leave-one-out Bernoulli model of copy features
+  (1+ to 4+ copies of each card in each part, weighted by item and part weights), tempered by `evidence`,
+  with the child's size as prior. Results at the default are unchanged.
+* `tree_consensus()` gains `hybrid` (by default `TRUE` when every tree was grown with `hybrid` set): an
+  observation that ends at a node or above in at least `cut` of the runs stays with the consensus node and is
+  not clustered into a child of its own.
 * `tree_consensus()` clusters distinct path patterns (observations with the same node in every run) rather
   than observations, weighting each by its count, and builds the distances in C++ without a full matrix. On
   a 12,000-observation lineage with 20 runs, peak memory fell from 6.0 GB to 0.9-1.6 GB and time from

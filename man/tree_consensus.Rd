@@ -4,7 +4,7 @@
 \alias{tree_consensus}
 \title{Consensus of lineage trees grown with different seeds}
 \usage{
-tree_consensus(trees, cut = 0.5, min_size = NULL)
+tree_consensus(trees, cut = 0.5, min_size = NULL, hybrid = NULL)
 }
 \arguments{
 \item{trees}{A list of two or more \code{lineage_tree}s from \code{\link[=lineage_tree]{lineage_tree()}}, grown on the same fit (for
@@ -14,6 +14,13 @@ example with \code{seed = 1:20}).}
 consensus to keep them together.}
 
 \item{min_size}{Smallest consensus child. By default, the trees' own \code{min_size}.}
+
+\item{hybrid}{Keep observations that most runs leave at a node with that node. With trees grown with
+\code{\link[=lineage_tree]{lineage_tree()}}'s \code{hybrid} option, an observation that ends in an inner node is one that does not
+clearly belong to any child, so it should not form a consensus child of its own. With \code{hybrid = TRUE},
+an observation stays with a consensus node when, in at least \code{cut} of the runs, it ends at that node's
+depth or above; only the others are clustered. By default \code{TRUE} when every tree was grown with
+\code{hybrid} set, otherwise \code{FALSE} (observations ending in an inner node are clustered like the rest).}
 }
 \value{
 A \code{tree_consensus}: a list with \code{obs} (a data frame with \code{obs}, \code{lineage}, \code{depth} and \code{path},
@@ -24,6 +31,13 @@ One \code{\link[=lineage_tree]{lineage_tree()}} run is noisy below the lineage: 
 even though the lineage level (which comes from the fit) never moves. \code{tree_consensus()} combines many runs
 on the same fit into one tree.
 }
+\section{Lists between branches}{
+
+With \code{hybrid = TRUE} (the default for trees grown with \code{hybrid} set), an observation that ends at a
+node's depth or above in at least \code{cut} of the runs stays with the consensus node and takes no part in
+clustering it.
+}
+
 \section{How the consensus is cut}{
 
 Inside each lineage, the tree is cut from the top down. At depth \code{d}, two observations are counted together
