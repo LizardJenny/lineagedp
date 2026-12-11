@@ -35,6 +35,12 @@
 // this slice's observations. If both stop at u, propose a new child c of u holding j and a restricted Gibbs
 // share of u's other observations of the slice ("split down"). If j stops at a child c of u opened this
 // slice, with no children of its own, and i stops at u, propose folding c into u ("merge up").
+//
+// Anchored top level (top given). An observation with a top-level group walks from the root straight to
+// that group's depth-1 node: the root step is fixed, and only the levels below are sampled. A group's node
+// opens in the first slice that has its observations and stays open while later slices still have some.
+// Observations without a group walk from the root as usual. Split-merge never acts at the root, so it
+// never moves an observation between groups.
 
 #include "common.h"
 
@@ -61,6 +67,7 @@ struct Node {
   std::unordered_map<long long, double> clab, nlab;  // (depth, name) -> count, carried and this slice
   std::unordered_map<int, double> clabT, nlabT;      // depth -> total
   int sm_pin = 0;  // held open during a split-merge move
+  bool anchor = false;  // the depth-1 node of an anchored top-level group
 };
 
 struct Holders {
@@ -88,6 +95,9 @@ struct Sampler {
   std::vector<Obs> obs;
   std::vector<std::vector<int>> name;  // per observation: name id at depth 1..g (index d-1), -1 if rare
   std::vector<int> at;                 // node of each observation (-1: none)
+  std::vector<int> top;                // anchored top-level group of each observation (-1: free)
+  std::vector<int> anchor_of;          // group -> its depth-1 node (-1: not open)
+  std::vector<int> group_last;         // group -> last slice with its observations
   std::vector<double> czsum;           // sum over tokens of lgam(beta + x) - lgam(beta)
   std::vector<double> czsumF;          // the same with beta_f, a fresh node's smoothing
   double beta_f = 0, pscale = 0;       // fresh node: smoothing base*beta/(carry+beta V); pseudo-counts base*carry/(carry+beta V) * mix
@@ -161,6 +171,7 @@ struct Sampler {
     const auto& nm = name[i];
     const int g = static_cast<int>(nm.size());
     const double n = o.total;
+    const int A = top.empty() || top[i] < 0 ? -1 : anchor_of[top[i]];
     // prior and names, top down
     lpass[0] = 0;
     for (int u : order) {
@@ -179,6 +190,10 @@ struct Sampler {
           lab_pass[c] = lab_pass[u] + (dc <= g && nm[dc - 1] >= 0 ? lab_term(nodes[c], dc, nm[dc - 1]) : 0.0);
         }
         Lnew[u] = lpass[u] + ld + std::log(G) - lden + stopnew(U.depth + 1) + lab_pass[u] + lab_new(i, U.depth + 1);
+        if (u == 0 && A >= 0) {  // anchored: the root step is fixed to the group's node
+          for (int c : U.kids) lpass[c] = c == A ? 0.0 : R_NegInf;
+          Lnew[0] = R_NegInf;
+        }
       }
     }
     // likelihood
@@ -307,7 +322,7 @@ struct Sampler {
     const int v = at[i];
     add(i, v, -1.0);
     Node& Vn = nodes[v];
-    if (Vn.fresh && Vn.s_n < 0.5 && Vn.kids.empty() && !Vn.sm_pin) { kill(v); dfs(); }
+    if (Vn.fresh && Vn.s_n < 0.5 && Vn.kids.empty() && !Vn.sm_pin && !Vn.anchor) { kill(v); dfs(); }
   }
 
   int draw(int i) {
@@ -376,9 +391,31 @@ struct Sampler {
     for (int u : order) {
       if (u == 0) continue;
       Node& U = nodes[u];
-      if (U.alive && U.s_c + U.p_c < min_mass) close_subtree(u);
+      if (!U.alive || U.s_c + U.p_c >= min_mass) continue;
+      if (U.anchor && anchor_open(u)) continue;  // its group still has observations to come
+      close_subtree(u);
     }
     dfs();
+  }
+  bool anchor_open(int u) const {
+    for (size_t g = 0; g < anchor_of.size(); g++) if (anchor_of[g] == u) return group_last[g] > slice;
+    return false;
+  }
+  // open the depth-1 node of every group with observations in this slice
+  void open_anchors(const std::vector<int>& sl, const std::vector<int>& held) {
+    if (top.empty()) return;
+    bool any = false;
+    for (const auto* v : {&sl, &held}) for (int i : *v) {
+      const int g = top[i];
+      if (g < 0) continue;
+      const int a = anchor_of[g];
+      if (a >= 0 && nodes[a].alive) continue;
+      const int c = new_child(0);
+      nodes[c].anchor = true;
+      anchor_of[g] = c;
+      any = true;
+    }
+    if (any) dfs();
   }
   void close_subtree(int u) {
     std::vector<int> st{u};
@@ -389,6 +426,7 @@ struct Sampler {
     for (int x : all) {
       Node& X = nodes[x];
       X.alive = false; X.died = slice + 1;
+      if (X.anchor) for (auto& a : anchor_of) if (a == x) a = -1;
       std::unordered_map<int, double>().swap(X.ctok); std::unordered_map<int, double>().swap(X.ntok);
       std::unordered_map<int, int>().swap(X.hpos);
       std::unordered_map<long long, double>().swap(X.clab); std::unordered_map<long long, double>().swap(X.nlab);
@@ -532,7 +570,7 @@ struct Sampler {
 
 // [[Rcpp::export]]
 List dp_ncrp_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVector row_x, int n,
-                 IntegerVector name_ptr, IntegerVector name_idx, IntegerVector Ld_in,
+                 IntegerVector name_ptr, IntegerVector name_idx, IntegerVector Ld_in, IntegerVector top_in,
                  NumericVector day, LogicalVector held_in, double t0, double slice_days, double half_life,
                  double tight, double gamma, double lambda, double nu, double stop_strength, double base,
                  double stop_carry, double beta, double label_weight, double label_beta, int max_depth, double min_mass,
@@ -567,6 +605,13 @@ List dp_ncrp_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVector r
   for (int i = 0; i < n; i++) { sl_of[i] = static_cast<int>(std::floor((day[i] - t0) / slice_days)); n_slices = std::max(n_slices, sl_of[i] + 1); }
   std::vector<std::vector<int>> by_slice(n_slices), held_slice(n_slices);
   for (int i = 0; i < n; i++) (any_held && held_in[i] ? held_slice : by_slice)[sl_of[i]].push_back(i);
+  if (top_in.size() == n) {
+    S.top.assign(top_in.begin(), top_in.end());
+    int G = 0;
+    for (int g : S.top) G = std::max(G, g + 1);
+    S.anchor_of.assign(G, -1); S.group_last.assign(G, -1);
+    for (int i = 0; i < n; i++) if (S.top[i] >= 0) S.group_last[S.top[i]] = std::max(S.group_last[S.top[i]], sl_of[i]);
+  }
   const double delta = std::pow(0.5, slice_days / half_life);
   NumericVector ahead(n, NA_REAL), within(n, NA_REAL);
   IntegerVector z(n, -1), slice_n(n_slices), slice_nodes(n_slices);
@@ -575,6 +620,7 @@ List dp_ncrp_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVector r
   for (int t = 0; t < n_slices; t++) {
     S.slice = t;
     S.carry_in(t == 0);
+    S.open_anchors(by_slice[t], held_slice[t]);
     S.temp = 1;
     for (int i : held_slice[t]) ahead[i] = S.logsum_all(i);
     const auto& sl = by_slice[t];
