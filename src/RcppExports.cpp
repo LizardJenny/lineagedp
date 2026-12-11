@@ -10,6 +10,17 @@ Rcpp::Rostream<true>&  Rcpp::Rcout = Rcpp::Rcpp_cout_get();
 Rcpp::Rostream<false>& Rcpp::Rcerr = Rcpp::Rcpp_cerr_get();
 #endif
 
+// consensus_dist_cpp
+NumericVector consensus_dist_cpp(IntegerMatrix codes);
+RcppExport SEXP _lineagedp_consensus_dist_cpp(SEXP codesSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< IntegerMatrix >::type codes(codesSEXP);
+    rcpp_result_gen = Rcpp::wrap(consensus_dist_cpp(codes));
+    return rcpp_result_gen;
+END_RCPP
+}
 // dp_ncrp_cpp
 List dp_ncrp_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVector row_x, int n, IntegerVector name_ptr, IntegerVector name_idx, IntegerVector Ld_in, IntegerVector top_in, NumericVector day, LogicalVector held_in, double t0, double slice_days, double half_life, double tight, double gamma, double lambda, double nu, double stop_strength, double base, double stop_carry, double beta, double label_weight, double label_beta, int max_depth, double min_mass, int sweeps, int stop_after, int split_merge, int sm_scans, double seed);
 RcppExport SEXP _lineagedp_dp_ncrp_cpp(SEXP row_obsSEXP, SEXP row_keySEXP, SEXP row_xSEXP, SEXP nSEXP, SEXP name_ptrSEXP, SEXP name_idxSEXP, SEXP Ld_inSEXP, SEXP top_inSEXP, SEXP daySEXP, SEXP held_inSEXP, SEXP t0SEXP, SEXP slice_daysSEXP, SEXP half_lifeSEXP, SEXP tightSEXP, SEXP gammaSEXP, SEXP lambdaSEXP, SEXP nuSEXP, SEXP stop_strengthSEXP, SEXP baseSEXP, SEXP stop_carrySEXP, SEXP betaSEXP, SEXP label_weightSEXP, SEXP label_betaSEXP, SEXP max_depthSEXP, SEXP min_massSEXP, SEXP sweepsSEXP, SEXP stop_afterSEXP, SEXP split_mergeSEXP, SEXP sm_scansSEXP, SEXP seedSEXP) {
@@ -133,6 +144,7 @@ END_RCPP
 }
 
 static const R_CallMethodDef CallEntries[] = {
+    {"_lineagedp_consensus_dist_cpp", (DL_FUNC) &_lineagedp_consensus_dist_cpp, 1},
     {"_lineagedp_dp_ncrp_cpp", (DL_FUNC) &_lineagedp_dp_ncrp_cpp, 30},
     {"_lineagedp_dp_temporal_cpp", (DL_FUNC) &_lineagedp_dp_temporal_cpp, 50},
     {"_lineagedp_split_variants_cpp", (DL_FUNC) &_lineagedp_split_variants_cpp, 11},

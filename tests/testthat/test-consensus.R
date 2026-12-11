@@ -66,3 +66,25 @@ test_that("tree_consensus() checks its arguments", {
   other$obs$lineage[1] <- 2L
   expect_error(tree_consensus(list(tree, other)), "same fit")
 })
+
+test_that("tree_consensus() does not depend on the order of observations or of runs", {
+  set.seed(4)
+  n <- 300
+  ids <- sprintf("o%03d", seq_len(n))
+  lineage <- sample(2, n, TRUE)
+  truth <- paste(lineage, sample(1:3, n, TRUE), sample(1:2, n, TRUE), sep = ".")
+  trees <- lapply(1:5, function(r) {
+    p <- truth
+    flip <- runif(n) < 0.25
+    p[flip] <- paste(lineage[flip], sample(1:3, sum(flip), TRUE), sep = ".")
+    structure(list(obs = data.frame(obs = ids, lineage = lineage, path = p, stringsAsFactors = FALSE),
+                   params = list(min_size = 5)), class = "lineage_tree")
+  })
+  a <- tree_consensus(trees)
+  shuffled <- rev(trees)
+  shuffled[[1]]$obs <- shuffled[[1]]$obs[sample(n), ]
+  b <- tree_consensus(shuffled)
+  expect_identical(b$obs$path[match(a$obs$obs, b$obs$obs)], a$obs$path)
+  expect_identical(b$obs$obs, shuffled[[1]]$obs$obs)  # laid out in the first tree's order
+  expect_gt(length(unique(a$obs$path)), 2)
+})
