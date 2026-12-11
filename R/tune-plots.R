@@ -208,7 +208,7 @@ tune_plot_count <- function(x, ...) {
   on.exit(graphics::par(old))
   for (k in seq_along(crit)) {
     graphics::plot(count, r[[crit[k]]], col = m$col, pch = m$pch, cex = m$cex,
-                   xlab = paste(if (x$model == "fit") "Lineages" else "Variants", "of 5 or more"),
+                   xlab = paste(switch(x$model, variants = "Variants", tree = "Nodes", "Lineages"), "of 5 or more"),
                    ylab = crit[k], main = crit[k], cex.main = 0.9, ...)
     if (k == 1) tune_legend()
   }

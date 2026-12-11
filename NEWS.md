@@ -1,5 +1,16 @@
 # lineagedp (development version)
 
+* New `lineage_tree()`: grows a tree of unknown depth inside each lineage by running the temporal variants
+  pass recursively. Each node sheds *offshoots* round after round; what is left stays with the node, so an
+  observation can end in an inner node (as a B.1 genome keeps the Pango name B.1). A stop rule keeps an
+  offshoot only if it has `signature` items held by at least `hi` of it and at most `lo` of the rest of its
+  node; with `regroup = TRUE` each offshoot is first rebuilt from its candidate items, since the sampler's
+  branches are seldom pure. `gate = FALSE` keeps every split. `tree_cut()` gives the groups at one depth.
+  `holdout` leaves observations out of growing the tree, then places each by item mix and scores it (the
+  `heldout` table). `lineage_tune(model = "tree")` tunes trees on `"heldout"` and `"stability"`, with the
+  default space `tune_space("tree")`.
+* `lineage_variants(method = "temporal")` looks up each lineage's data rows once instead of matching over
+  all rows per lineage; results are unchanged.
 * New `lineage_ncrp()`: a temporal nested CRP. Lineages form a tree of unknown depth, not one level. Every
   node carries its item mix from slice to slice, as a lineage does in `lineage_fit()`. An observation can stop
   at an inner node. A new child starts from its parent's carried mix (`base`). Names can be paths, such as
