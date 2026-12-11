@@ -82,3 +82,22 @@ test_that("lineage_tree() checks its arguments", {
   expect_error(lineage_tree(s$fit, s$data, gate = NA), "`gate`")
   expect_error(lineage_tree(s$fit, s$data, alpha = 0), "`alpha`")
 })
+
+test_that("held-out observations are placed and scored, and lineage_tune() tunes trees", {
+  s <- nested_truth()
+  held <- stats::setNames(seq_len(nrow(s$fit)) %% 5 == 0, s$fit$obs)
+  tree <- lineage_tree(s$fit, s$data, evidence = 1, holdout = held)
+  expect_equal(nrow(tree$heldout), sum(held))
+  expect_true(all(is.finite(tree$heldout$score)))
+  expect_equal(sum(tree$nodes$own), sum(!held))
+  # Held-out genomes land in their true group, and the tree predicts them better than the lineage alone.
+  expect_gt(adjusted_rand(s$truth[held], tree$obs$path[held]), 0.85)
+  flat <- lineage_tree(s$fit, s$data, evidence = 1, holdout = held, max_depth = 0)
+  expect_gt(mean(tree$heldout$score), mean(flat$heldout$score))
+
+  space <- list(evidence = c(0.35, 1), signature = c(1, 2))
+  tune <- lineage_tune(s$data, model = "tree", fit = s$fit, space = space, search = "grid", seeds = 1:2)
+  expect_s3_class(tune, "lineage_tune")
+  expect_true(all(c("heldout", "stability", "nodes") %in% names(tune$results)))
+  expect_equal(tune$recommended$evidence, 1)
+})

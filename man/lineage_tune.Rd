@@ -9,7 +9,7 @@ lineage_tune(
   date = NULL,
   label = NULL,
   ...,
-  model = c("fit", "variants", "baseline"),
+  model = c("fit", "variants", "baseline", "tree"),
   fit = NULL,
   space = NULL,
   search = c("random", "grid"),
@@ -38,11 +38,15 @@ variants, \code{date} can be left out when \code{fit} is a \code{lineage_fit}, a
 value given here is the one configuration 0 uses.}
 
 \item{model}{\code{"fit"} to tune \code{\link[=lineage_fit]{lineage_fit()}}, \code{"variants"} to tune \code{\link[=lineage_variants]{lineage_variants()}} inside the
-lineages of \code{fit}, or \code{"baseline"} to tune \code{\link[=lineage_baseline]{lineage_baseline()}}; give its \code{method} in \code{...} (see the
-Baselines section).}
+lineages of \code{fit}, \code{"tree"} to tune \code{\link[=lineage_tree]{lineage_tree()}} inside them, or \code{"baseline"} to tune
+\code{\link[=lineage_baseline]{lineage_baseline()}}; give its \code{method} in \code{...} (see the Baselines section). For trees the default
+criteria are \code{"heldout"} (the held-out observations are placed in the tree and scored, see
+\code{\link[=lineage_tree]{lineage_tree()}}; their lineage comes from \code{fit}) and \code{"stability"} (agreement of the trees' paths
+within each lineage, as for variants); the count column is \code{nodes}, the nodes below the lineages
+with 5 or more observations.}
 
-\item{fit}{For \code{model = "variants"}: the \code{lineage_fit} (or data frame with \code{obs} and \code{lineage}) whose
-lineages are split.}
+\item{fit}{For \code{model = "variants"} or \code{"tree"}: the \code{lineage_fit} (or data frame with \code{obs} and
+\code{lineage}) whose lineages are split.}
 
 \item{space}{The settings to tune: a named list of value vectors and \code{\link[=tune_range]{tune_range()}}s. \code{NULL} uses
 \code{\link[=tune_space]{tune_space()}}.}

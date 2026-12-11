@@ -94,10 +94,14 @@
 #'   `part_weights`, `flux_dates` or `sweeps`). A setting given here and also in `space` is tuned, and the
 #'   value given here is the one configuration 0 uses.
 #' @param model `"fit"` to tune [lineage_fit()], `"variants"` to tune [lineage_variants()] inside the
-#'   lineages of `fit`, or `"baseline"` to tune [lineage_baseline()]; give its `method` in `...` (see the
-#'   Baselines section).
-#' @param fit For `model = "variants"`: the `lineage_fit` (or data frame with `obs` and `lineage`) whose
-#'   lineages are split.
+#'   lineages of `fit`, `"tree"` to tune [lineage_tree()] inside them, or `"baseline"` to tune
+#'   [lineage_baseline()]; give its `method` in `...` (see the Baselines section). For trees the default
+#'   criteria are `"heldout"` (the held-out observations are placed in the tree and scored, see
+#'   [lineage_tree()]; their lineage comes from `fit`) and `"stability"` (agreement of the trees' paths
+#'   within each lineage, as for variants); the count column is `nodes`, the nodes below the lineages
+#'   with 5 or more observations.
+#' @param fit For `model = "variants"` or `"tree"`: the `lineage_fit` (or data frame with `obs` and
+#'   `lineage`) whose lineages are split.
 #' @param space The settings to tune: a named list of value vectors and [tune_range()]s. `NULL` uses
 #'   [tune_space()].
 #' @param search `"random"` or `"grid"`; see the Search section.
@@ -161,7 +165,7 @@ lineage_tune <- function(data,
                          date = NULL,
                          label = NULL,
                          ...,
-                         model = c("fit", "variants", "baseline"),
+                         model = c("fit", "variants", "baseline", "tree"),
                          fit = NULL,
                          space = NULL,
                          search = c("random", "grid"),
@@ -209,14 +213,15 @@ lineage_tune <- function(data,
     }
     fixed$method <- method
   }
-  if (model != "variants") {
+  split_model <- model %in% c("variants", "tree")
+  if (!split_model) {
     target <- if (model == "fit") lineage_fit else lineage_baseline
     if (is.null(date)) stop("`date` is needed to fit lineages", call. = FALSE)
     dates <- stats::setNames(as.Date(per_obs(date, ids, "date")), ids)
     labs <- if (is.null(label)) NULL else stats::setNames(per_obs(label, ids, "label"), ids)
   } else {
-    target <- lineage_variants
-    if (is.null(fit)) stop("`model = \"variants\"` needs the `fit` whose lineages are split", call. = FALSE)
+    target <- if (model == "tree") lineage_tree else lineage_variants
+    if (is.null(fit)) stop("`model = \"", model, "\"` needs the `fit` whose lineages are split", call. = FALSE)
     lin <- lineage_table(fit)
     known <- if (inherits(fit, "lineage_fit")) fit$obs else fit
     dates <- if (!is.null(date)) {
@@ -320,7 +325,7 @@ lineage_tune <- function(data,
     s <- seeds[job$seed_index]
     started <- proc.time()[["elapsed"]]
     out <- tryCatch({
-      if (model != "variants") {
+      if (!split_model) {
         keep_ids <- if (job$role == "half") halves[[job$seed_index]] else ids
         rows <- if (job$role == "half") as.character(data$obs) %in% keep_ids else rep(TRUE, nrow(data))
         args <- fit_args(config, fixed, data[rows, , drop = FALSE])
@@ -336,6 +341,24 @@ lineage_tune <- function(data,
           heldout = if (!is.null(f$heldout)) mean(f$heldout[[heldout_type]]) else NA_real_,
           lineages = sum(sizes >= min_size_report),
           custom = vapply(custom, function(g) as.numeric(g(f))[1], numeric(1))
+        )
+      } else if (model == "tree") {
+        keep_ids <- if (job$role == "half") halves[[job$seed_index]] else ids
+        rows <- as.character(data$obs) %in% keep_ids
+        args <- fit_args(config, fixed, data[rows, , drop = FALSE], tempering = FALSE)
+        args$fit <- fit_df[fit_df$obs %in% keep_ids, , drop = FALSE]
+        if (!is.null(date)) args$date <- dates[keep_ids]
+        if (heldout_wanted && job$role == "main") args$holdout <- stats::setNames(held, ids)[keep_ids]
+        args$seed <- s
+        tr <- do.call(lineage_tree, args)
+        fitted <- !tr$obs$held_out
+        part <- stats::setNames(tr$obs$path, tr$obs$obs)[fitted]
+        list(
+          partition = part,
+          lineage = stats::setNames(tr$obs$lineage, tr$obs$obs)[fitted],
+          heldout = if (!is.null(tr$heldout)) mean(tr$heldout$score, na.rm = TRUE) else NA_real_,
+          lineages = sum(tr$nodes$depth > 0 & tr$nodes$n >= min_size_report),
+          custom = vapply(custom, function(g) as.numeric(g(tr))[1], numeric(1))
         )
       } else {
         keep_ids <- if (job$role == "half") halves[[job$seed_index]] else ids
@@ -399,7 +422,7 @@ lineage_tune <- function(data,
       } else if (crit == "stability") {
         pairs <- utils::combn(length(main), 2)
         ari <- apply(pairs, 2, function(p) agreement(main[[p[1]]], main[[p[2]]], model))
-        vapply(seq_along(main), function(k2) mean(ari[pairs[1, ] == k2 | pairs[2, ] == k2], na.rm = model == "variants"),
+        vapply(seq_along(main), function(k2) mean(ari[pairs[1, ] == k2 | pairs[2, ] == k2], na.rm = split_model),
                numeric(1))
       } else if (crit == "halves") {
         vapply(seq_along(main), function(k2) agreement(main[[k2]], half[[k2]], model), numeric(1))
@@ -407,7 +430,7 @@ lineage_tune <- function(data,
       scores[r, k] <- if (identical(crit, "stability")) {
         mean(ari)
       } else {
-        mean(per_seed, na.rm = identical(crit, "halves") && model == "variants")
+        mean(per_seed, na.rm = identical(crit, "halves") && split_model)
       }
       by_seed[[length(by_seed) + 1]] <- data.frame(config = configs$config[r], seed = seeds,
                                                    criterion = crit_names[k], value = per_seed,
@@ -464,8 +487,8 @@ lineage_tune <- function(data,
 #' @param lower,upper The ends of the range.
 #' @param log Draw on the log scale (for settings that act multiplicatively, such as a carry strength).
 #' @param integer Round draws to whole numbers.
-#' @param model `"fit"` for [lineage_fit()], `"variants"` for [lineage_variants()] or `"baseline"` for
-#'   [lineage_baseline()].
+#' @param model `"fit"` for [lineage_fit()], `"variants"` for [lineage_variants()], `"tree"` for
+#'   [lineage_tree()] or `"baseline"` for [lineage_baseline()].
 #' @param method For `model = "baseline"`: the baseline's method (see [lineage_tune()]).
 #' @param labels Include `label_weight` (lineages only; set it when the fit has labels).
 #' @param flux Include `flux_carry` (lineages only; set it when the fit has `flux_dates`).
@@ -498,7 +521,7 @@ print.tune_range <- function(x, ...) {
 
 #' @rdname tune_range
 #' @export
-tune_space <- function(model = c("fit", "variants", "baseline"), labels = TRUE, flux = FALSE,
+tune_space <- function(model = c("fit", "variants", "baseline", "tree"), labels = TRUE, flux = FALSE,
                        method = c("rcrp", "static", "weekly")) {
   model <- match.arg(model)
   if (model == "baseline") {
@@ -522,6 +545,18 @@ tune_space <- function(model = c("fit", "variants", "baseline"), labels = TRUE, 
     )
     if (labels) space$label_weight <- tune_range(0, 2)
     if (flux) space$flux_carry <- tune_range(100, 500, log = TRUE)
+  } else if (model == "tree") {
+    space <- list(
+      evidence = tune_range(0.2, 2, log = TRUE),
+      alpha = tune_range(0.1, 2, log = TRUE),
+      carry = tune_range(100, 2000, log = TRUE),
+      base = tune_range(10, 200, log = TRUE),
+      min_size = c(3, 5, 8, 10),
+      signature = c(1, 2, 3),
+      hi = tune_range(0.75, 0.95),
+      lo = tune_range(0.05, 0.25),
+      regroup_share = tune_range(0.3, 0.8)
+    )
   } else {
     space <- list(
       evidence = tune_range(0.2, 0.6),
@@ -540,7 +575,7 @@ tune_space <- function(model = c("fit", "variants", "baseline"), labels = TRUE, 
 print.lineage_tune <- function(x, ...) {
   r <- x$results
   ok <- is.na(r$error)
-  what <- switch(x$model, fit = "lineage_fit()", variants = "lineage_variants()",
+  what <- switch(x$model, fit = "lineage_fit()", variants = "lineage_variants()", tree = "lineage_tree()",
                  baseline = paste0("lineage_baseline(method = \"", x$method, "\")"))
   cat("Tuning ", what, ": ", nrow(r) - 1, " configurations (", x$search, " search) and the current settings, ",
       length(x$seeds), " seed", if (length(x$seeds) > 1) "s", " each\n", sep = "")
@@ -719,10 +754,10 @@ with_seed <- function(seed, code) {
 }
 
 # The results column counting groups of 5 or more observations.
-count_name <- function(model) if (model == "variants") "variants" else "lineages"
+count_name <- function(model) switch(model, variants = "variants", tree = "nodes", "lineages")
 
 pseudo_settings <- function(model) {
-  if (model == "variants") character(0) else c("item_weight", "part_weight", "evidence")
+  if (model %in% c("variants", "tree")) character(0) else c("item_weight", "part_weight", "evidence")
 }
 
 check_space <- function(space, target, model, fixed) {
@@ -734,7 +769,8 @@ check_space <- function(space, target, model, fixed) {
   unknown <- setdiff(names(space), allowed)
   if (length(unknown) > 0) {
     stop("can't tune ", paste(unknown, collapse = ", "), ": not a setting of ",
-         switch(model, fit = "lineage_fit()", variants = "lineage_variants()", baseline = "lineage_baseline()"),
+         switch(model, fit = "lineage_fit()", variants = "lineage_variants()", baseline = "lineage_baseline()",
+                tree = "lineage_tree()"),
          call. = FALSE)
   }
   for (s in names(space)) {
@@ -772,7 +808,7 @@ check_criteria <- function(criteria, model, seeds, truth, space) {
     }
   }
   if (anyDuplicated(nm)) stop("criteria need different names", call. = FALSE)
-  if (any(nm %in% c("config", "lineages", "variants", "pareto", "score", "seconds", "error", names(space)))) {
+  if (any(nm %in% c("config", "lineages", "variants", "nodes", "pareto", "score", "seconds", "error", names(space)))) {
     stop("a criterion can't share its name with a setting or a results column", call. = FALSE)
   }
   names(criteria) <- nm
@@ -780,7 +816,10 @@ check_criteria <- function(criteria, model, seeds, truth, space) {
   if ("heldout" %in% kinds && model == "variants") {
     stop("`\"heldout\"` is for lineages only; lineage_variants() has no held-out score", call. = FALSE)
   }
-  if ("heldout" %in% kinds && any(c("item_weight", "part_weight", "evidence") %in% names(space))) {
+  # A tree's held-out score counts copies by their weights alone, not by `evidence`, so trees fitted at
+  # different `evidence` stay comparable.
+  if ("heldout" %in% kinds && model != "tree" &&
+      any(c("item_weight", "part_weight", "evidence") %in% names(space))) {
     stop("`\"heldout\"` can't compare fits that weight copies differently; drop it from `criteria` to ",
          "tune item_weight, part_weight or evidence", call. = FALSE)
   }
@@ -794,7 +833,7 @@ baseline_config <- function(space, target, fixed, model) {
   defaults <- formals(target)
   out <- lapply(names(space), function(s) {
     if (!is.null(fixed[[s]])) return(fixed[[s]])
-    if (s == "evidence" && model != "variants") return(1)
+    if (s == "evidence" && !(model %in% c("variants", "tree"))) return(1)
     if (s == "item_weight" || s == "part_weight") {
       w <- unique(fixed[[if (s == "item_weight") "item_weights" else "part_weights"]])
       return(if (length(w) == 1) w else NA_real_)
@@ -854,7 +893,7 @@ fit_args <- function(config, fixed, data, tempering = TRUE) {
 # The recommended settings as model arguments.
 recommended_args <- function(rec, fixed, model) {
   rec <- rec[!vapply(rec, function(v) length(v) == 1 && is.na(v), logical(1))]
-  if (model != "variants") {
+  if (!(model %in% c("variants", "tree"))) {
     if (!is.null(rec$item_weight)) {
       fixed$item_weights[] <- rec$item_weight
       rec$item_weight <- NULL
@@ -878,7 +917,7 @@ recommended_args <- function(rec, fixed, model) {
 # that either fit splits, weighted by its size; NA if neither splits any.
 agreement <- function(a, b, model) {
   shared <- intersect(names(a$partition)[!is.na(a$partition)], names(b$partition)[!is.na(b$partition)])
-  if (model != "variants") return(adjusted_rand(a$partition[shared], b$partition[shared]))
+  if (!(model %in% c("variants", "tree"))) return(adjusted_rand(a$partition[shared], b$partition[shared]))
 
   lin <- a$lineage[shared]
   split_a <- tapply(a$partition[shared], lin, function(p) length(unique(p)) > 1)

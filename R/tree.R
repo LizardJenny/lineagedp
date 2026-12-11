@@ -46,18 +46,27 @@
 #'   (see the section above). Only used with `gate = TRUE`.
 #' @param regroup_share Share of an offshoot's candidate items an observation must hold to join it.
 #' @param max_rounds Most rounds of splitting per node (see the section on how a node is split).
+#' @param holdout Optional logical vector, laid out like `date`: observations to leave out of growing the
+#'   tree. Each is then placed in the tree and scored (`heldout` in the value), which is how
+#'   [lineage_tune()] compares trees without ground truth. They keep the lineage `fit` gives them.
 #'
 #' @return An object of class `lineage_tree`, a list with:
 #' \describe{
 #'   \item{`obs`}{One row per observation: `obs`, `lineage`, `node` (the deepest node that holds it, which
 #'     can be an inner node), `depth` (that node's depth) and `path` (its path, such as `"12.2.1"`: lineage
-#'     12, its second offshoot, and that offshoot's first). `NA` where the lineage is `NA`.}
+#'     12, its second offshoot, and that offshoot's first) and `held_out`. `NA` where the lineage is `NA`.
+#'     Held-out observations are placed as described under `heldout`.}
 #'   \item{`nodes`}{One row per node: `node`, `parent` (`NA` for a lineage), `lineage`, `depth`, `path`,
 #'     `n` (observations in the node and below it), `children` (offshoots), `status` (why the node stopped
 #'     shedding offshoots: `"small"`, `"no_split"`, `"gate"`, `"max_rounds"` or `"max_depth"`), `own`
 #'     (observations that end in the node itself) and a list column `signature`: the node's signature items
 #'     against the rest of its parent (`item`, `share`, `share_other`; empty for lineages and with
 #'     `gate = FALSE`).}
+#'   \item{`heldout`}{With `holdout`, one row per held-out observation: `obs`, `node` (where it was placed)
+#'     and `score`. An observation starts at its lineage and moves down to the child whose item mix (the
+#'     child and all below it) predicts it best, while that beats the mix of the observations that stay
+#'     with the node itself; `score` is its mean log predictive probability per weighted copy under the
+#'     mix of the node it stops at, smoothed by `beta`. `NULL` without `holdout`.}
 #'   \item{`params`}{The settings.}
 #' }
 #'
@@ -100,7 +109,8 @@ lineage_tree <- function(fit,
                          sweeps = 30,
                          min_size = 5,
                          seed = 1,
-                         cores = 1) {
+                         cores = 1,
+                         holdout = NULL) {
   lin <- lineage_table(fit)
   stopifnot(is.data.frame(data), all(c("obs", "item", "count") %in% names(data)))
   for (arg in c("alpha", "carry", "evidence", "slice_days", "half_life", "beta", "min_mass")) {
@@ -131,6 +141,11 @@ lineage_tree <- function(fit,
   ids <- unique(as.character(data$obs))
   lineage <- lin$lineage[match(ids, lin$obs)]
   days <- variant_days(fit, date, ids)
+  is_held <- if (is.null(holdout)) rep(FALSE, length(ids)) else as.logical(per_obs(holdout, ids, "holdout"))
+  if (anyNA(is_held)) stop("`holdout` must be TRUE or FALSE for every observation", call. = FALSE)
+  # Held-out observations keep their lineage but take no part in growing the tree.
+  fitted_lineage <- lineage
+  fitted_lineage[is_held] <- NA
 
   x <- row_weights(data, item_weights, part_weights) * evidence
   token <- paste(row_parts(data), as.character(data$item), sep = "\r")
@@ -246,10 +261,10 @@ lineage_tree <- function(fit,
   }
 
   # Nodes, grown breadth first. Lineages are depth 0, biggest first, ties by id.
-  sizes <- table(lineage)
+  sizes <- table(fitted_lineage)
   roots <- as.integer(names(sizes))
   roots <- roots[order(-as.integer(sizes[as.character(roots)]), roots)]
-  node_members <- lapply(roots, function(k) which(lineage == k))
+  node_members <- lapply(roots, function(k) which(fitted_lineage == k))
   nodes <- data.frame(node = seq_along(roots), parent = NA_integer_, lineage = roots, depth = 0L,
                       path = as.character(roots), n = lengths(node_members), children = 0L,
                       status = NA_character_, stringsAsFactors = FALSE)
@@ -319,8 +334,16 @@ lineage_tree <- function(fit,
   home <- rep(NA_integer_, length(ids))
   for (k in seq_len(nrow(nodes))) home[node_members[[k]]] <- k
   nodes$own <- tabulate(home, nbins = nrow(nodes))
+  heldout_table <- NULL
+  if (any(is_held)) {
+    placed <- tree_heldout(nodes, node_members, which(is_held & !is.na(lineage)), lineage, obs_rows, token,
+                           row_weights(data, item_weights, part_weights), beta)
+    home[placed$index] <- placed$node
+    heldout_table <- data.frame(obs = ids[placed$index], node = placed$node, score = placed$score,
+                                stringsAsFactors = FALSE)
+  }
   obs_table <- data.frame(obs = ids, lineage = lineage, node = home, depth = nodes$depth[home],
-                          path = nodes$path[home], stringsAsFactors = FALSE)
+                          path = nodes$path[home], held_out = is_held, stringsAsFactors = FALSE)
   nodes$signature <- node_sig
 
   params <- list(item_weights = item_weights, part_weights = part_weights, max_depth = max_depth,
@@ -329,7 +352,72 @@ lineage_tree <- function(fit,
                  split_near = split_near, split_scans = split_scans, stop_after = stop_after,
                  slice_days = slice_days, half_life = half_life, beta = beta, min_mass = min_mass,
                  sweeps = sweeps, min_size = min_size, seed = seed)
-  structure(list(obs = obs_table, nodes = nodes, params = params), class = "lineage_tree")
+  structure(list(obs = obs_table, nodes = nodes, heldout = heldout_table, params = params), class = "lineage_tree")
+}
+
+# Place held-out observations in a grown tree and score them. Each starts at its lineage's node and moves
+# down to the child whose item mix (the child and everything below it) predicts it best, as long as that
+# beats the mix of the observations that stay with the node itself. Its score is the mean log predictive
+# probability per weighted copy under the mix of the node it stops at (smoothed by `beta`).
+tree_heldout <- function(nodes, node_members, held_index, lineage, obs_rows, token, w, beta) {
+  n_vocab <- length(unique(token))
+  # Only the items of held-out observations need a probability; totals run over every item.
+  held_rows <- unlist(obs_rows[held_index], use.names = FALSE)
+  vocab <- unique(token[held_rows])
+  tok <- match(token, vocab)
+  n_nodes <- nrow(nodes)
+  # Weighted item counts of the observations that end in each node, then of each node's whole subtree.
+  own <- matrix(0, n_nodes, length(vocab))
+  own_total <- numeric(n_nodes)
+  for (k in seq_len(n_nodes)) {
+    rows <- unlist(obs_rows[node_members[[k]]], use.names = FALSE)
+    if (length(rows) == 0) next
+    own_total[k] <- sum(w[rows])
+    rows <- rows[!is.na(tok[rows])]
+    if (length(rows) > 0) {
+      sums <- rowsum(w[rows], tok[rows], reorder = FALSE)
+      own[k, as.integer(rownames(sums))] <- sums[, 1]
+    }
+  }
+  below <- own
+  below_total <- own_total
+  for (k in rev(seq_len(n_nodes))) {
+    p <- nodes$parent[k]
+    if (!is.na(p)) {
+      below[p, ] <- below[p, ] + below[k, ]
+      below_total[p] <- below_total[p] + below_total[k]
+    }
+  }
+  own_log <- log(own + beta) - log(own_total + beta * n_vocab)
+  below_log <- log(below + beta) - log(below_total + beta * n_vocab)
+  children <- split(seq_len(n_nodes), factor(nodes$parent, levels = seq_len(n_nodes)))
+  root_of <- stats::setNames(which(is.na(nodes$parent)), nodes$lineage[is.na(nodes$parent)])
+
+  out_node <- integer(length(held_index))
+  out_score <- numeric(length(held_index))
+  for (i in seq_along(held_index)) {
+    rows <- obs_rows[[held_index[i]]]
+    tw <- w[rows]
+    tk <- tok[rows]
+    score_with <- function(lp) sum(tw * lp[tk]) / sum(tw)
+    k <- root_of[[as.character(lineage[held_index[i]])]]
+    if (is.null(k)) {
+      out_node[i] <- NA_integer_
+      out_score[i] <- NA_real_
+      next
+    }
+    repeat {
+      here <- score_with(own_log[k, ])
+      kids <- children[[k]]
+      if (length(kids) == 0) break
+      there <- vapply(kids, function(c) score_with(below_log[c, ]), 0)
+      if (max(there) <= here) break
+      k <- kids[which.max(there)]
+    }
+    out_node[i] <- k
+    out_score[i] <- score_with(own_log[k, ])
+  }
+  list(index = held_index, node = out_node, score = out_score)
 }
 
 #' Cut a lineage tree at one depth

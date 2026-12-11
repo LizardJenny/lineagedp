@@ -34,7 +34,8 @@ lineage_tree(
   sweeps = 30,
   min_size = 5,
   seed = 1,
-  cores = 1
+  cores = 1,
+  holdout = NULL
 )
 }
 \arguments{
@@ -94,19 +95,29 @@ uses one stream across lineages, biggest first.}
 
 \item{cores}{Temporal only: lineages fitted at once, in forked processes (Unix only; elsewhere one at a
 time). Each lineage is fitted alone with the same seed, so the answer does not depend on \code{cores}.}
+
+\item{holdout}{Optional logical vector, laid out like \code{date}: observations to leave out of growing the
+tree. Each is then placed in the tree and scored (\code{heldout} in the value), which is how
+\code{\link[=lineage_tune]{lineage_tune()}} compares trees without ground truth. They keep the lineage \code{fit} gives them.}
 }
 \value{
 An object of class \code{lineage_tree}, a list with:
 \describe{
 \item{\code{obs}}{One row per observation: \code{obs}, \code{lineage}, \code{node} (the deepest node that holds it, which
 can be an inner node), \code{depth} (that node's depth) and \code{path} (its path, such as \code{"12.2.1"}: lineage
-12, its second offshoot, and that offshoot's first). \code{NA} where the lineage is \code{NA}.}
+12, its second offshoot, and that offshoot's first) and \code{held_out}. \code{NA} where the lineage is \code{NA}.
+Held-out observations are placed as described under \code{heldout}.}
 \item{\code{nodes}}{One row per node: \code{node}, \code{parent} (\code{NA} for a lineage), \code{lineage}, \code{depth}, \code{path},
 \code{n} (observations in the node and below it), \code{children} (offshoots), \code{status} (why the node stopped
 shedding offshoots: \code{"small"}, \code{"no_split"}, \code{"gate"}, \code{"max_rounds"} or \code{"max_depth"}), \code{own}
 (observations that end in the node itself) and a list column \code{signature}: the node's signature items
 against the rest of its parent (\code{item}, \code{share}, \code{share_other}; empty for lineages and with
 \code{gate = FALSE}).}
+\item{\code{heldout}}{With \code{holdout}, one row per held-out observation: \code{obs}, \code{node} (where it was placed)
+and \code{score}. An observation starts at its lineage and moves down to the child whose item mix (the
+child and all below it) predicts it best, while that beats the mix of the observations that stay
+with the node itself; \code{score} is its mean log predictive probability per weighted copy under the
+mix of the node it stops at, smoothed by \code{beta}. \code{NULL} without \code{holdout}.}
 \item{\code{params}}{The settings.}
 }
 }

@@ -6,6 +6,9 @@
   offshoot only if it has `signature` items held by at least `hi` of it and at most `lo` of the rest of its
   node; with `regroup = TRUE` each offshoot is first rebuilt from its candidate items, since the sampler's
   branches are seldom pure. `gate = FALSE` keeps every split. `tree_cut()` gives the groups at one depth.
+  `holdout` leaves observations out of growing the tree, then places each by item mix and scores it (the
+  `heldout` table). `lineage_tune(model = "tree")` tunes trees on `"heldout"` and `"stability"`, with the
+  default space `tune_space("tree")`.
 * `lineage_variants(method = "temporal")` looks up each lineage's data rows once instead of matching over
   all rows per lineage; results are unchanged.
 * New `lineage_baseline()`: three baselines fitted with the package's own sampler, so they can be compared
