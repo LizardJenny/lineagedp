@@ -80,6 +80,8 @@ struct Sampler {
   int V = 0, max_depth = 8;
   double gamma0 = 3, lambda = 1, nu = 0.5, astop = 1, base = 50, beta = 0.03, tight = 300;
   double lam = 1, lb = 0.5, min_mass = 0.05, stop_carry = 1e300;
+  double split_far = 0.5;  // share of split-merge pairs drawn towards distant observations
+  double temp = 1;         // annealing temperature of the current sweep
   std::vector<int> Ld;  // number of names at each depth (index d, 1-based)
   double bV = 0, lgbV = 0;
 
@@ -314,8 +316,8 @@ struct Sampler {
     std::vector<double> lp; std::vector<int> who;
     lp.reserve(2 * order.size()); who.reserve(2 * order.size());
     for (int u : order) {
-      if (Lstop[u] > R_NegInf) { lp.push_back(Lstop[u]); who.push_back(u); }
-      if (Lnew[u] > R_NegInf) { lp.push_back(Lnew[u]); who.push_back(N + u); }
+      if (Lstop[u] > R_NegInf) { lp.push_back(Lstop[u] / temp); who.push_back(u); }
+      if (Lnew[u] > R_NegInf) { lp.push_back(Lnew[u] / temp); who.push_back(N + u); }
     }
     const int k = sample_log(lp, static_cast<int>(lp.size()), rng);
     int v = who[k];
@@ -428,8 +430,34 @@ struct Sampler {
     const int n = static_cast<int>(sl.size());
     if (n < 2) return;
     const int i = sl[static_cast<int>(rng() * n)];
-    int j = sl[static_cast<int>(rng() * n)];
-    if (i == j) return;
+    if (at[i] <= 0) return;
+    // j is drawn from i's pool: the slice's observations at i's node or at a fresh, childless child of it.
+    // The pool is the same before and after a split or a merge of that child, so the pair is drawn with
+    // the same probability in both directions. With probability split_far, j is weighted towards
+    // observations whose items differ most from i's (squared symmetric difference), which proposes the
+    // splits that matter far more often than a uniform draw.
+    std::vector<int> pool;
+    for (int k : sl) {
+      if (k == i || at[k] <= 0) continue;
+      const Node& K = nodes[at[k]];
+      if (at[k] == at[i] || (K.parent == at[i] && K.fresh && K.kids.empty())) pool.push_back(k);
+    }
+    if (pool.empty()) return;
+    int j;
+    if (rng() < split_far) {
+      std::unordered_map<int, char> mine;
+      for (int t : obs[i].tok) mine[t] = 1;
+      std::vector<double> lw(pool.size());
+      for (size_t q = 0; q < pool.size(); q++) {
+        int shared = 0;
+        for (int t : obs[pool[q]].tok) shared += mine.count(t);
+        const double dsym = static_cast<double>(obs[i].tok.size() + obs[pool[q]].tok.size() - 2 * shared);
+        lw[q] = 2 * std::log(1 + dsym);
+      }
+      j = pool[sample_log(lw, static_cast<int>(lw.size()), rng)];
+    } else {
+      j = pool[static_cast<int>(rng() * pool.size())];
+    }
     const int u = at[i], w = at[j];
     if (u <= 0 || w <= 0) return;
     const bool split = (u == w) && nodes[u].depth < max_depth;
@@ -489,7 +517,7 @@ struct Sampler {
 
     const double ls = seq_joint(S, zs), lm = seq_joint(S, zm);
     const double la = split ? (ls - lm - lq) : (lm - ls + lq);
-    const bool accept = std::log(rng()) < la;
+    const bool accept = std::log(rng()) < la / temp;
     const std::vector<int>& fin = accept ? (split ? zs : zm) : z0;
     for (size_t k = 0; k < S.size(); k++) add(S[k], fin[k], 1.0);
     nodes[u].sm_pin--; nodes[c].sm_pin--;
@@ -508,12 +536,13 @@ List dp_ncrp_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVector r
                  NumericVector day, LogicalVector held_in, double t0, double slice_days, double half_life,
                  double tight, double gamma, double lambda, double nu, double stop_strength, double base,
                  double stop_carry, double beta, double label_weight, double label_beta, int max_depth, double min_mass,
-                 int sweeps, int stop_after, int split_merge, int sm_scans, double seed) {
+                 int sweeps, int stop_after, int split_merge, int sm_scans, double split_far, int anneal,
+                 double anneal_temp, double seed) {
   Sampler S(static_cast<uint32_t>(seed));
   int V = 0;
   S.obs = tokenise(row_obs, row_key, row_x, n, V);
   S.V = V; S.max_depth = max_depth; S.gamma0 = gamma; S.lambda = lambda; S.nu = nu; S.astop = stop_strength; S.stop_carry = stop_carry > 0 ? stop_carry : 1e300;
-  S.base = base; S.beta = beta; S.tight = tight; S.lam = label_weight; S.lb = label_beta; S.min_mass = min_mass;
+  S.base = base; S.beta = beta; S.tight = tight; S.lam = label_weight; S.lb = label_beta; S.min_mass = min_mass; S.split_far = split_far;
   S.bV = beta * V; S.lgbV = lgam(S.bV);
   S.Ld.assign(Ld_in.size() + 2, 1);
   for (int d = 0; d < Ld_in.size(); d++) S.Ld[d + 1] = std::max(1, Ld_in[d]);
@@ -546,11 +575,14 @@ List dp_ncrp_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVector r
   for (int t = 0; t < n_slices; t++) {
     S.slice = t;
     S.carry_in(t == 0);
+    S.temp = 1;
     for (int i : held_slice[t]) ahead[i] = S.logsum_all(i);
     const auto& sl = by_slice[t];
     for (int i : sl) { int v = S.draw(i); S.add(i, v, 1.0); }
     int quiet = 0;
     for (int sw = 0; sw < sweeps; sw++) {
+      // annealing: the first `anneal` sweeps run at a temperature falling geometrically from anneal_temp to 1
+      S.temp = sw < anneal ? std::pow(anneal_temp, 1.0 - static_cast<double>(sw) / anneal) : 1.0;
       int moved = 0;
       for (int i : sl) {
         const int old = S.at[i];
@@ -560,8 +592,9 @@ List dp_ncrp_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVector r
         if (v != old) moved++;
       }
       for (int m = 0; m < split_merge; m++) S.split_merge(sl, sm_scans);
-      if (moved == 0) { if (++quiet >= stop_after && stop_after > 0) break; } else quiet = 0;
+      if (moved == 0 && sw >= anneal) { if (++quiet >= stop_after && stop_after > 0) break; } else quiet = 0;
     }
+    S.temp = 1;
     for (int i : held_slice[t]) within[i] = S.logsum_all(i);
     for (int i : sl) z[i] = S.at[i];
     slice_n[t] = static_cast<int>(sl.size());

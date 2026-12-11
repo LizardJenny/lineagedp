@@ -32,6 +32,9 @@ lineage_ncrp(
   stop_after = 3,
   split_merge = 0,
   split_scans = 2,
+  split_far = 0,
+  anneal = 0,
+  anneal_temp = 4,
   holdout = NULL,
   seed = 1
 )
@@ -105,6 +108,14 @@ to set the default \code{label_strength}).}
 \item{split_merge}{Split-merge proposals after each sweep (0: none).}
 
 \item{split_scans}{Restricted Gibbs scans that set up each proposal.}
+
+\item{split_far}{Share of split-merge pairs whose second observation is drawn towards those whose items
+differ most from the first's (the rest are drawn uniformly). Both are drawn from the first observation's
+node and that node's fresh, childless children, so either way the move is reversible.}
+
+\item{anneal, anneal_temp}{Sweeps of each slice that are annealed (0: none), and the starting temperature:
+the Gibbs conditionals and the split-merge acceptance use the log target divided by a temperature
+falling geometrically from \code{anneal_temp} to 1, as in \code{\link[=lineage_fit]{lineage_fit()}}.}
 
 \item{holdout}{Optional logical, per observation: leave these out and score them by their log
 predictive probability (items and tree only), before (\code{ahead}) and after (\code{within}) their slice.}
