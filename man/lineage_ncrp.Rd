@@ -10,6 +10,7 @@ lineage_ncrp(
   label = NULL,
   label_sep = ".",
   alias = NULL,
+  top = NULL,
   item_weights = NULL,
   part_weights = NULL,
   carry = 300,
@@ -53,6 +54,9 @@ vectors (one element per level), laid out like \code{date}.}
 
 \item{alias}{Optional named character vector to expand the first level of each name before splitting
 (see \code{\link[=parse_paths]{parse_paths()}}); for Pango names, the alias key.}
+
+\item{top}{Optional fixed top-level lineage of each observation (any labels, \code{NA}: not fixed), laid out
+like \code{date}. A \code{\link[=lineage_fit]{lineage_fit()}} object is also accepted: its lineages are used.}
 
 \item{item_weights}{Optional named vector: copies of each named item count this much. Items not
 named count 1. A weight of 0 drops the item.}
@@ -168,6 +172,16 @@ level counts as evidence at the node of the same depth on the observation's path
 scored as at a new node, one over the number of names at that depth, so stopping above where the name
 says has a cost. A coarse name (fewer levels than the tree) says nothing about the levels below it. Name levels seen fewer than \code{min_label} times
 are ignored.
+}
+
+\section{Anchored top level}{
+
+\code{top} fixes each observation's top-level lineage, for example to the lineages of a \code{\link[=lineage_fit]{lineage_fit()}}
+(pass the fit itself). The walk then goes from the root straight to that lineage's node, and only the
+levels below it are sampled. A top-level node opens in the first slice with its observations and stays
+open while later slices still have some, whatever its decayed size. Observations whose \code{top} is \code{NA} walk
+from the root as usual, and can open new top-level lineages. Split-merge never acts at the root, so
+it never moves an observation between anchored lineages.
 }
 
 \section{Tree moves}{

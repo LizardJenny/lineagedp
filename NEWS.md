@@ -1,5 +1,10 @@
 # lineagedp (development version)
 
+* `lineage_ncrp(top = )` anchors the top level: each observation's top-level lineage is fixed (for example
+  to a `lineage_fit()`'s lineages, by passing the fit), and the nested CRP learns only the levels below it.
+  Anchored lineages stay open while they still have observations to come, and split-merge never moves an
+  observation between them. `NA` leaves an observation free.
+
 * New `lineage_tree()`: grows a tree of unknown depth inside each lineage by running the temporal variants
   pass recursively. Each node sheds *offshoots* round after round; what is left stays with the node, so an
   observation can end in an inner node (as a B.1 genome keeps the Pango name B.1). A stop rule keeps an
