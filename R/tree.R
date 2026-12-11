@@ -400,8 +400,9 @@ tree_heldout <- function(nodes, node_members, held_index, lineage, obs_rows, tok
     tw <- w[rows]
     tk <- tok[rows]
     score_with <- function(lp) sum(tw * lp[tk]) / sum(tw)
-    k <- root_of[[as.character(lineage[held_index[i]])]]
-    if (is.null(k)) {
+    # A lineage whose observations were all held out has no node: leave its held-out observations unplaced.
+    k <- unname(root_of[as.character(lineage[held_index[i]])])
+    if (is.na(k)) {
       out_node[i] <- NA_integer_
       out_score[i] <- NA_real_
       next

@@ -101,3 +101,15 @@ test_that("held-out observations are placed and scored, and lineage_tune() tunes
   expect_true(all(c("heldout", "stability", "nodes") %in% names(tune$results)))
   expect_equal(tune$recommended$evidence, 1)
 })
+
+test_that("a lineage whose observations are all held out leaves them unplaced", {
+  s <- nested_truth(n = 400)
+  fit <- s$fit
+  fit$lineage[1:3] <- 2L                       # a tiny second lineage, all held out
+  held <- stats::setNames(seq_len(nrow(fit)) %% 5 == 0, fit$obs)
+  held[1:3] <- TRUE
+  tree <- lineage_tree(fit, s$data, evidence = 1, holdout = held)
+  h <- tree$heldout[match(fit$obs[1:3], tree$heldout$obs), ]
+  expect_true(all(is.na(h$node)) && all(is.na(h$score)))
+  expect_true(all(is.finite(tree$heldout$score[!tree$heldout$obs %in% fit$obs[1:3]])))
+})
