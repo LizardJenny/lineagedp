@@ -60,6 +60,7 @@ struct LgamCache {
     for (int q = 0; q < SLOTS; q++) key[q] = R_NaN;
   }
   double get(double x) {
+    if (x != x) return lgam(x);  // NaN marks an empty slot, so it is never stored
     uint64_t bits;
     std::memcpy(&bits, &x, sizeof bits);
     bits ^= bits >> 29;

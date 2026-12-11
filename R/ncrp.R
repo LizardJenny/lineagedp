@@ -177,6 +177,8 @@ lineage_ncrp <- function(data,
   }
 
   held <- if (is.null(holdout)) logical(0) else as.logical(per_obs(holdout, ids, "holdout"))
+  # An NA would be held out by the sampler (NA is true in C++) but listed with obs NA in `heldout`.
+  if (anyNA(held)) stop("`holdout` must be TRUE or FALSE for every observation", call. = FALSE)
   t0 <- min(as.numeric(dates))
   if (!is.null(origin)) {
     od <- as.numeric(as.Date(origin))
@@ -292,13 +294,16 @@ parse_paths <- function(x, sep = ".", alias = NULL) {
   if (!is.null(alias)) {
     ok <- vapply(alias, function(v) is.character(v) && length(v) == 1 && nzchar(v), TRUE)
     al <- unlist(alias[ok])
+    done <- rep(FALSE, length(x))
     for (iter in 1:20) {
       head <- sub(paste0("\\", sep, ".*$"), "", x)
       a <- al[head]
-      hit <- !is.na(a) & nzchar(x)
+      hit <- !done & !is.na(a) & nzchar(x)
       if (!any(hit)) break
       rest <- substring(x[hit], nchar(head[hit]) + 1L)
       x[hit] <- paste0(a[hit], rest)
+      # An alias whose expansion starts with itself (X -> X.9) is expanded once, not on every pass.
+      done[hit] <- sub(paste0("\\", sep, ".*$"), "", x[hit]) == head[hit]
     }
   }
   lapply(strsplit(x, sep, fixed = TRUE), function(v) v[nzchar(v)])

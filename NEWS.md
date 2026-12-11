@@ -1,13 +1,17 @@
 # lineagedp (development version)
 
+* `lineage_ncrp()` refuses an `NA` in `holdout`, as `lineage_fit()` does. Before, the sampler held the
+  observation out but `heldout` listed it with `obs` `NA`.
+* `parse_paths()` expands an alias whose expansion starts with the alias itself (`X` to `X.9`) once, rather
+  than on each of its 20 passes.
 * Faster sampler, with the same lineages for a fixed seed (checked bit for bit against the previous
   version). The split-merge nearest-neighbour table keeps only each observation's 10 best matches while it
   scans instead of sorting every pair, and reads the slice's observations from one packed array: 3.3x faster,
   and it was the largest cost of a one-slice (static) fit with split-merge. The first sweep of a slice,
   which starts from one cluster per unlabelled observation, reuses `lgam` values whose argument repeats:
   about 1.6x faster. Clusters opened in a slice switch from a hash map to arrays once they hold a quarter of
-  the vocabulary. A 4,000-observation one-slice fit with split-merge on SARS-like data ran in 3.5 s instead
-  of 7.2 s; the gain grows with the slice.
+  the vocabulary. One-slice fits with split-merge on SARS-like data (69 items per observation): 4,000
+  observations in 3.5 s instead of 7.2 s, 12,000 in 21.8 s instead of 47.2 s.
 * `lineage_tune(model = "tree")` and `model = "variants"` take a list of lineage fits in `fit`, one per seed.
   Seed `k` splits fit `k`, and `"stability"` then compares whole paths across the fits, so it counts the
   noise from refitting the lineages as well as the tree's own. With a single fit, stability only compares
