@@ -51,7 +51,13 @@ tree_consensus <- function(trees,
   if (!(is.numeric(cut) && length(cut) == 1 && cut > 0 && cut < 1)) stop("`cut` must be a number between 0 and 1", call. = FALSE)
   if (!(is.numeric(min_size) && length(min_size) == 1 && min_size >= 1)) stop("`min_size` must be one number, 1 or more", call. = FALSE)
 
-  # One column of paths per run, rows in the order of the first tree.
+  # Work in a fixed order of observations (sorted ids), so that the order they come in can't break a tie;
+  # the result is put back in the first tree's order at the end.
+  shown <- ids
+  ids <- sort(ids, method = "radix")
+  lineage <- lineage[match(ids, shown)]
+
+  # One column of paths per run, one row per observation.
   paths <- vapply(trees, function(tr) as.character(tr$obs$path[match(ids, tr$obs$obs)]), character(length(ids)))
   if (length(ids) == 1) paths <- matrix(paths, nrow = 1)
   parts <- strsplit(ifelse(is.na(paths), "", paths), ".", fixed = TRUE)
@@ -66,13 +72,28 @@ tree_consensus <- function(trees,
   split_node <- function(rows, node, d) {
     if (length(rows) < 2 * min_size || d > max_level) return(invisible())
     lab <- at_depth(rows, d)
-    co <- matrix(0, length(rows), length(rows))
-    for (r in seq_len(ncol(lab))) co <- co + outer(lab[, r], lab[, r], "==")
-    co <- co / ncol(lab)
-    if (all(co > cut)) return(invisible())
-    hc <- stats::hclust(stats::as.dist(1 - co), method = "average")
+    # Observations with the same node in every run (the same pattern) have the same co-association with
+    # everyone, so the co-association is taken between distinct patterns. Patterns are sorted, so ties in
+    # the clustering (common with few runs, as co-associations are multiples of 1 / runs) are broken the same
+    # way whatever order the observations come in. Average linkage on the patterns, each weighted by its number of observations (hclust's
+    # `members`), merges as average linkage on the observations does once each pattern's identical copies
+    # have merged at height 0. The cut is the same, and the memory is patterns^2 rather than observations^2.
+    # Runs are put in a fixed order (by their own labels) first, so the order the trees are given in
+    # doesn't change the sort either.
+    lab <- lab[, order(apply(lab, 2, paste, collapse = "\r"), method = "radix"), drop = FALSE]
+    key <- do.call(paste, c(lapply(seq_len(ncol(lab)), function(r) lab[, r]), sep = "\r"))
+    patterns <- sort(unique(key), method = "radix")
+    pat <- match(key, patterns)
+    if (length(patterns) == 1) return(invisible())
+    plab <- lab[match(patterns, key), , drop = FALSE]
+    codes <- matrix(match(plab, unique(as.vector(plab))), nrow = nrow(plab))
+    # 1 - co-association, straight into dist form (no full matrix).
+    dd <- structure(consensus_dist_cpp(codes), Size = length(patterns), Diag = FALSE, Upper = FALSE,
+                    method = "co-association", class = "dist")
+    if (all(dd < 1 - cut)) return(invisible())
+    hc <- stats::hclust(dd, method = "average", members = tabulate(pat, length(patterns)))
     # Count merges above the cut rather than cutting by height: average-linkage heights can be off by rounding.
-    g <- stats::cutree(hc, k = 1 + sum(hc$height > 1 - cut + 1e-9))
+    g <- stats::cutree(hc, k = 1 + sum(hc$height > 1 - cut + 1e-9))[pat]
     if (max(g) == 1) return(invisible())
     size <- table(g)
     big <- as.integer(names(size)[size >= min_size])
@@ -90,6 +111,8 @@ tree_consensus <- function(trees,
 
   depth <- ifelse(is.na(path), NA_integer_, lengths(strsplit(ifelse(is.na(path), "", path), ".", fixed = TRUE)) - 1L)
   obs_table <- data.frame(obs = ids, lineage = lineage, depth = depth, path = path, stringsAsFactors = FALSE)
+  obs_table <- obs_table[match(shown, ids), , drop = FALSE]
+  rownames(obs_table) <- NULL
   params <- list(cut = cut, min_size = min_size)
   structure(list(obs = obs_table, runs = length(trees), params = params), class = "tree_consensus")
 }

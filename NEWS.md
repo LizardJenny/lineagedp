@@ -1,5 +1,13 @@
 # lineagedp (development version)
 
+* `tree_consensus()` clusters distinct path patterns (observations with the same node in every run) rather
+  than observations, weighting each by its count, and builds the distances in C++ without a full matrix. On
+  a 12,000-observation lineage with 20 runs, peak memory fell from 6.0 GB to 0.9-1.6 GB and time from
+  190-256 s to 10-15 s. Ties in the average-linkage clustering (common, as co-associations are multiples
+  of 1 / runs) are now broken in a fixed order, so the result no longer depends on the order of the
+  observations or of the runs. Before, shuffling the observations of the first tree could change the
+  consensus (ARI down to 0.28 with 2 runs, 0.66 with 20 on random tree sets); results can differ from
+  earlier versions where those ties decided a split.
 * Removed options that tests showed to be dead ends:
   - `lineage_fit()` loses `anneal` and `anneal_temp`. Annealing added nothing to guarded split-merge in the
     paper's simulation (lineage ARI 0.992 with or without it).
