@@ -453,16 +453,24 @@ tree_prune <- function(nodes, node_members, index, lineage, obs_rows, token, w, 
   for (k in seq_len(n_nodes)) anc[[k]] <- c(if (!is.na(nodes$parent[k])) anc[[nodes$parent[k]]], k)
   root_of <- stats::setNames(which(is.na(nodes$parent)), nodes$lineage[is.na(nodes$parent)])
 
+  # Each set-aside observation's score under each node's own and subtree mixes, one column per node, so a
+  # walk only looks scores up; weighing an offshoot changes one column of `own_score`.
+  li <- rep(seq_along(index), lengths(obs_rows[index]))
+  rows_all <- unlist(obs_rows[index], use.names = FALSE)
+  tw <- w[rows_all]
+  tw <- tw / as.vector(rowsum(tw, li, reorder = TRUE))[li]
+  tk <- tok[rows_all]
+  score_col <- function(lp) as.vector(rowsum(tw * lp[tk], li, reorder = TRUE))
+  own_score <- vapply(seq_len(n_nodes), function(k) score_col(own_log[k, ]), numeric(length(index)))
+  below_score <- vapply(seq_len(n_nodes), function(k) score_col(below_log[k, ]), numeric(length(index)))
+  own_score <- matrix(own_score, nrow = length(index))
+  below_score <- matrix(below_score, nrow = length(index))
   walk <- function(i, k) {
-    rows <- obs_rows[[index[i]]]
-    tw <- w[rows]
-    tk <- tok[rows]
-    score_with <- function(lp) sum(tw * lp[tk]) / sum(tw)
     repeat {
-      here <- score_with(own_log[k, ])
+      here <- own_score[i, k]
       ch <- kids[[k]]
       if (length(ch) == 0) break
-      there <- vapply(ch, function(c) score_with(below_log[c, ]), 0)
+      there <- below_score[i, ch]
       if (max(there) <= here) break
       k <- ch[which.max(there)]
     }
@@ -490,9 +498,9 @@ tree_prune <- function(nodes, node_members, index, lineage, obs_rows, token, w, 
     route <- which(!is.na(at))
     route <- route[vapply(at[route], function(a) p %in% anc[[a]], NA)]
     m <- sum(vapply(at[route], function(a) c %in% anc[[a]], NA))
-    old_log <- own_log[p, ]
+    old_score <- own_score[, p]
     old_kids <- kids[[p]]
-    own_log[p, ] <- log_mix(own[p, ] + below[c, ], own_total[p] + below_total[c])
+    own_score[, p] <- score_col(log_mix(own[p, ] + below[c, ], own_total[p] + below_total[c]))
     kids[[p]] <- setdiff(old_kids, c)
     new <- matrix(vapply(route, function(i) walk(i, p), numeric(2)), nrow = 2)
     gain <- sum(score[route]) - sum(new[2, ])
@@ -501,7 +509,7 @@ tree_prune <- function(nodes, node_members, index, lineage, obs_rows, token, w, 
     splits$gain[j] <- gain
     splits$kept[j] <- keep
     if (keep) {
-      own_log[p, ] <- old_log
+      own_score[, p] <- old_score
       kids[[p]] <- old_kids
     } else {
       own[p, ] <- own[p, ] + below[c, ]
