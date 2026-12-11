@@ -11,7 +11,8 @@ tune_space(
   model = c("fit", "variants", "baseline", "tree", "ncrp"),
   labels = TRUE,
   flux = FALSE,
-  method = c("rcrp", "static", "weekly")
+  method = c("rcrp", "static", "weekly"),
+  depth = FALSE
 )
 }
 \arguments{
@@ -29,6 +30,9 @@ tune_space(
 \item{flux}{Include \code{flux_carry} (lineages only; set it when the fit has \code{flux_dates}).}
 
 \item{method}{For \code{model = "baseline"}: the baseline's method (see \code{\link[=lineage_tune]{lineage_tune()}}).}
+
+\item{depth}{Include \code{max_depth} and \code{depth_penalty} (\code{"tree"} only), so the depth of the tree is tuned
+too. \code{depth_penalty} acts only with \code{prune = TRUE}, which is then given to \code{\link[=lineage_tune]{lineage_tune()}} in \code{...}.}
 }
 \value{
 \code{tune_range()}: an object of class \code{tune_range}. \code{tune_space()}: a named list of them.

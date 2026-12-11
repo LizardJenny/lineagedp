@@ -549,6 +549,8 @@ lineage_tune <- function(data,
 #' @param method For `model = "baseline"`: the baseline's method (see [lineage_tune()]).
 #' @param labels Include `label_weight` (lineages and `"ncrp"` only; set it when the fit has labels).
 #' @param flux Include `flux_carry` (lineages only; set it when the fit has `flux_dates`).
+#' @param depth Include `max_depth` and `depth_penalty` (`"tree"` only), so the depth of the tree is tuned
+#'   too. `depth_penalty` acts only with `prune = TRUE`, which is then given to [lineage_tune()] in `...`.
 #'
 #' @return `tune_range()`: an object of class `tune_range`. `tune_space()`: a named list of them.
 #'
@@ -579,7 +581,7 @@ print.tune_range <- function(x, ...) {
 #' @rdname tune_range
 #' @export
 tune_space <- function(model = c("fit", "variants", "baseline", "tree", "ncrp"), labels = TRUE, flux = FALSE,
-                       method = c("rcrp", "static", "weekly")) {
+                       method = c("rcrp", "static", "weekly"), depth = FALSE) {
   model <- match.arg(model)
   if (model == "baseline") {
     method <- match.arg(method)
@@ -626,6 +628,10 @@ tune_space <- function(model = c("fit", "variants", "baseline", "tree", "ncrp"),
       lo = tune_range(0.05, 0.25),
       regroup_share = tune_range(0.3, 0.8)
     )
+    if (depth) {
+      space$max_depth <- c(1, 2, 3, 4, 8)
+      space$depth_penalty <- c(0, 0.005, 0.01, 0.02, 0.05)
+    }
   } else {
     space <- list(
       evidence = tune_range(0.2, 0.6),

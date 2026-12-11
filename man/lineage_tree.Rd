@@ -35,7 +35,10 @@ lineage_tree(
   min_size = 5,
   seed = 1,
   cores = 1,
-  holdout = NULL
+  holdout = NULL,
+  prune = FALSE,
+  prune_share = 0.2,
+  depth_penalty = 0
 )
 }
 \arguments{
@@ -99,6 +102,14 @@ time). Each lineage is fitted alone with the same seed, so the answer does not d
 \item{holdout}{Optional logical vector, laid out like \code{date}: observations to leave out of growing the
 tree. Each is then placed in the tree and scored (\code{heldout} in the value), which is how
 \code{\link[=lineage_tune]{lineage_tune()}} compares trees without ground truth. They keep the lineage \code{fit} gives them.}
+
+\item{prune}{Grow the tree on all but \code{prune_share} of the observations, then prune it on those (see the
+section on letting the data choose the depth).}
+
+\item{prune_share}{Share of the observations (not held out) set aside to prune on, drawn with \code{seed}.}
+
+\item{depth_penalty}{What an offshoot at depth \code{d} must add to the held-out score (summed log predictive
+probability per weighted copy) for each observation set aside that ends in it, times \code{d}.}
 }
 \value{
 An object of class \code{lineage_tree}, a list with:
@@ -109,7 +120,8 @@ can be an inner node), \code{depth} (that node's depth) and \code{path} (its pat
 Held-out observations are placed as described under \code{heldout}.}
 \item{\code{nodes}}{One row per node: \code{node}, \code{parent} (\code{NA} for a lineage), \code{lineage}, \code{depth}, \code{path},
 \code{n} (observations in the node and below it), \code{children} (offshoots), \code{status} (why the node stopped
-shedding offshoots: \code{"small"}, \code{"no_split"}, \code{"gate"}, \code{"max_rounds"} or \code{"max_depth"}), \code{own}
+shedding offshoots: \code{"small"}, \code{"no_split"}, \code{"gate"}, \code{"max_rounds"}, \code{"max_depth"} or, with \code{prune},
+\code{"pruned"}), \code{own}
 (observations that end in the node itself) and a list column \code{signature}: the node's signature items
 against the rest of its parent (\code{item}, \code{share}, \code{share_other}; empty for lineages and with
 \code{gate = FALSE}).}
@@ -118,6 +130,10 @@ and \code{score}. An observation starts at its lineage and moves down to the chi
 child and all below it) predicts it best, while that beats the mix of the observations that stay
 with the node itself; \code{score} is its mean log predictive probability per weighted copy under the
 mix of the node it stops at, smoothed by \code{beta}. \code{NULL} without \code{holdout}.}
+\item{\code{prune}}{With \code{prune = TRUE}, a list: \code{obs}, the observations set aside, and \code{splits}, one row per
+offshoot of the grown tree, deepest first: \code{path} (in the grown tree), \code{depth}, \code{n}, \code{held} (observations
+set aside that ended in it), \code{gain} (what it added to their summed score), \code{kept} and \code{path_after} (its
+path in the pruned tree). \code{NULL} otherwise.}
 \item{\code{params}}{The settings.}
 }
 }
@@ -140,6 +156,21 @@ Pango names SARS-CoV-2: genomes of B.1 itself keep the name B.1 while its sublin
 branch off it, so an observation can end in an inner node. A node stops when what stays with it has
 fewer than \code{min_n} observations, when the sampler finds a single branch, when no branch passes the stop
 rule, or at \code{max_depth}.
+}
+
+\section{Letting the data choose the depth}{
+
+The stop rule decides each split on the node's own observations, so on data whose real structure is shallow
+(a lineage and its builds) it can keep finding small, unstable splits several levels down. With
+\code{prune = TRUE} the tree is grown as above on all but a random share \code{prune_share} of the observations, and
+then pruned on that share, from the bottom up. Each offshoot is weighed against folding it, with everything
+below it, back into its parent: the observations set aside that reach the parent are walked down the tree
+both ways, as held-out observations are placed (see \code{heldout} below), and the offshoot stays only if it
+raises the sum of their scores by more than \code{depth_penalty} times its depth, for each of them that ends in
+it (counting at least one). With \code{depth_penalty = 0} an offshoot stays if it predicts the observations set
+aside better at all; a positive penalty asks more of deeper offshoots. The observations set aside are then
+placed in the pruned tree and kept as members. A node that lost all its offshoots has status \code{"pruned"}.
+\code{max_depth} is a hard cap on top of this; \code{\link[=lineage_tune]{lineage_tune()}} can choose both (see \code{\link[=tune_space]{tune_space()}}).
 }
 
 \section{The stop rule}{

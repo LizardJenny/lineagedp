@@ -113,3 +113,43 @@ test_that("a lineage whose observations are all held out leaves them unplaced", 
   expect_true(all(is.na(h$node)) && all(is.na(h$score)))
   expect_true(all(is.finite(tree$heldout$score[!tree$heldout$obs %in% fit$obs[1:3]])))
 })
+
+test_that("pruning keeps a real nested truth and placed every observation", {
+  s <- nested_truth()
+  tree <- lineage_tree(s$fit, s$data, evidence = 1, prune = TRUE)
+  expect_equal(max(tree$nodes$depth), 2)
+  expect_gt(adjusted_rand(s$truth, tree$obs$path), 0.95)
+  expect_true(all(!is.na(tree$obs$path)))
+  expect_equal(sum(tree$nodes$own), nrow(s$fit))
+  expect_equal(tree$nodes$n[1], nrow(s$fit))
+  expect_equal(length(tree$prune$obs), sum(s$fit$obs %in% tree$prune$obs))
+  expect_true(all(tree$prune$splits$kept))
+  expect_identical(lineage_tree(s$fit, s$data, evidence = 1)$prune, NULL)
+})
+
+test_that("pruning cuts back an over-split tree, and the depth penalty cuts deeper splits first", {
+  s <- nested_truth()
+  grown <- lineage_tree(s$fit, s$data, evidence = 1, gate = FALSE)
+  pruned <- lineage_tree(s$fit, s$data, evidence = 1, gate = FALSE, prune = TRUE)
+  expect_lt(nrow(pruned$nodes), nrow(grown$nodes))
+  expect_true(any(!pruned$prune$splits$kept))
+  # Paths stay numbered 1, 2, ... under each parent.
+  kids <- split(pruned$nodes$path, pruned$nodes$parent)
+  for (p in names(kids)) {
+    expect_equal(sub(".*\\.", "", kids[[p]]), as.character(seq_along(kids[[p]])))
+  }
+  light <- lineage_tree(s$fit, s$data, evidence = 1, prune = TRUE, depth_penalty = 0.01)
+  heavy <- lineage_tree(s$fit, s$data, evidence = 1, prune = TRUE, depth_penalty = 10)
+  expect_lte(max(light$nodes$depth), 2)
+  expect_equal(nrow(heavy$nodes), 1)
+  expect_equal(heavy$nodes$status, "pruned")
+})
+
+test_that("pruning checks its arguments, and tune_space() can add the depth", {
+  s <- nested_truth(n = 300)
+  expect_error(lineage_tree(s$fit, s$data, prune = NA), "`prune`")
+  expect_error(lineage_tree(s$fit, s$data, prune = TRUE, prune_share = 1), "`prune_share`")
+  expect_error(lineage_tree(s$fit, s$data, depth_penalty = -1), "`depth_penalty`")
+  expect_false("depth_penalty" %in% names(tune_space("tree")))
+  expect_true(all(c("max_depth", "depth_penalty") %in% names(tune_space("tree", depth = TRUE))))
+})

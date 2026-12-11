@@ -18,6 +18,19 @@
 #' fewer than `min_n` observations, when the sampler finds a single branch, when no branch passes the stop
 #' rule, or at `max_depth`.
 #'
+#' @section Letting the data choose the depth:
+#' The stop rule decides each split on the node's own observations, so on data whose real structure is shallow
+#' (a lineage and its builds) it can keep finding small, unstable splits several levels down. With
+#' `prune = TRUE` the tree is grown as above on all but a random share `prune_share` of the observations, and
+#' then pruned on that share, from the bottom up. Each offshoot is weighed against folding it, with everything
+#' below it, back into its parent: the observations set aside that reach the parent are walked down the tree
+#' both ways, as held-out observations are placed (see `heldout` below), and the offshoot stays only if it
+#' raises the sum of their scores by more than `depth_penalty` times its depth, for each of them that ends in
+#' it (counting at least one). With `depth_penalty = 0` an offshoot stays if it predicts the observations set
+#' aside better at all; a positive penalty asks more of deeper offshoots. The observations set aside are then
+#' placed in the pruned tree and kept as members. A node that lost all its offshoots has status `"pruned"`.
+#' `max_depth` is a hard cap on top of this; [lineage_tune()] can choose both (see [tune_space()]).
+#'
 #' @section The stop rule:
 #' With `gate = TRUE` (the default) a branch becomes an offshoot only if it has at least `signature`
 #' *signature items* against the rest of its node: items held by at least `hi` of the offshoot's
@@ -49,6 +62,11 @@
 #' @param holdout Optional logical vector, laid out like `date`: observations to leave out of growing the
 #'   tree. Each is then placed in the tree and scored (`heldout` in the value), which is how
 #'   [lineage_tune()] compares trees without ground truth. They keep the lineage `fit` gives them.
+#' @param prune Grow the tree on all but `prune_share` of the observations, then prune it on those (see the
+#'   section on letting the data choose the depth).
+#' @param prune_share Share of the observations (not held out) set aside to prune on, drawn with `seed`.
+#' @param depth_penalty What an offshoot at depth `d` must add to the held-out score (summed log predictive
+#'   probability per weighted copy) for each observation set aside that ends in it, times `d`.
 #'
 #' @return An object of class `lineage_tree`, a list with:
 #' \describe{
@@ -58,7 +76,8 @@
 #'     Held-out observations are placed as described under `heldout`.}
 #'   \item{`nodes`}{One row per node: `node`, `parent` (`NA` for a lineage), `lineage`, `depth`, `path`,
 #'     `n` (observations in the node and below it), `children` (offshoots), `status` (why the node stopped
-#'     shedding offshoots: `"small"`, `"no_split"`, `"gate"`, `"max_rounds"` or `"max_depth"`), `own`
+#'     shedding offshoots: `"small"`, `"no_split"`, `"gate"`, `"max_rounds"`, `"max_depth"` or, with `prune`,
+#'     `"pruned"`), `own`
 #'     (observations that end in the node itself) and a list column `signature`: the node's signature items
 #'     against the rest of its parent (`item`, `share`, `share_other`; empty for lineages and with
 #'     `gate = FALSE`).}
@@ -67,6 +86,10 @@
 #'     child and all below it) predicts it best, while that beats the mix of the observations that stay
 #'     with the node itself; `score` is its mean log predictive probability per weighted copy under the
 #'     mix of the node it stops at, smoothed by `beta`. `NULL` without `holdout`.}
+#'   \item{`prune`}{With `prune = TRUE`, a list: `obs`, the observations set aside, and `splits`, one row per
+#'     offshoot of the grown tree, deepest first: `path` (in the grown tree), `depth`, `n`, `held` (observations
+#'     set aside that ended in it), `gain` (what it added to their summed score), `kept` and `path_after` (its
+#'     path in the pruned tree). `NULL` otherwise.}
 #'   \item{`params`}{The settings.}
 #' }
 #'
@@ -110,7 +133,10 @@ lineage_tree <- function(fit,
                          min_size = 5,
                          seed = 1,
                          cores = 1,
-                         holdout = NULL) {
+                         holdout = NULL,
+                         prune = FALSE,
+                         prune_share = 0.2,
+                         depth_penalty = 0) {
   lin <- lineage_table(fit)
   stopifnot(is.data.frame(data), all(c("obs", "item", "count") %in% names(data)))
   for (arg in c("alpha", "carry", "evidence", "slice_days", "half_life", "beta", "min_mass")) {
@@ -132,6 +158,14 @@ lineage_tree <- function(fit,
     }
   }
   if (!(is.logical(gate) && length(gate) == 1 && !is.na(gate))) stop("`gate` must be TRUE or FALSE", call. = FALSE)
+  if (!(is.logical(prune) && length(prune) == 1 && !is.na(prune))) stop("`prune` must be TRUE or FALSE", call. = FALSE)
+  if (!(is.numeric(prune_share) && length(prune_share) == 1 && is.finite(prune_share) && prune_share > 0 &&
+        prune_share < 1)) {
+    stop("`prune_share` must be a number between 0 and 1", call. = FALSE)
+  }
+  if (!(is.numeric(depth_penalty) && length(depth_penalty) == 1 && is.finite(depth_penalty) && depth_penalty >= 0)) {
+    stop("`depth_penalty` must be one number, 0 or more", call. = FALSE)
+  }
   if (!(is.numeric(cores) && length(cores) == 1 && is.finite(cores) && cores >= 1 && cores == floor(cores))) {
     stop("`cores` must be a whole number, 1 or more", call. = FALSE)
   }
@@ -143,9 +177,15 @@ lineage_tree <- function(fit,
   days <- variant_days(fit, date, ids)
   is_held <- if (is.null(holdout)) rep(FALSE, length(ids)) else as.logical(per_obs(holdout, ids, "holdout"))
   if (anyNA(is_held)) stop("`holdout` must be TRUE or FALSE for every observation", call. = FALSE)
-  # Held-out observations keep their lineage but take no part in growing the tree.
+  # With `prune`, a random share of the other observations is set aside to prune the grown tree.
+  is_prune <- rep(FALSE, length(ids))
+  if (prune) {
+    cand <- which(!is_held & !is.na(lineage))
+    is_prune[cand] <- with_seed(seed, stats::runif(length(cand))) < prune_share
+  }
+  # Held-out (and pruning) observations keep their lineage but take no part in growing the tree.
   fitted_lineage <- lineage
-  fitted_lineage[is_held] <- NA
+  fitted_lineage[is_held | is_prune] <- NA
 
   x <- row_weights(data, item_weights, part_weights) * evidence
   token <- paste(row_parts(data), as.character(data$item), sep = "\r")
@@ -262,6 +302,11 @@ lineage_tree <- function(fit,
 
   # Nodes, grown breadth first. Lineages are depth 0, biggest first, ties by id.
   sizes <- table(fitted_lineage)
+  if (prune) {
+    # A lineage whose growing observations were all set aside for pruning still gets a node.
+    extra <- setdiff(unique(lineage[is_prune]), c(names(sizes), NA))
+    sizes <- c(sizes, stats::setNames(rep(0L, length(extra)), extra))
+  }
   roots <- as.integer(names(sizes))
   roots <- roots[order(-as.integer(sizes[as.character(roots)]), roots)]
   node_members <- lapply(roots, function(k) which(fitted_lineage == k))
@@ -330,14 +375,34 @@ lineage_tree <- function(fit,
     }
   }
 
+  w_rows <- row_weights(data, item_weights, part_weights)
+  prune_table <- NULL
+  if (prune) {
+    nodes$signature <- node_sig
+    pr <- tree_prune(nodes, node_members, which(is_prune), lineage, obs_rows, token, w_rows, beta, depth_penalty)
+    nodes <- pr$nodes
+    node_sig <- nodes$signature
+    nodes$signature <- NULL
+    node_members <- pr$node_members
+    prune_table <- list(obs = ids[is_prune], splits = pr$splits)
+  }
+
   # Every observation ends in the deepest node that holds it.
   home <- rep(NA_integer_, length(ids))
   for (k in seq_len(nrow(nodes))) home[node_members[[k]]] <- k
   nodes$own <- tabulate(home, nbins = nrow(nodes))
+  if (prune) {
+    # Sizes count the observations set aside for pruning, now placed.
+    nodes$n <- nodes$own
+    for (k in rev(seq_len(nrow(nodes)))) {
+      p <- nodes$parent[k]
+      if (!is.na(p)) nodes$n[p] <- nodes$n[p] + nodes$n[k]
+    }
+  }
   heldout_table <- NULL
   if (any(is_held)) {
     placed <- tree_heldout(nodes, node_members, which(is_held & !is.na(lineage)), lineage, obs_rows, token,
-                           row_weights(data, item_weights, part_weights), beta)
+                           w_rows, beta)
     home[placed$index] <- placed$node
     heldout_table <- data.frame(obs = ids[placed$index], node = placed$node, score = placed$score,
                                 stringsAsFactors = FALSE)
@@ -351,8 +416,142 @@ lineage_tree <- function(fit,
                  regroup = regroup, regroup_share = regroup_share, max_rounds = max_rounds, alpha = alpha, carry = carry, evidence = evidence, base = base, split_merge = split_merge,
                  split_near = split_near, split_scans = split_scans, stop_after = stop_after,
                  slice_days = slice_days, half_life = half_life, beta = beta, min_mass = min_mass,
-                 sweeps = sweeps, min_size = min_size, seed = seed)
-  structure(list(obs = obs_table, nodes = nodes, heldout = heldout_table, params = params), class = "lineage_tree")
+                 sweeps = sweeps, min_size = min_size, seed = seed, prune = prune, prune_share = prune_share,
+                 depth_penalty = depth_penalty)
+  structure(list(obs = obs_table, nodes = nodes, heldout = heldout_table, prune = prune_table, params = params),
+            class = "lineage_tree")
+}
+
+# Prune a grown tree on observations set aside for it, from the bottom up. Each offshoot is weighed against
+# folding it (and everything below it) back into its parent: the observations set aside that reach the parent
+# are walked down the tree both ways (see tree_heldout()), and the offshoot stays only if it raises the sum of
+# their scores by more than `depth_penalty` times its depth for each of them that ends in it (at least one).
+# Returns the pruned nodes (renumbered, paths redrawn), their members, the placed observations (as members)
+# and one row per offshoot weighed.
+tree_prune <- function(nodes, node_members, index, lineage, obs_rows, token, w, beta, depth_penalty) {
+  n_nodes <- nrow(nodes)
+  n_vocab <- length(unique(token))
+  vocab <- unique(token[unlist(obs_rows[index], use.names = FALSE)])
+  tok <- match(token, vocab)
+  counts <- tree_counts(node_members, obs_rows, tok, w, length(vocab))
+  own <- counts$counts
+  own_total <- counts$total
+  below <- own
+  below_total <- own_total
+  for (k in rev(seq_len(n_nodes))) {
+    p <- nodes$parent[k]
+    if (!is.na(p)) {
+      below[p, ] <- below[p, ] + below[k, ]
+      below_total[p] <- below_total[p] + below_total[k]
+    }
+  }
+  log_mix <- function(cnt, total) log(cnt + beta) - log(total + beta * n_vocab)
+  own_log <- log_mix(own, own_total)
+  below_log <- log_mix(below, below_total)
+  kids <- split(seq_len(n_nodes), factor(nodes$parent, levels = seq_len(n_nodes)))
+  anc <- vector("list", n_nodes)
+  for (k in seq_len(n_nodes)) anc[[k]] <- c(if (!is.na(nodes$parent[k])) anc[[nodes$parent[k]]], k)
+  root_of <- stats::setNames(which(is.na(nodes$parent)), nodes$lineage[is.na(nodes$parent)])
+
+  walk <- function(i, k) {
+    rows <- obs_rows[[index[i]]]
+    tw <- w[rows]
+    tk <- tok[rows]
+    score_with <- function(lp) sum(tw * lp[tk]) / sum(tw)
+    repeat {
+      here <- score_with(own_log[k, ])
+      ch <- kids[[k]]
+      if (length(ch) == 0) break
+      there <- vapply(ch, function(c) score_with(below_log[c, ]), 0)
+      if (max(there) <= here) break
+      k <- ch[which.max(there)]
+    }
+    c(k, here)
+  }
+  at <- rep(NA_integer_, length(index))
+  score <- rep(NA_real_, length(index))
+  for (i in seq_along(index)) {
+    k <- unname(root_of[as.character(lineage[index[i]])])
+    if (is.na(k)) next
+    got <- walk(i, k)
+    at[i] <- got[1]
+    score[i] <- got[2]
+  }
+
+  alive <- rep(TRUE, n_nodes)
+  had_kids <- lengths(kids) > 0
+  order_ <- which(!is.na(nodes$parent))
+  order_ <- order_[order(-nodes$depth[order_], -order_)]
+  splits <- data.frame(path = nodes$path[order_], depth = nodes$depth[order_], n = nodes$n[order_],
+                       held = 0L, gain = 0, kept = TRUE, stringsAsFactors = FALSE)
+  for (j in seq_along(order_)) {
+    c <- order_[j]
+    p <- nodes$parent[c]
+    route <- which(!is.na(at))
+    route <- route[vapply(at[route], function(a) p %in% anc[[a]], NA)]
+    m <- sum(vapply(at[route], function(a) c %in% anc[[a]], NA))
+    old_log <- own_log[p, ]
+    old_kids <- kids[[p]]
+    own_log[p, ] <- log_mix(own[p, ] + below[c, ], own_total[p] + below_total[c])
+    kids[[p]] <- setdiff(old_kids, c)
+    new <- matrix(vapply(route, function(i) walk(i, p), numeric(2)), nrow = 2)
+    gain <- sum(score[route]) - sum(new[2, ])
+    keep <- gain > depth_penalty * nodes$depth[c] * max(m, 1)
+    splits$held[j] <- m
+    splits$gain[j] <- gain
+    splits$kept[j] <- keep
+    if (keep) {
+      own_log[p, ] <- old_log
+      kids[[p]] <- old_kids
+    } else {
+      own[p, ] <- own[p, ] + below[c, ]
+      own_total[p] <- own_total[p] + below_total[c]
+      gone <- which(alive & vapply(anc, function(a) c %in% a, NA))
+      node_members[[p]] <- sort(c(node_members[[p]], unlist(node_members[gone], use.names = FALSE)))
+      node_members[gone] <- list(integer())
+      alive[gone] <- FALSE
+      at[route] <- as.integer(new[1, ])
+      score[route] <- new[2, ]
+    }
+  }
+  # The observations set aside join the nodes they end in.
+  for (i in which(!is.na(at))) node_members[[at[i]]] <- c(node_members[[at[i]]], index[i])
+  node_members <- lapply(node_members, sort)
+
+  # Renumber what is left, keeping the order (breadth first, offshoots biggest first) and redrawing paths.
+  keep_nodes <- which(alive)
+  new_id <- match(seq_len(n_nodes), keep_nodes)
+  out <- nodes[keep_nodes, , drop = FALSE]
+  out$node <- seq_along(keep_nodes)
+  out$parent <- new_id[out$parent]
+  out$children <- tabulate(out$parent, nbins = nrow(out))
+  out$status[had_kids[keep_nodes] & out$children == 0] <- "pruned"
+  for (k in seq_len(nrow(out))) {
+    p <- out$parent[k]
+    if (is.na(p)) next
+    rank <- sum(out$parent[seq_len(k)] == p, na.rm = TRUE)
+    out$path[k] <- paste(out$path[p], rank, sep = ".")
+  }
+  rownames(out) <- NULL
+  splits$path_after <- ifelse(splits$kept, out$path[new_id[order_]], NA_character_)
+  list(nodes = out, node_members = node_members[keep_nodes], splits = splits)
+}
+
+# Weighted item counts of the observations in each node (rows) over a vocabulary of codes `tok`.
+tree_counts <- function(node_members, obs_rows, tok, w, n_cols) {
+  counts <- matrix(0, length(node_members), n_cols)
+  total <- numeric(length(node_members))
+  for (k in seq_along(node_members)) {
+    rows <- unlist(obs_rows[node_members[[k]]], use.names = FALSE)
+    if (length(rows) == 0) next
+    total[k] <- sum(w[rows])
+    rows <- rows[!is.na(tok[rows])]
+    if (length(rows) > 0) {
+      sums <- rowsum(w[rows], tok[rows], reorder = FALSE)
+      counts[k, as.integer(rownames(sums))] <- sums[, 1]
+    }
+  }
+  list(counts = counts, total = total)
 }
 
 # Place held-out observations in a grown tree and score them. Each starts at its lineage's node and moves
@@ -447,7 +646,7 @@ print.lineage_tree <- function(x, ...) {
   cat("Lineage tree:", sum(nodes$depth == 0), "lineages,", nrow(nodes), "nodes, deepest", max(nodes$depth), "\n")
   by_depth <- tapply(nodes$own, nodes$depth, sum)
   cat("Observations by depth:", paste(names(by_depth), by_depth, sep = ": ", collapse = ", "), "\n")
-  why <- table(factor(nodes$status, c("small", "no_split", "gate", "max_rounds", "max_depth")))
+  why <- table(factor(nodes$status, c("small", "no_split", "gate", "max_rounds", "max_depth", "pruned")))
   cat("Why nodes stop:", paste(names(why), as.integer(why), sep = " ", collapse = ", "), "\n")
   invisible(x)
 }

@@ -1,5 +1,11 @@
 # lineagedp (development version)
 
+* `lineage_tree(prune = TRUE)` lets held-out data choose how deep the tree goes. The tree is grown on all but
+  `prune_share` (default 0.2) of the observations, then pruned on that share from the bottom up: an offshoot
+  stays only if it raises the held-out score of the observations set aside by more than
+  `depth_penalty * depth` for each that ends in it. Those observations are then placed in the pruned tree.
+  The `prune` element lists every offshoot weighed (`gain`, `kept`). Off by default, so results are unchanged.
+  `tune_space("tree", depth = TRUE)` adds `max_depth` and `depth_penalty` to the tuning space.
 * New `lineage_tree()`: grows a tree of unknown depth inside each lineage by running the temporal variants
   pass recursively. Each node sheds *offshoots* round after round; what is left stays with the node, so an
   observation can end in an inner node (as a B.1 genome keeps the Pango name B.1). A stop rule keeps an
