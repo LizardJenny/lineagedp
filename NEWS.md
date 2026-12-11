@@ -1,5 +1,14 @@
 # lineagedp (development version)
 
+* Faster split-merge moves, with the same fits bit for bit (checked against the previous version on 43 fits
+  across settings, and on the SARS-CoV-2 sample at 100 and 500 a week). During a move the per-token holder
+  lists that only the Gibbs draw reads are brought up to date once at its end instead of after every
+  observation moved; `lgam` values of cluster counts are kept in a 16,384-slot table by argument, so a count
+  that comes back as observations go out and in is not recomputed; a move's slice term sums over the slice's
+  tokens rather than the whole vocabulary; and new clusters' token maps no longer allocate on a lookup. On
+  the SARS-CoV-2 sample: `lineage_tree()` at 500 a week 78 s to 50 s, `lineage_variants()` 16.5 s to 10.8 s,
+  and a split-merge `lineage_fit()` (carry 300, `split_merge = 20`) at 100 a week 162 s to 74 s.
+
 * `tree_consensus()` clusters distinct path patterns (observations with the same node in every run) rather
   than observations, weighting each by its count, and builds the distances in C++ without a full matrix. On
   a 12,000-observation lineage with 20 runs, peak memory fell from 6.0 GB to 0.9-1.6 GB and time from
