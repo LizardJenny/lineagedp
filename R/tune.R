@@ -69,6 +69,16 @@
 #' `summary()` shows which settings move the scores at all, and where a setting is flat, the current value
 #' is as good as any.
 #'
+#' @section Baselines:
+#' With `model = "baseline"`, the model is [lineage_baseline()], and its `method` (`"rcrp"`, the default,
+#' `"static"` or `"weekly"`) is given in `...` and held fixed: tune one method at a time, so that each is
+#' tuned the same way as [lineage_fit()] and on the same criteria. The default spaces ([tune_space()] with
+#' `model = "baseline"`) are `alpha` and `beta` over the same ranges as for lineages, plus `half_life` for
+#' `"rcrp"`, `link_threshold` from 0.2 to 0.6 and `memory` of 1, 2, 4 or 8 slices for `"weekly"`, and
+#' `label_weight` when there are labels; `evidence`, `item_weight` and `part_weight` can be added. The
+#' criteria are as for lineages. A static or weekly fit has no earlier slice to forecast from, so for them
+#' `"heldout"` always scores the held-out observations within their slice (`heldout_type = "within"`).
+#'
 #' @section Parallel fits:
 #' Every configuration and seed is a separate fit, and fits run in parallel. With `backend = "auto"`, the
 #' fits go through \pkg{future.apply} when a parallel `future::plan()` is set; otherwise `cores` above 1
@@ -83,8 +93,9 @@
 #' @param ... Other arguments of the model, held fixed across configurations (for example `item_weights`,
 #'   `part_weights`, `flux_dates` or `sweeps`). A setting given here and also in `space` is tuned, and the
 #'   value given here is the one configuration 0 uses.
-#' @param model `"fit"` to tune [lineage_fit()], or `"variants"` to tune [lineage_variants()] inside the
-#'   lineages of `fit`.
+#' @param model `"fit"` to tune [lineage_fit()], `"variants"` to tune [lineage_variants()] inside the
+#'   lineages of `fit`, or `"baseline"` to tune [lineage_baseline()]; give its `method` in `...` (see the
+#'   Baselines section).
 #' @param fit For `model = "variants"`: the `lineage_fit` (or data frame with `obs` and `lineage`) whose
 #'   lineages are split.
 #' @param space The settings to tune: a named list of value vectors and [tune_range()]s. `NULL` uses
@@ -146,7 +157,7 @@ lineage_tune <- function(data,
                          date = NULL,
                          label = NULL,
                          ...,
-                         model = c("fit", "variants"),
+                         model = c("fit", "variants", "baseline"),
                          fit = NULL,
                          space = NULL,
                          search = c("random", "grid"),
@@ -186,8 +197,16 @@ lineage_tune <- function(data,
   }
 
   # ---- The model and its fixed arguments -----------------------------------------------------------
-  if (model == "fit") {
-    target <- lineage_fit
+  method <- NULL
+  if (model == "baseline") {
+    method <- if (is.null(fixed$method)) "rcrp" else fixed$method
+    if (!(is.character(method) && length(method) == 1 && method %in% c("rcrp", "static", "weekly"))) {
+      stop("`method` must be \"rcrp\", \"static\" or \"weekly\"", call. = FALSE)
+    }
+    fixed$method <- method
+  }
+  if (model != "variants") {
+    target <- if (model == "fit") lineage_fit else lineage_baseline
     if (is.null(date)) stop("`date` is needed to fit lineages", call. = FALSE)
     dates <- stats::setNames(as.Date(per_obs(date, ids, "date")), ids)
     labs <- if (is.null(label)) NULL else stats::setNames(per_obs(label, ids, "label"), ids)
@@ -211,16 +230,21 @@ lineage_tune <- function(data,
 
   # ---- The space and the criteria ------------------------------------------------------------------
   if (is.null(space)) {
-    space <- tune_space(model, labels = !is.null(labs), flux = !is.null(fixed$flux_dates))
+    space <- tune_space(model, labels = !is.null(labs), flux = !is.null(fixed$flux_dates), method = method)
   }
+  if ("method" %in% names(space)) stop("tune one baseline `method` at a time", call. = FALSE)
   space <- check_space(space, target, model, fixed)
   if (length(space) == 0) stop("`space` has no settings to tune", call. = FALSE)
 
   if (is.null(criteria)) {
-    criteria <- if (model == "fit") c("heldout", "stability") else "stability"
+    criteria <- if (model == "variants") "stability" else c("heldout", "stability")
     if (!is.null(truth)) criteria <- c(criteria, "labels")
     if (length(seeds) < 2) criteria <- setdiff(criteria, "stability")
     if (length(criteria) == 0) criteria <- "halves"
+  }
+  if (model == "baseline" && method != "rcrp" && "heldout" %in% criteria && heldout_type == "ahead") {
+    # A static or weekly fit has no earlier slice to forecast from: score held-out observations within.
+    heldout_type <- "within"
   }
   criteria <- check_criteria(criteria, model, seeds, truth, space)
 
@@ -292,7 +316,7 @@ lineage_tune <- function(data,
     s <- seeds[job$seed_index]
     started <- proc.time()[["elapsed"]]
     out <- tryCatch({
-      if (model == "fit") {
+      if (model != "variants") {
         keep_ids <- if (job$role == "half") halves[[job$seed_index]] else ids
         rows <- if (job$role == "half") as.character(data$obs) %in% keep_ids else rep(TRUE, nrow(data))
         args <- fit_args(config, fixed, data[rows, , drop = FALSE])
@@ -300,7 +324,7 @@ lineage_tune <- function(data,
         if (!is.null(labs)) args$label <- labs[keep_ids]
         if (heldout_wanted && job$role == "main") args$holdout <- stats::setNames(held, ids)
         args$seed <- s
-        f <- do.call(lineage_fit, args)
+        f <- do.call(target, args)
         part <- stats::setNames(f$obs$lineage, f$obs$obs)
         sizes <- table(part)
         list(
@@ -401,6 +425,7 @@ lineage_tune <- function(data,
       criteria = criteria,
       space = space,
       model = model,
+      method = method,
       search = search,
       seeds = seeds,
       select = select,
@@ -419,7 +444,9 @@ lineage_tune <- function(data,
 #' @param lower,upper The ends of the range.
 #' @param log Draw on the log scale (for settings that act multiplicatively, such as a carry strength).
 #' @param integer Round draws to whole numbers.
-#' @param model `"fit"` for [lineage_fit()] or `"variants"` for [lineage_variants()].
+#' @param model `"fit"` for [lineage_fit()], `"variants"` for [lineage_variants()] or `"baseline"` for
+#'   [lineage_baseline()].
+#' @param method For `model = "baseline"`: the baseline's method (see [lineage_tune()]).
 #' @param labels Include `label_weight` (lineages only; set it when the fit has labels).
 #' @param flux Include `flux_carry` (lineages only; set it when the fit has `flux_dates`).
 #'
@@ -451,9 +478,22 @@ print.tune_range <- function(x, ...) {
 
 #' @rdname tune_range
 #' @export
-tune_space <- function(model = c("fit", "variants"), labels = TRUE, flux = FALSE) {
+tune_space <- function(model = c("fit", "variants", "baseline"), labels = TRUE, flux = FALSE,
+                       method = c("rcrp", "static", "weekly")) {
   model <- match.arg(model)
-  if (model == "fit") {
+  if (model == "baseline") {
+    method <- match.arg(method)
+    space <- list(
+      alpha = tune_range(1, 10, log = TRUE),
+      beta = tune_range(0.01, 0.1, log = TRUE)
+    )
+    if (method == "rcrp") space$half_life <- tune_range(3.5, 14, log = TRUE)
+    if (method == "weekly") {
+      space$link_threshold <- tune_range(0.2, 0.6)
+      space$memory <- c(1, 2, 4, 8)
+    }
+    if (labels) space$label_weight <- tune_range(0, 2)
+  } else if (model == "fit") {
     space <- list(
       alpha = tune_range(1, 10, log = TRUE),
       carry = tune_range(100, 2000, log = TRUE),
@@ -480,7 +520,8 @@ tune_space <- function(model = c("fit", "variants"), labels = TRUE, flux = FALSE
 print.lineage_tune <- function(x, ...) {
   r <- x$results
   ok <- is.na(r$error)
-  what <- if (x$model == "fit") "lineage_fit()" else "lineage_variants()"
+  what <- switch(x$model, fit = "lineage_fit()", variants = "lineage_variants()",
+                 baseline = paste0("lineage_baseline(method = \"", x$method, "\")"))
   cat("Tuning ", what, ": ", nrow(r) - 1, " configurations (", x$search, " search) and the current settings, ",
       length(x$seeds), " seed", if (length(x$seeds) > 1) "s", " each\n", sep = "")
   cat("  criteria:", paste(names(x$criteria), collapse = ", "), "(higher is better)\n")
@@ -617,20 +658,23 @@ with_seed <- function(seed, code) {
 }
 
 # The results column counting groups of 5 or more observations.
-count_name <- function(model) if (model == "fit") "lineages" else "variants"
+count_name <- function(model) if (model == "variants") "variants" else "lineages"
 
-pseudo_settings <- function(model) if (model == "fit") c("item_weight", "part_weight", "evidence") else character(0)
+pseudo_settings <- function(model) {
+  if (model == "variants") character(0) else c("item_weight", "part_weight", "evidence")
+}
 
 check_space <- function(space, target, model, fixed) {
   if (!is.list(space) || inherits(space, "tune_range") || (length(space) > 0 && is.null(names(space)))) {
     stop("`space` must be a named list of value vectors and tune_range()s", call. = FALSE)
   }
   allowed <- setdiff(c(names(formals(target)), pseudo_settings(model)),
-                     c("data", "date", "label", "seed", "holdout", "fit", "cores", "..."))
+                     c("data", "date", "label", "seed", "holdout", "fit", "cores", "...", "method"))
   unknown <- setdiff(names(space), allowed)
   if (length(unknown) > 0) {
     stop("can't tune ", paste(unknown, collapse = ", "), ": not a setting of ",
-         if (model == "fit") "lineage_fit()" else "lineage_variants()", call. = FALSE)
+         switch(model, fit = "lineage_fit()", variants = "lineage_variants()", baseline = "lineage_baseline()"),
+         call. = FALSE)
   }
   for (s in names(space)) {
     v <- space[[s]]
@@ -689,7 +733,7 @@ baseline_config <- function(space, target, fixed, model) {
   defaults <- formals(target)
   out <- lapply(names(space), function(s) {
     if (!is.null(fixed[[s]])) return(fixed[[s]])
-    if (s == "evidence" && model == "fit") return(1)
+    if (s == "evidence" && model != "variants") return(1)
     if (s == "item_weight" || s == "part_weight") {
       w <- unique(fixed[[if (s == "item_weight") "item_weights" else "part_weights"]])
       return(if (length(w) == 1) w else NA_real_)
@@ -749,7 +793,7 @@ fit_args <- function(config, fixed, data, tempering = TRUE) {
 # The recommended settings as model arguments.
 recommended_args <- function(rec, fixed, model) {
   rec <- rec[!vapply(rec, function(v) length(v) == 1 && is.na(v), logical(1))]
-  if (model == "fit") {
+  if (model != "variants") {
     if (!is.null(rec$item_weight)) {
       fixed$item_weights[] <- rec$item_weight
       rec$item_weight <- NULL
@@ -760,7 +804,7 @@ recommended_args <- function(rec, fixed, model) {
     }
     if (!is.null(rec$evidence)) {
       if (rec$evidence != 1) {
-        warning("the recommended `evidence` is ", rec$evidence, "; lineage_fit() has no such argument, so ",
+        warning("the recommended `evidence` is ", rec$evidence, "; the model has no such argument, so ",
                 "multiply `count` in the data by it before refitting", call. = FALSE)
       }
       rec$evidence <- NULL
@@ -773,7 +817,7 @@ recommended_args <- function(rec, fixed, model) {
 # that either fit splits, weighted by its size; NA if neither splits any.
 agreement <- function(a, b, model) {
   shared <- intersect(names(a$partition)[!is.na(a$partition)], names(b$partition)[!is.na(b$partition)])
-  if (model == "fit") return(adjusted_rand(a$partition[shared], b$partition[shared]))
+  if (model != "variants") return(adjusted_rand(a$partition[shared], b$partition[shared]))
 
   lin <- a$lineage[shared]
   split_a <- tapply(a$partition[shared], lin, function(p) length(unique(p)) > 1)
