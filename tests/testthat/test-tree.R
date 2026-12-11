@@ -113,3 +113,18 @@ test_that("a lineage whose observations are all held out leaves them unplaced", 
   expect_true(all(is.na(h$node)) && all(is.na(h$score)))
   expect_true(all(is.finite(tree$heldout$score[!tree$heldout$obs %in% fit$obs[1:3]])))
 })
+
+test_that("lineage_tune() can split one lineage fit per seed and score stability across the fits", {
+  s <- nested_truth()
+  fit2 <- s$fit
+  fit2$lineage <- fit2$lineage + 10L            # the same lineages under other ids, as a refit would give
+  space <- list(evidence = c(0.35, 1))
+  one <- lineage_tune(s$data, model = "tree", fit = s$fit, space = space, search = "grid", seeds = 1:2)
+  two <- lineage_tune(s$data, model = "tree", fit = list(s$fit, fit2), space = space, search = "grid", seeds = 1:2)
+  expect_true(all(is.finite(two$results$stability)))
+  expect_true(all(two$results$stability <= 1))
+  # Held-out scores don't depend on the lineage ids.
+  expect_equal(two$results$heldout, one$results$heldout)
+  expect_error(lineage_tune(s$data, model = "tree", fit = list(s$fit, fit2, s$fit), space = space, seeds = 1:2),
+               "one per seed")
+})

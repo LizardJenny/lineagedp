@@ -47,7 +47,11 @@ within each lineage, as for variants); the count column is \code{nodes}, the nod
 with 5 or more observations. \code{"ncrp"} tunes \code{\link[=lineage_ncrp]{lineage_ncrp()}}; see the Trees of unknown depth section.}
 
 \item{fit}{For \code{model = "variants"} or \code{"tree"}: the \code{lineage_fit} (or data frame with \code{obs} and
-\code{lineage}) whose lineages are split.}
+\code{lineage}) whose lineages are split. It can also be a list of them, one per seed in \code{seeds}: seed
+\code{k} then splits fit \code{k}, and \code{"stability"} compares whole paths (lineage and builds) across the
+fits, so it also counts the noise that comes from refitting the lineages. With one fit, stability
+only compares the splits of that fit within each lineage, which can overstate how stable the
+builds are once the lineages are refitted with another seed.}
 
 \item{depth}{For \code{model = "ncrp"}: the depth at which trees are cut before they are compared by
 \code{"stability"}, \code{"halves"} and \code{"labels"} (see \code{\link[=ncrp_cut]{ncrp_cut()}}). \code{NULL} (the default) or \code{Inf} compares
