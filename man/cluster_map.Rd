@@ -24,6 +24,7 @@ plot_clusters(
   col = NULL,
   labels = TRUE,
   cex = 0.7,
+  main = NULL,
   ...
 )
 }
@@ -49,6 +50,8 @@ other observations are drawn in grey.}
 \item{labels}{Write each coloured group's name at its centre.}
 
 \item{cex}{Point size.}
+
+\item{main}{Title (by default it says what the colours are).}
 
 \item{...}{Passed to \code{\link[graphics:plot.default]{graphics::plot()}}.}
 }

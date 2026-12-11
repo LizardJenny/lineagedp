@@ -7,7 +7,7 @@
 \method{plot}{lineage_fit}(
   x,
   type = c("shares", "timeline", "variants", "signature", "drift", "diagnostics",
-    "clusters"),
+    "clusters", "labels"),
   data = NULL,
   variants = NULL,
   lineage = NULL,
@@ -72,6 +72,9 @@ the held-out log predictive scores if the fit has a \code{holdout}. See \code{\l
 \item{\code{"clusters"}}{A map of the observations, one point each, placed by item mix and coloured by
 lineage (the \code{top} biggest), or with \code{variants} by variant within \code{lineage}. Needs \code{data}; pass
 \code{slices} (through \code{...}) to map a window. See \code{\link[=cluster_map]{cluster_map()}}.}
+\item{\code{"labels"}}{A heat map of the lineages against the labels of their observations: which labels a
+lineage takes in and which it cuts in two. Pass \code{labels} (through \code{...}) for labels the fit didn't
+see. See \code{\link[=plot_labels]{plot_labels()}}.}
 }
 }
 
@@ -86,6 +89,7 @@ plot(fit, "signature", data = sim$data, top = 4)
 plot(fit, "drift", data = sim$data)
 plot(fit, "diagnostics")
 plot(fit, "clusters", data = sim$data)
+plot(fit, "labels")
 v <- lineage_variants(fit, sim$data, sim$item_weights, sim$part_weights)
 plot(fit, "variants", variants = v)
 }

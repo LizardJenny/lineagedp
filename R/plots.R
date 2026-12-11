@@ -26,6 +26,9 @@
 #'   \item{`"clusters"`}{A map of the observations, one point each, placed by item mix and coloured by
 #'     lineage (the `top` biggest), or with `variants` by variant within `lineage`. Needs `data`; pass
 #'     `slices` (through `...`) to map a window. See [cluster_map()].}
+#'   \item{`"labels"`}{A heat map of the lineages against the labels of their observations: which labels a
+#'     lineage takes in and which it cuts in two. Pass `labels` (through `...`) for labels the fit didn't
+#'     see. See [plot_labels()].}
 #' }
 #'
 #' @param x A `lineage_fit`.
@@ -57,11 +60,12 @@
 #' plot(fit, "drift", data = sim$data)
 #' plot(fit, "diagnostics")
 #' plot(fit, "clusters", data = sim$data)
+#' plot(fit, "labels")
 #' v <- lineage_variants(fit, sim$data, sim$item_weights, sim$part_weights)
 #' plot(fit, "variants", variants = v)
 #' @export
 plot.lineage_fit <- function(x,
-                             type = c("shares", "timeline", "variants", "signature", "drift", "diagnostics", "clusters"),
+                             type = c("shares", "timeline", "variants", "signature", "drift", "diagnostics", "clusters", "labels"),
                              data = NULL,
                              variants = NULL,
                              lineage = NULL,
@@ -83,7 +87,8 @@ plot.lineage_fit <- function(x,
                        top = top %||% 15, ...),
     diagnostics = plot_diagnostics(x, min_n = min_n, ...),
     clusters = plot_clusters(x, need(data, "data", type), variants = variants, lineage = lineage,
-                             top = top %||% 8, col = col, ...)
+                             top = top %||% 8, col = col, ...),
+    labels = plot_labels(x, ...)
   )
   invisible(x)
 }

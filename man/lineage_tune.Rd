@@ -86,6 +86,10 @@ An object of class \code{lineage_tune}, a list with:
 setting, one per criterion, \code{lineages} (or \code{variants}), \code{pareto} (on the Pareto front), \code{score} (the mean percentile
 rank used by \code{select = "balanced"}), \code{seconds} (summed over its fits) and \code{error} (the first error any
 of its fits gave, if one failed).}
+\item{\code{by_seed}}{One row per configuration, seed and criterion: \code{config}, \code{seed}, \code{criterion} and \code{value},
+the criterion for that seed alone (for \code{"stability"}, the seed's mean agreement with the other seeds),
+so the spread between seeds shows how much of a difference between configurations is noise.
+Configurations that failed have no rows.}
 \item{\code{recommended}}{The arguments given in \code{...} with the recommended settings in place, a named list
 ready for \code{\link[=do.call]{do.call()}} with the model (see the examples).}
 \item{\code{best}}{The row of \code{results} recommended.}

@@ -12,6 +12,17 @@
   distances) and coloured by lineage, or by variant within one lineage. `slices` maps a window.
   `cluster_map()` gives the coordinates.
 
+* `plot_labels()` (also `plot(fit, "labels")`) and `label_table()`: fitted lineages against the labels of their
+  observations, or any labels you pass, as a heat map of each label's share in each lineage.
+
+* Tuning diagnostics. `lineage_tune()` results gain `by_seed`, each criterion seed by seed (stability per seed is
+  its mean agreement with the other seeds; the means are the scores, as before). `plot()` on a `lineage_tune`
+  gains `type = "pairs"` (every pair of criteria and the lineage count), `"count"` (each criterion against the
+  lineage count), `"heatmap"` (a criterion over two settings, binned, nothing smoothed) and `"seeds"` (the spread
+  between seeds of the best configurations). `tune_refit()` refits the current and recommended settings, and
+  `plot_compare()` draws two fits side by side (`"shares"`, `"timeline"`, `"clusters"`) or as a cross-table of
+  their lineages (`"crosstab"`).
+
 * `summary()` on a `lineage_fit`: lineages and variants, events, the biggest lineages with their share, peak
   share and signature items, the settings and diagnostics, with a print method.
 

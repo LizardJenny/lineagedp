@@ -29,6 +29,7 @@
 #' @param col Optional colours, one per lineage or variant coloured.
 #' @param labels Write each coloured group's name at its centre.
 #' @param cex Point size.
+#' @param main Title (by default it says what the colours are).
 #' @param ... Passed to [graphics::plot()].
 #'
 #' @return `cluster_map()`: a data frame with one row per mapped observation: `obs`, `x`, `y`, `lineage`,
@@ -100,6 +101,7 @@ plot_clusters <- function(fit,
                           col = NULL,
                           labels = TRUE,
                           cex = 0.7,
+                          main = NULL,
                           ...) {
   m <- cluster_map(fit, data, slices = slices, variants = variants)
   g <- map_groups(fit, m, variants, lineage, top)
@@ -115,7 +117,7 @@ plot_clusters <- function(fit,
                  xlim = pad(m$x), ylim = pad(m$y),
                  xlab = sprintf("Component 1 (%.0f%%)", 100 * explained[1]),
                  ylab = sprintf("Component 2 (%.0f%%)", 100 * explained[2]),
-                 main = g$title, ...)
+                 main = main %||% g$title, ...)
   if (labels && length(g$levels) > 0) {
     centre <- function(v) tapply(v[g$group != "other"], factor(g$group[g$group != "other"], g$levels), stats::median)
     graphics::text(centre(m$x), centre(m$y), g$levels, cex = 0.75, font = 2, pos = 3, offset = 0.6, xpd = NA)

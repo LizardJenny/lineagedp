@@ -175,6 +175,39 @@ summary(tuned)
 plot(tuned)
 ```
 
+A few more views of the run. `"pairs"` puts every pair of criteria (and the lineage count) in one grid, to show
+where they pull apart. `"count"` puts each criterion against the number of lineages a configuration finds; a
+criterion that rises with the count may be rewarding a finer cut rather than a better one. `"heatmap"` shows the
+mean of a criterion over two settings, for interactions the one-setting panels hide (ranges from a random search
+are cut into bins, and empty cells stay blank). `"seeds"` shows each criterion seed by seed for the best
+configurations, so you can see whether the recommendation is clearly better or within the noise between seeds.
+
+```{r, fig.height = 6}
+plot(tuned, type = "pairs")
+```
+
+```{r, fig.height = 4}
+plot(tuned, type = "count")
+plot(tuned, type = "seeds")
+```
+
+```{r, fig.height = 5}
+plot(tuned, type = "heatmap", settings = c("carry", "half_life"), bins = 3)
+```
+
+`tune_refit()` fits the current and recommended settings on all the data, and `plot_compare()` draws the two
+side by side, or as a cross-table of their lineages: a column with two strong cells is a lineage of the
+recommended fit that the current settings cut in two.
+
+```{r, fig.width = 10, fig.height = 4}
+fits <- tune_refit(tuned, sim$data, sim$info$date, sim$info$label)
+plot_compare(fits)
+```
+
+```{r, fig.height = 5.5}
+plot_compare(fits, "crosstab")
+```
+
 The recommended settings come with the fixed arguments, ready to refit:
 
 ```{r}
@@ -267,7 +300,7 @@ sm <- lineage_fit(sim$data, sim$info$date,
 sm$splits
 ```
 
-`plot()` draws seven views of a fit with base graphics, chosen by `type`. `"shares"` (the default) is the share of
+`plot()` draws eight views of a fit with base graphics, chosen by `type`. `"shares"` (the default) is the share of
 each lineage over time, as lines or stacked:
 
 ```{r}
@@ -308,6 +341,15 @@ seeds of `lineage_seeds()`.
 ```{r, fig.height = 5}
 plot(fit, "diagnostics")
 plot_seeds(runs)
+```
+
+`plot_labels()` (or `plot(fit, "labels")`) sets the fitted lineages against the labels of their observations, such
+as community deck names: each cell is the share of a label's observations in a lineage. A column with two strong
+cells is a name the fit cuts in two; a row with several is a lineage that takes in several names. Pass `labels`
+to check against labels the fit didn't see, such as hand labels:
+
+```{r, fig.height = 5.5}
+plot_labels(fit)
 ```
 
 `plot_clusters()` (or `plot(fit, "clusters", data = ...)`) maps the observations, one point each, so that
