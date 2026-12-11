@@ -21,6 +21,10 @@ lineage_fit(
   beta = 0.03,
   label_weight = 1,
   label_beta = 0.5,
+  label_accuracy = NULL,
+  label_strength = NULL,
+  label_accuracy_half_life = Inf,
+  label_accuracy_date = NULL,
   min_label = 5,
   group_start = TRUE,
   min_mass = 0.05,
@@ -92,7 +96,21 @@ the earliest date.}
 \item{label_weight}{Weight of the label as evidence (0 turns the label likelihood off, but labels
 still guide the starting placement).}
 
-\item{label_beta}{Dirichlet smoothing of a cluster's label mix.}
+\item{label_beta}{Dirichlet smoothing of a cluster's label mix (not used with \code{label_accuracy}, other than
+to set the default \code{label_strength}).}
+
+\item{label_accuracy}{Optional accuracy of the names (see the Label accuracy section): one share from 0
+to 1, a named vector of per-name shares with one unnamed entry for all other names, or the result of
+\code{\link[=label_accuracy]{label_accuracy()}}. \code{NULL} uses the flat prior.}
+
+\item{label_strength}{Total of the Dirichlet name prior with \code{label_accuracy}. \code{NULL}: the strength
+estimated by \code{\link[=label_accuracy]{label_accuracy()}} if it is given, else \code{L * label_beta} (the flat prior's total).}
+
+\item{label_accuracy_half_life}{Half-life in days of the accuracy's pull towards \code{1 / L}, away from
+\code{label_accuracy_date}. \code{Inf} (the default): no drift.}
+
+\item{label_accuracy_date}{The date the accuracy holds on (for example the end of the calibration
+period). \code{NULL}: the start of the first slice.}
 
 \item{min_label}{A label needs at least this many observations to be used.}
 
@@ -206,6 +224,25 @@ its observations one at a time instead, each drawn from its conditional given th
 first slice still starts with one cluster per label). One observation rarely outweighs a large carried
 cluster, so this seldom opens a lineage for a new deck in its first week; it is there to measure what
 the grouped placement adds.
+}
+
+\section{Label accuracy}{
+
+The flat name prior (\code{label_beta}) says nothing about how often names are right. If you can measure that
+on a calibration period with known truth (with \code{\link[=label_accuracy]{label_accuracy()}}), \code{label_accuracy} builds it into the
+prior: each lineage has an \emph{own} name, and its name mix is Dirichlet with mean \code{p} on the own name and
+\code{(1 - p) / (L - 1)} on each of the other \code{L} names, and total \code{label_strength}, which says how closely
+each lineage keeps to that accuracy. The own name is not fixed by hand: it is a latent variable, equally
+likely to be any name for a new lineage, summed out of the marginal, so its weight follows the names a
+lineage collects, and a lineage that is renamed moves to its new name. A single accuracy predicts a new
+lineage's first name with probability \code{1 / L}, as the flat prior does. \code{label_accuracy} can also give
+each name its own accuracy (a named vector, its unnamed entry the accuracy of the rest); the time spent
+on names grows with the number of distinct accuracies, so keep that small. Accuracy measured in one
+period may not hold in another: with \code{label_accuracy_half_life}, the accuracy of the slice starting on
+day \code{t} is pulled towards \code{1 / L} (names carry no information) by \verb{0.5^(|t - date| / half_life)}, from
+\code{label_accuracy_date}. At \code{1 / L} the prior is the flat one with \code{label_beta = label_strength / L}.
+\code{label_weight} still tempers the names' likelihood. With \code{label_accuracy = NULL} (the default) fits are
+bit for bit as without it.
 }
 
 \section{Flux}{
