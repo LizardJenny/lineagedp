@@ -9,6 +9,7 @@
 
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -47,6 +48,36 @@ inline double lgam(double x) {
   const double s = (x - 0.5) * std::log(x) - x + HALF_LOG_2PI + (1 / x) * series;
   return shift == 1 ? s : s - std::log(shift);
 }
+
+// A small direct-mapped cache of lgam by argument. get(x) returns exactly lgam(x): a slot is reused only
+// when it holds the same double. clear() empties it in O(slots touched).
+struct LgamCache {
+  static const int SLOTS = 1024;
+  double key[SLOTS], val[SLOTS];
+  int used[SLOTS];
+  int n_used = 0;
+  LgamCache() {
+    for (int q = 0; q < SLOTS; q++) key[q] = R_NaN;
+  }
+  double get(double x) {
+    if (x != x) return lgam(x);  // NaN marks an empty slot, so it is never stored
+    uint64_t bits;
+    std::memcpy(&bits, &x, sizeof bits);
+    bits ^= bits >> 29;
+    bits *= 0xbf58476d1ce4e5b9ULL;
+    bits ^= bits >> 32;
+    const int q = static_cast<int>(bits & (SLOTS - 1));
+    if (key[q] == x) return val[q];
+    if (key[q] != key[q]) used[n_used++] = q;  // first use of the slot since clear()
+    key[q] = x;
+    val[q] = lgam(x);
+    return val[q];
+  }
+  void clear() {
+    for (int u = 0; u < n_used; u++) key[used[u]] = R_NaN;
+    n_used = 0;
+  }
+};
 
 // Draw an index from unnormalised log probabilities lp[0..n). Overwrites lp.
 inline int sample_log(std::vector<double>& lp, int n, Mulberry& rng) {

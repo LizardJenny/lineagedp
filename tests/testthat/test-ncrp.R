@@ -91,3 +91,16 @@ test_that("top anchors the top level and the tree grows only below it", {
   o3 <- f3$obs[!is.na(f3$obs$node) & !is.na(f3$obs$top), ]
   expect_equal(adjusted_rand(sub("\\..*$", "", o3$path), o3$top), 1)
 })
+
+test_that("lineage_ncrp() refuses an NA in holdout", {
+  sim <- simulate_tree(weeks = 4, per_week = 20, seed = 1)
+  held <- rep(FALSE, nrow(sim$info))
+  held[3] <- NA
+  expect_error(lineage_ncrp(sim$data, sim$info$date, holdout = held, sweeps = 2), "TRUE or FALSE")
+})
+
+test_that("parse_paths() expands an alias that starts with itself only once", {
+  expect_identical(parse_paths(c("X.1", "Y"), alias = list(X = "X.9")), list(c("X", "9", "1"), "Y"))
+  expect_identical(parse_paths("BQ.1", alias = list(BQ = "BE.1.1.1", BE = "BA.5.3.1", BA = "B.1.1.529")),
+                   list(c("B", "1", "1", "529", "5", "3", "1", "1", "1", "1", "1")))
+})

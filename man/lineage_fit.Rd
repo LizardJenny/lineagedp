@@ -282,6 +282,9 @@ at once. With \code{split_merge} above 0, each sweep is followed by that many sp
 the slice (Jain and Neal 2004, with a restricted Gibbs launch of \code{split_scans} scans): split a cluster
 in two, merge a cluster opened this slice into another, or reshuffle two clusters' observations. A
 share \code{split_near} of the pairs is drawn from each observation's 10 nearest observations in the slice.
+Finding those neighbours compares every pair of observations in the slice, which dominates a large
+one-slice fit. \code{options(lineagedp.threads = k)} spreads it over \code{k} threads (default 1); the neighbours,
+and so the fit, are the same for any \code{k}.
 Paper 1 reports the plain Gibbs fit and uses guarded split-merge (\code{split_merge = 20}) as a check on it.
 
 Split guard: an unguarded sampler cuts a lineage with two builds into two lineages whenever the
