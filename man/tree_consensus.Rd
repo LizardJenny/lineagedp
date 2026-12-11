@@ -4,35 +4,16 @@
 \alias{tree_consensus}
 \title{Consensus of lineage trees grown with different seeds}
 \usage{
-tree_consensus(
-  trees,
-  data = NULL,
-  cut = 0.5,
-  min_size = NULL,
-  gate = !is.null(data),
-  signature = NULL,
-  hi = NULL,
-  lo = NULL,
-  item_weights = NULL,
-  part_weights = NULL
-)
+tree_consensus(trees, cut = 0.5, min_size = NULL)
 }
 \arguments{
 \item{trees}{A list of two or more \code{lineage_tree}s from \code{\link[=lineage_tree]{lineage_tree()}}, grown on the same fit (for
 example with \code{seed = 1:20}).}
 
-\item{data}{The data the trees were grown from, as for \code{\link[=lineage_tree]{lineage_tree()}}. Needed only for \code{gate = TRUE}.}
-
 \item{cut}{Share of runs (averaged over pairs, by average linkage) that must put two groups together for the
 consensus to keep them together.}
 
 \item{min_size}{Smallest consensus child. By default, the trees' own \code{min_size}.}
-
-\item{gate}{Apply the stop rule to each consensus child (see above). The default is \code{TRUE} when \code{data} is given.}
-
-\item{signature, hi, lo}{The stop rule, as for \code{\link[=lineage_tree]{lineage_tree()}}. By default, the trees' own.}
-
-\item{item_weights, part_weights}{As for \code{\link[=lineage_tree]{lineage_tree()}}. By default, the trees' own.}
 }
 \value{
 A \code{tree_consensus}: a list with \code{obs} (a data frame with \code{obs}, \code{lineage}, \code{depth} and \code{path},
@@ -54,10 +35,9 @@ least half the runs put their observations together. Groups under \code{min_size
 split. Each group is then split again, one level deeper, until no node splits or the runs' deepest level is
 reached. Children are numbered biggest first.
 
-With \code{gate = TRUE}, each child must also pass the stop rule of \code{\link[=lineage_tree]{lineage_tree()}} against the rest of its node:
-at least \code{signature} items held by at least \code{hi} of the child and at most \code{lo} of the node's other
-observations. Only items that count in full (item weight and part weight both 1) are eligible. A child
-that fails stays with the node. This needs \code{data}.
+Observations with the same node in every run are clustered as one item weighted by their number, which
+gives the same average linkage with far less memory. Ties are broken in a fixed order (observations and
+runs sorted), so the consensus does not depend on the order the trees or their observations come in.
 }
 
 \examples{
@@ -66,6 +46,6 @@ fit <- lineage_fit(sim$data, sim$info$date, sim$info$label,
                    item_weights = sim$item_weights, part_weights = sim$part_weights)
 trees <- lapply(1:3, function(s) lineage_tree(fit, sim$data, sim$item_weights, sim$part_weights,
                                               max_depth = 2, seed = s))
-cons <- tree_consensus(trees, sim$data)
+cons <- tree_consensus(trees)
 head(tree_cut(cons, 1))
 }

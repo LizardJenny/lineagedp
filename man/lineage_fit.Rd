@@ -45,9 +45,7 @@ lineage_fit(
   split_scans = 5,
   split_guard = TRUE,
   split_guard_parts = NULL,
-  split_guard_drop = NULL,
-  anneal = 0,
-  anneal_temp = 4
+  split_guard_drop = NULL
 )
 }
 \arguments{
@@ -148,8 +146,6 @@ Gibbs scans that build each proposal.}
 \item{split_guard_parts, split_guard_drop}{Parts whose items the guard reads, and items it ignores.
 \code{NULL} (the defaults): the parts not given a weight below 1 in \code{part_weights}, and the items given a
 weight below 1 in \code{item_weights}.}
-
-\item{anneal, anneal_temp}{Sweeps of each slice that are annealed (0: none), and the starting temperature.}
 }
 \value{
 An object of class \code{lineage_fit}, a list with:
@@ -282,6 +278,9 @@ at once. With \code{split_merge} above 0, each sweep is followed by that many sp
 the slice (Jain and Neal 2004, with a restricted Gibbs launch of \code{split_scans} scans): split a cluster
 in two, merge a cluster opened this slice into another, or reshuffle two clusters' observations. A
 share \code{split_near} of the pairs is drawn from each observation's 10 nearest observations in the slice.
+Finding those neighbours compares every pair of observations in the slice, which dominates a large
+one-slice fit. \code{options(lineagedp.threads = k)} spreads it over \code{k} threads (default 1); the neighbours,
+and so the fit, are the same for any \code{k}.
 Paper 1 reports the plain Gibbs fit and uses guarded split-merge (\code{split_merge = 20}) as a check on it.
 
 Split guard: an unguarded sampler cuts a lineage with two builds into two lineages whenever the
@@ -292,10 +291,6 @@ observation's signature items are its distinct items with a positive count, leav
 \code{split_guard_drop} and items in parts other than \code{split_guard_parts}; by default the items and parts
 given a weight below 1 (lands and the sideboard in the card-game setup). \code{split_guard = NULL} turns the
 guard off.
-
-Annealing: with \code{anneal} above 0, the first \code{anneal} sweeps of each slice run at a temperature falling
-geometrically from \code{anneal_temp} to 1 (the Gibbs conditionals and the split-merge acceptance use the log
-target divided by it).
 }
 
 \examples{

@@ -39,7 +39,6 @@ const cases = [
   { id: 'split-plain', opts: { ...SM } },
   { id: 'split-guard', opts: { ...SM, smGuard: true } },
   { id: 'split-guard-settings', opts: { ...SM, smGuard: { sig: 2, hi: 0.6, lo: 0.2 }, smScans: 3 } },
-  { id: 'split-guard-anneal', opts: { ...SM, smGuard: true, anneal: 10, temp0: 4 } },
 ];
 const { lists, names, truth, build } = simulate(17);
 for (const c of cases) {
