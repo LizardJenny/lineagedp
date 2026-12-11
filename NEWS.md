@@ -35,6 +35,17 @@
   `near`, 0.65) to a lineage of the slice before is marked as an inferred `offshoot` of it. Also
   `signature_items()`, `item_drift()`, `variant_shares()` and `slice_diagnostics()`.
 
+* `lineage_fit()` can build measured name accuracy into the name prior (`label_accuracy`, off by default; fits
+  without it are bit for bit the same). Each lineage has a latent own name, uniform over the names and summed
+  out, and given it a Dirichlet name mix with mean `p` on the own name and `(1 - p) / (L - 1)` on each other
+  name, of total `label_strength`. A single accuracy, or per-name accuracies (a named vector with one unnamed
+  default). `label_accuracy_half_life` pulls the accuracy towards `1 / L` (the flat prior) with distance in days
+  from `label_accuracy_date`, for accuracy that drifts after the calibration period. New `label_accuracy()`
+  measures it where a truth is known: the accuracy and strength by beta-binomial maximum likelihood over the
+  true lineages (the prior's own two numbers, so this is empirical Bayes), per-name accuracies shrunk towards
+  them, and the confusion between names. Own names are the true names or each lineage's most common name, so a
+  calibration fit works too. On simulated data a fit with the prior takes about twice as long as without.
+
 * `lineage_fit()` uses far less memory on large vocabularies. A cluster opened in the current slice now
   stores only the tokens it holds, and gets full-vocabulary arrays only if it is still open at the end of
   the slice. The first slice starts with one cluster per unlabelled observation, which with dense arrays

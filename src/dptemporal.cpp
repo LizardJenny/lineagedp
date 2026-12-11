@@ -181,7 +181,9 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
                      int guard = 0, int guard_sig = 5, double guard_hi = 0.75, double guard_lo = 0.15,
                      int anneal = 0, double temp0 = 1,
                      int group_start = 1,
-                     IntegerVector lab_ptr = IntegerVector(), IntegerVector lab_idx = IntegerVector()) {
+                     IntegerVector lab_ptr = IntegerVector(), IntegerVector lab_idx = IntegerVector(),
+                     NumericVector acc_p = NumericVector(), double acc_c = 0,
+                     double acc_half = 0, double acc_day = NA_REAL) {
   // ---- Tokenise ------------------------------------------------------------------------------------
   int V = 0;
   std::vector<Obs> obs = tokenise(row_obs, row_key, row_x, n, V);
@@ -260,6 +262,85 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
   for (int i = 0; i < n; i++)
     for (size_t j = 0; j < bag[i].size(); j++) bag_new[i] += j ? std::log(lb / (L * lb + j)) : lab_new;
 
+  // ---- Label-accuracy prior (off unless acc_p is given; see the top of lineage_fit's Labels section) ----
+  // Each cluster has a latent "own" name o, uniform over the L names. Given o, its name mix is
+  // Dirichlet(c x pi_o), where pi_o puts p_o on o and (1 - p_o) / (L - 1) on every other name: names are
+  // right a share p_o of the time, and c (acc_c) says how closely each cluster keeps to that. The own name
+  // is summed out, so a cluster's name marginal is a mixture over o of Dirichlet-multinomials, and nothing
+  // decides a cluster's own name by hand: a new cluster starts with every name equally likely to be its own,
+  // and the weights follow the names it collects (a renamed lineage moves its weight to the new name).
+  // With one accuracy for all names this prior predicts a new cluster's first name with probability 1 / L,
+  // as the flat prior does. Names are grouped by their accuracy (one group for a single p), so a marginal
+  // costs (names the cluster holds) x (groups), not L. Drift: in the slice starting on day t, every p_o is
+  // pulled towards 1 / L (no information) by 0.5^(|t - acc_day| / acc_half); at 1 / L the prior is the flat
+  // Dirichlet(c / L); acc_half 0 or Inf means no drift. Off, none of this runs and fits are bit for bit as before.
+  const bool use_acc = acc_p.size() == L && L >= 2;
+  std::vector<int> acc_grp(use_acc ? L : 0, 0);  // each name's accuracy group
+  std::vector<double> acc_p0, acc_m;          // a group's accuracy as given, and its number of names
+  if (use_acc) {
+    std::unordered_map<double, int> gi;
+    for (int l = 0; l < L; l++) {
+      auto it = gi.find(acc_p[l]);
+      if (it == gi.end()) {
+        it = gi.emplace(acc_p[l], static_cast<int>(acc_p0.size())).first;
+        acc_p0.push_back(acc_p[l]);
+        acc_m.push_back(0);
+      }
+      acc_grp[l] = it->second;
+      acc_m[it->second] += 1;
+    }
+  }
+  const int AG = static_cast<int>(acc_p0.size());
+  // This slice's values per group: c p (own name) and c q (any other name), and their lgam.
+  std::vector<double> acc_cp(AG), acc_cq(AG), acc_lcp(AG), acc_lcq(AG);
+  const double acc_lgc = use_acc ? lgam(acc_c) : 0, acc_logL = std::log(static_cast<double>(std::max(L, 1)));
+  auto acc_set = [&](double day_t) {
+    const double f = !(acc_half > 0) || std::isinf(acc_half) || ISNAN(acc_day) ? 1.0 : std::pow(0.5, std::fabs(day_t - acc_day) / acc_half);
+    for (int g = 0; g < AG; g++) {
+      const double p = 1.0 / L + (acc_p0[g] - 1.0 / L) * f;
+      acc_cp[g] = acc_c * p;
+      acc_cq[g] = acc_c * (1 - p) / (L - 1);
+      acc_lcp[g] = lgam(acc_cp[g]);
+      acc_lcq[g] = lgam(acc_cq[g]);
+    }
+  };
+  std::vector<double> acc_terms, acc_base(AG), acc_dl(AG);
+  std::vector<int> acc_sg(AG), acc_bg(AG);
+  auto acc_lse = [&]() {
+    double mx = R_NegInf;
+    for (double v : acc_terms) if (v > mx) mx = v;
+    double a = 0;
+    for (double v : acc_terms) a += std::exp(v - mx);
+    return mx + std::log(a);
+  };
+  // Log marginal of name counts cnt[0..m) of the distinct names labs[0..m) under the prior.
+  auto acc_lml = [&](const int* labs, const double* cnt, size_t m) {
+    double N = 0;
+    for (int g = 0; g < AG; g++) { acc_base[g] = 0; acc_sg[g] = 0; }
+    for (size_t j = 0; j < m; j++) {
+      N += cnt[j];
+      if (cnt[j] != 0) for (int g = 0; g < AG; g++) acc_base[g] += lgam(cnt[j] + acc_cq[g]) - acc_lcq[g];
+    }
+    acc_terms.clear();
+    for (size_t j = 0; j < m; j++) {
+      const int g = acc_grp[labs[j]];
+      acc_sg[g]++;
+      double t = acc_base[g];
+      if (cnt[j] != 0) t += lgam(cnt[j] + acc_cp[g]) - acc_lcp[g] - lgam(cnt[j] + acc_cq[g]) + acc_lcq[g];
+      acc_terms.push_back(t);
+    }
+    for (int g = 0; g < AG; g++) {
+      if (acc_m[g] > acc_sg[g]) acc_terms.push_back(std::log(acc_m[g] - acc_sg[g]) + acc_base[g]);
+    }
+    return acc_lgc - lgam(N + acc_c) + acc_lse() - acc_logL;
+  };
+  std::vector<double> acc_ones;
+  auto acc_new = [&](int i) {
+    const std::vector<int>& B = bag[i];
+    if (acc_ones.size() < B.size()) acc_ones.assign(B.size(), 1.0);
+    return acc_lml(B.data(), acc_ones.data(), B.size());
+  };
+
   // ---- Slices --------------------------------------------------------------------------------------
   // Slice 0 starts on t0_in, which must be on or before the earliest date; NaN means the earliest
   // date. Empty slices are kept: the clusters still decay through them.
@@ -291,6 +372,103 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
   // ---- Cluster bookkeeping -------------------------------------------------------------------------
   std::vector<Cluster> K;
   std::vector<Holders> holders(V);
+
+  // Label-accuracy prior: per cluster, the names it has held (in order of first use) and a cache of its
+  // marginal's pieces, refreshed when its name counts or the slice's prior change.
+  struct AccCache {
+    bool dirty = true;
+    std::vector<int> seen;
+    std::vector<char> in;
+    std::vector<double> d, base;  // per seen name: own-name term; per group: the other-name sum
+    std::vector<int> sg;          // seen names per group
+    double lse = 0, N = 0;
+  };
+  std::vector<AccCache> ac;
+  std::vector<char> acc_mark(use_acc ? L : 0, 0);
+  auto acc_refresh = [&](int k) {
+    AccCache& a = ac[k];
+    if (!a.dirty) return;
+    const Cluster& c = K[k];
+    a.N = c.carry_lab_total + c.now_lab_total;
+    a.base.assign(AG, 0.0);
+    a.sg.assign(AG, 0);
+    a.d.resize(a.seen.size());
+    for (size_t j = 0; j < a.seen.size(); j++) {
+      const int l = a.seen[j];
+      const double x = c.carry_lab[l] + c.now_lab[l];
+      const int g = acc_grp[l];
+      a.sg[g]++;
+      a.d[j] = 0;
+      if (x != 0) {
+        for (int h = 0; h < AG; h++) a.base[h] += lgam(x + acc_cq[h]) - acc_lcq[h];
+        a.d[j] = lgam(x + acc_cp[g]) - acc_lcp[g] - lgam(x + acc_cq[g]) + acc_lcq[g];
+      }
+    }
+    acc_terms.clear();
+    for (size_t j = 0; j < a.seen.size(); j++) acc_terms.push_back(a.base[acc_grp[a.seen[j]]] + a.d[j]);
+    for (int g = 0; g < AG; g++) {
+      if (acc_m[g] > a.sg[g]) acc_terms.push_back(std::log(acc_m[g] - a.sg[g]) + a.base[g]);
+    }
+    a.lse = acc_lse();
+    a.dirty = false;
+  };
+  // Log predictive of observation i's names under cluster k: marginal with them over marginal without.
+  auto acc_pred = [&](int k, int i) {
+    acc_refresh(k);
+    const AccCache& a = ac[k];
+    const Cluster& c = K[k];
+    const std::vector<int>& B = bag[i];
+    for (int g = 0; g < AG; g++) { acc_dl[g] = 0; acc_bg[g] = 0; }
+    for (int l : B) {
+      const double x = c.carry_lab[l] + c.now_lab[l];
+      for (int g = 0; g < AG; g++) acc_dl[g] += std::log(x + acc_cq[g]);
+      if (!a.in[l]) acc_bg[acc_grp[l]]++;
+      acc_mark[l] = 1;
+    }
+    acc_terms.clear();
+    for (size_t j = 0; j < a.seen.size(); j++) {
+      const int o = a.seen[j];
+      const int g = acc_grp[o];
+      double t = a.base[g] + acc_dl[g] + a.d[j];
+      if (acc_mark[o]) {
+        const double x = c.carry_lab[o] + c.now_lab[o];
+        t += std::log(x + acc_cp[g]) - std::log(x + acc_cq[g]);
+      }
+      acc_terms.push_back(t);
+    }
+    for (int l : B) {
+      if (a.in[l]) continue;
+      const int g = acc_grp[l];
+      acc_terms.push_back(a.base[g] + acc_dl[g] + std::log(acc_cp[g]) - std::log(acc_cq[g]));
+    }
+    for (int g = 0; g < AG; g++) {
+      const double left = acc_m[g] - a.sg[g] - acc_bg[g];
+      if (left > 0) acc_terms.push_back(std::log(left) + a.base[g] + acc_dl[g]);
+    }
+    for (int l : B) acc_mark[l] = 0;
+    double s = acc_lse() - a.lse;
+    for (size_t j = 0; j < B.size(); j++) s -= std::log(a.N + acc_c + j);
+    return s;
+  };
+  // Log marginal of cluster k's names, with extra copies of name `extra` (none if extra < 0), and either
+  // all its counts or only the carried ones.
+  std::vector<int> acc_l;
+  std::vector<double> acc_x;
+  auto acc_lml_k = [&](int k, bool carried_only, int extra, double g_extra) {
+    const AccCache& a = ac[k];
+    const Cluster& c = K[k];
+    acc_l.clear();
+    acc_x.clear();
+    bool found = false;
+    for (int l : a.seen) {
+      double x = c.carry_lab[l] + (carried_only ? 0 : c.now_lab[l]);
+      if (l == extra) { x += g_extra; found = true; }
+      acc_l.push_back(l);
+      acc_x.push_back(x);
+    }
+    if (extra >= 0 && !found) { acc_l.push_back(extra); acc_x.push_back(g_extra); }
+    return acc_lml(acc_l.data(), acc_x.data(), acc_l.size());
+  };
 
   // Bring token v's Holders entry for cluster k in line with K[k].tot[v] and K[k].lgt[v]. A cluster
   // whose count drops to zero is removed by swapping in the last holder.
@@ -362,6 +540,10 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
   auto make = [&]() {
     K.emplace_back(V, L, lgam_b, use_base);  // with a base measure a new cluster's prior covers every token
     const int k = static_cast<int>(K.size()) - 1;
+    if (use_acc) {
+      ac.emplace_back();
+      ac.back().in.assign(L, 0);
+    }
     if (use_base) {
       Cluster& c = K[k];
       for (int v = 0; v < V; v++) {
@@ -466,6 +648,38 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
       c.now_lab[l] += s;
       c.now_lab_total += s;
     }
+    if (use_acc && !bag[i].empty()) {
+      // Bring the cluster's cached marginal up to date by the names that changed (a full refresh costs a
+      // pass over every name it holds, and the sweeps move observations in and out all the time).
+      AccCache& a = ac[k];
+      for (int l : bag[i]) {
+        if (!a.in[l]) {
+          a.in[l] = 1;
+          a.seen.push_back(l);
+          if (!a.dirty) {
+            a.d.push_back(0);
+            a.sg[acc_grp[l]]++;
+          }
+        }
+      }
+      if (!a.dirty) {
+        for (size_t j = 0; j < a.seen.size(); j++) {
+          const int l = a.seen[j];
+          if (std::find(bag[i].begin(), bag[i].end(), l) == bag[i].end()) continue;
+          const double x = c.carry_lab[l] + c.now_lab[l], x0 = x - s;
+          const int g = acc_grp[l];
+          for (int h = 0; h < AG; h++) a.base[h] += lgam(x + acc_cq[h]) - lgam(x0 + acc_cq[h]);
+          a.d[j] = x != 0 ? lgam(x + acc_cp[g]) - acc_lcp[g] - lgam(x + acc_cq[g]) + acc_lcq[g] : 0;
+        }
+        a.N = c.carry_lab_total + c.now_lab_total;
+        acc_terms.clear();
+        for (size_t j = 0; j < a.seen.size(); j++) acc_terms.push_back(a.base[acc_grp[a.seen[j]]] + a.d[j]);
+        for (int g = 0; g < AG; g++) {
+          if (acc_m[g] > a.sg[g]) acc_terms.push_back(std::log(acc_m[g] - a.sg[g]) + a.base[g]);
+        }
+        a.lse = acc_lse();
+      }
+    }
   };
 
   // Clusters an observation can join: open, and with some mass (carried or current).
@@ -562,12 +776,12 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
                  lgam(cl.lik_total + o.total + Vb) + acc[k];
       // The label, if any, is a second observation of the cluster, tempered by label_weight.
       if (!bag[i].empty() && lam > 0) {
-        s += lam * lab_pred(i, cl.carry_lab, cl.now_lab, cl.carry_lab_total + cl.now_lab_total);
+        s += lam * (use_acc ? acc_pred(k, i) : lab_pred(i, cl.carry_lab, cl.now_lab, cl.carry_lab_total + cl.now_lab_total));
       }
       lp[c] = s;
       cand[c++] = k;
     }
-    lp[c] = std::log(alpha) + new_ll[i] + (!bag[i].empty() ? lam * bag_new[i] : 0);
+    lp[c] = std::log(alpha) + new_ll[i] + (!bag[i].empty() ? lam * (use_acc ? acc_new(i) : bag_new[i]) : 0);
     cand[c++] = -1;
     if (temp != 1) {
       for (int q = 0; q < c; q++) lp[q] /= temp;
@@ -632,7 +846,7 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
       }
     }
     if (!bag[i].empty() && lam > 0) {
-      s += lam * lab_pred(i, c.carry_lab, c.now_lab, c.carry_lab_total + c.now_lab_total);
+      s += lam * (use_acc ? acc_pred(k, i) : lab_pred(i, c.carry_lab, c.now_lab, c.carry_lab_total + c.now_lab_total));
     }
     return s;
   };
@@ -663,7 +877,9 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
         if (a != 0) s += lgam(c.tot[v] + b) - lgam(c.tot[v] - a + b);
       }
     }
-    if (lam > 0 && L) {
+    if (use_acc && lam > 0) {
+      s += lam * (acc_lml_k(k, false, -1, 0) - acc_lml_k(k, true, -1, 0));
+    } else if (lam > 0 && L) {
       for (int l = 0; l < L; l++) {
         const double a = c.now_lab[l];
         if (a != 0) s += lam * (lgam(c.carry_lab[l] + a + lb) - lgam(c.carry_lab[l] + lb));
@@ -896,7 +1112,7 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
       g->norm = std::sqrt(s);
       if (g->norm == 0) g->norm = 1;
       g->ml = ml_items(g->x, g->X);
-      g->mn = lam > 0 && L ? ml_labels(g->lc) : 0;
+      g->mn = lam > 0 && L ? (use_acc ? acc_lml(g->lab.data(), g->lc.data(), g->lab.size()) : ml_labels(g->lc)) : 0;
     }
     struct Cand { int a, b, nA, nB; double cos, bf; };
     std::vector<Cand> cands;
@@ -933,11 +1149,12 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
         double nm = 0;
         if (lam > 0 && L) {
           std::vector<double> ls(A.lc);
+          std::vector<int> ll(A.lab);
           for (size_t l = 0; l < B.lab.size(); l++) {
             auto lt = A.li.find(B.lab[l]);
-            if (lt != A.li.end()) ls[lt->second] += B.lc[l]; else ls.push_back(B.lc[l]);
+            if (lt != A.li.end()) ls[lt->second] += B.lc[l]; else { ls.push_back(B.lc[l]); ll.push_back(B.lab[l]); }
           }
-          nm = lam * (ml_labels(ls) - A.mn - B.mn);
+          nm = lam * ((use_acc ? acc_lml(ll.data(), ls.data(), ll.size()) : ml_labels(ls)) - A.mn - B.mn);
         }
         const double bf = crp + cards + nm;
         // Sorted by the log Bayes factor rounded to 2 decimals, as the JavaScript records it.
@@ -961,6 +1178,15 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
       ca.mass += cb.mass;
       for (int l = 0; l < L; l++) ca.carry_lab[l] += cb.carry_lab[l];
       ca.carry_lab_total += cb.carry_lab_total;
+      if (use_acc) {
+        for (int l : ac[B].seen) {
+          if (!ac[A].in[l]) {
+            ac[A].in[l] = 1;
+            ac[A].seen.push_back(l);
+          }
+        }
+        ac[A].dirty = true;
+      }
       for (int v = 0; v < V; v++) {
         if (cb.pos[v] >= 0) {
           cb.tot[v] = 0;
@@ -991,6 +1217,12 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
   for (int t = 0; t < T; t++) {
     if (t % 8 == 0) checkUserInterrupt();
     const std::vector<int>& E = by_slice[t];
+
+    // The label-accuracy prior of this slice (it can drift); every cluster's cached marginal is stale.
+    if (use_acc) {
+      acc_set(t0 + t * slice_days);
+      for (AccCache& a : ac) a.dirty = true;
+    }
 
     // Rescale each open cluster's carried mix to total `strength`, so the prior is equally firm however
     // much mass the cluster has carried. In a flux slice it is weaker, to let lineages change faster.
@@ -1110,7 +1342,8 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
 
           // Score of a new cluster: CRP term for g joining an empty table, items, and the label.
           double best_score = std::log(alpha) + lgam(g) + lgam(S0 + Vb) - lgam(S0 + XG + Vb) +
-                              (lam > 0 ? lam * (lgam(g + lb) - lgam(lb) + lgam(L * lb) - lgam(g + L * lb))
+                              (lam > 0 ? lam * (use_acc ? acc_lml(&yl, &g, 1)
+                                                        : lgam(g + lb) - lgam(lb) + lgam(L * lb) - lgam(g + L * lb))
                                        : 0);
           if (use_base) {
             for (int v : group_tok) {
@@ -1128,7 +1361,9 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
             const double w = c.n_now + c.mass;
             double sc = lgam(w + g) - lgam(w) + lgam(c.lik_total + Vb) - lgam(c.lik_total + XG + Vb);
             for (int v : group_tok) sc += lgam(c.T(v) + b + group_count[v]) - lgam(c.T(v) + b);
-            if (lam > 0) {
+            if (lam > 0 && use_acc) {
+              sc += lam * (acc_lml_k(k, false, yl, g) - acc_lml_k(k, false, -1, 0));
+            } else if (lam > 0) {
               const double cc = c.carry_lab[yl] + c.now_lab[yl] + lb;
               const double N = c.carry_lab_total + c.now_lab_total + L * lb;
               sc += lam * (lgam(cc + g) - lgam(cc) + lgam(N) - lgam(N + g));

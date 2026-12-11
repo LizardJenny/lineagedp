@@ -118,6 +118,48 @@ labels, the offshoot tends to stay inside its parent, so a lineage goes missing.
 the grouping is a little worse. The paper's simulation study makes these comparisons at full size, with decks
 built from real decklists.
 
+## Name accuracy
+
+By default a lineage's name mix has a flat prior (`label_beta`): nothing in the model says how often names are
+right. When part of the data has a truth, such as an early period with designations checked by hand, you can
+measure that and build it into the prior for the rest. `label_accuracy()` measures it on the calibration data. Here
+a fifth of the names are wrong, and the first 13 weeks serve as the calibration period:
+
+```{r}
+noisy <- simulate_lineages(weeks = 26, obs_per_week = 60, mislabelled = 0.2, seed = 4)
+early <- noisy$info$date < noisy$info$date[1] + 13 * 7
+acc <- label_accuracy(noisy$info$label[early], noisy$info$lineage[early])
+acc
+```
+
+`accuracy` is the share of a lineage's names that are its own, and `strength` how much that share varies between
+lineages (high: little; here it is at its cap of a million, since the simulator mislabels every lineage at the
+same rate). Both are fitted by maximum likelihood to every lineage's count of right names, and they are
+exactly the two numbers of the prior. `acc$confusion` shows which names stand in for which.
+
+Passed to `lineage_fit()`, they set each lineage's name prior: a Dirichlet with mean `accuracy` on the lineage's
+own name and the rest spread over the other names. Which name is a lineage's own is not decided by hand: it is a
+latent variable, summed out, whose weight follows the names the lineage collects. Then fit the later weeks:
+
+```{r}
+late <- noisy$info$obs[!early]
+d <- noisy$data[noisy$data$obs %in% late, ]
+one <- function(...) {
+  f <- lineage_fit(d, noisy$info$date[!early], noisy$info$label[!early],
+                   item_weights = noisy$item_weights, part_weights = noisy$part_weights, ...)
+  adjusted_rand(f$obs$lineage, noisy$info$lineage[!early])
+}
+c(flat = one(), measured = one(label_accuracy = acc),
+  drifting = one(label_accuracy = acc, label_accuracy_half_life = 60))
+```
+
+On data this clean the items already settle most of it; the prior matters where names are what tells lineages apart.
+Accuracy measured in one period need not hold in a later one (names get reassigned, designations lag), so
+`label_accuracy_half_life` pulls the accuracy towards `1 / L`, where names carry no information, with distance in
+days from `label_accuracy_date` (by default the start of the fit). At `1 / L` the prior is the flat one. With
+`by_name = TRUE`, `label_accuracy()` also gives names with enough data their own accuracy, shrunk towards the overall
+one.
+
 ## Choosing settings without labels
 
 Real data has no truth to score against. `holdout` leaves observations out of the fit and scores them by their log
