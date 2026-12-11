@@ -128,3 +128,54 @@ test_that("lineage_tune() can split one lineage fit per seed and score stability
   expect_error(lineage_tune(s$data, model = "tree", fit = list(s$fit, fit2, s$fit), space = space, seeds = 1:2),
                "one per seed")
 })
+
+# Hybrids of branches 1 and 2: the core plus a random half of the items of each branch.
+with_hybrids <- function(n_hybrid = 60, seed = 9) {
+  s <- nested_truth()
+  set.seed(seed)
+  hy <- lapply(seq_len(n_hybrid), function(i) {
+    data.frame(obs = sprintf("h%03d", i), count = 1,
+               item = c(paste0("k", 1:20)[stats::runif(20) < 0.95],
+                        c("a1", "a2", "a3", "b1", "b2", "b3")[stats::runif(6) < 0.5], paste0("n", sample(200, 3))))
+  })
+  list(data = rbind(s$data, do.call(rbind, hy)),
+       fit = rbind(s$fit, data.frame(obs = sprintf("h%03d", seq_len(n_hybrid)), lineage = 1L,
+                                     date = as.Date("2024-01-01") + sample(21:83, n_hybrid, TRUE))),
+       truth = c(s$truth, rep("hybrid", n_hybrid)))
+}
+
+test_that("lineage_tree(hybrid = ) is off by default and keeps lists between branches with the node", {
+  s <- with_hybrids()
+  off <- lineage_tree(s$fit, s$data, evidence = 1)
+  expect_null(off$params$hybrid)
+  expect_false("core" %in% names(off$nodes))
+  # hybrid = 0: the node's own lists become an explicit core child and nothing stays with an inner node.
+  zero <- lineage_tree(s$fit, s$data, evidence = 1, hybrid = 0)
+  expect_equal(sum(zero$nodes$core), sum(off$nodes$children > 0))
+  inner <- function(tr) tr$obs$node %in% tr$nodes$node[tr$nodes$children > 0]
+  expect_equal(sum(inner(zero)), 0)
+  expect_equal(nrow(zero$nodes), nrow(off$nodes) + sum(off$nodes$children > 0))
+  # Same groups as without the option: only the paths change.
+  expect_equal(adjusted_rand(off$obs$path, zero$obs$path), 1)
+  # A high threshold keeps hybrids with the node, and few of the pure lists.
+  high <- lineage_tree(s$fit, s$data, evidence = 1, hybrid = 0.99)
+  stays <- inner(high)
+  expect_gt(mean(stays[s$truth == "hybrid"]), 0.3)
+  expect_lt(mean(stays[s$truth != "hybrid"]), 0.03)
+  expect_equal(high$nodes$own[high$nodes$children > 0], as.integer(tapply(stays, high$obs$node, sum)[
+    as.character(high$nodes$node[high$nodes$children > 0])]))
+  # More lists stay as the threshold rises.
+  mid <- lineage_tree(s$fit, s$data, evidence = 1, hybrid = 0.9)
+  expect_lte(sum(inner(mid)), sum(stays))
+  # Core children are leaves.
+  expect_true(all(high$nodes$children[high$nodes$core] == 0))
+  expect_error(lineage_tree(s$fit, s$data, hybrid = 2), "hybrid")
+})
+
+test_that("lineage_tree(hybrid = ) places and scores held-out lists", {
+  s <- with_hybrids()
+  ho <- rep(c(TRUE, FALSE, FALSE, FALSE), length.out = nrow(s$fit))
+  tr <- lineage_tree(s$fit, s$data, evidence = 1, hybrid = 0.95, holdout = ho)
+  expect_equal(nrow(tr$heldout), sum(ho))
+  expect_true(all(is.finite(tr$heldout$score)))
+})

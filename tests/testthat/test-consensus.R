@@ -88,3 +88,20 @@ test_that("tree_consensus() does not depend on the order of observations or of r
   expect_identical(b$obs$obs, shuffled[[1]]$obs$obs)  # laid out in the first tree's order
   expect_gt(length(unique(a$obs$path)), 2)
 })
+
+test_that("tree_consensus() keeps lists that most runs leave at a node with the node when trees use hybrid", {
+  mk <- function(path, hybrid) structure(list(obs = data.frame(obs = sprintf("o%02d", seq_along(path)), lineage = 1L,
+                                                               path = path, stringsAsFactors = FALSE),
+                                              params = list(min_size = 3, hybrid = hybrid)), class = "lineage_tree")
+  # 8 lists in child A, 8 in child B, 4 hybrids that each run leaves at the lineage (once in a child).
+  base <- c(rep("1.1", 8), rep("1.2", 8), rep("1", 4))
+  runs <- lapply(1:5, function(r) { p <- base; p[16 + ((r - 1) %% 4) + 1] <- "1.1"; p })
+  cons <- tree_consensus(lapply(runs, mk, hybrid = 0.9))
+  expect_true(cons$params$hybrid)
+  expect_equal(cons$obs$path, c(rep("1.1", 8), rep("1.2", 8), rep("1", 4)))
+  # Without the option the hybrids are clustered like the rest, and most form a child.
+  plain <- tree_consensus(lapply(runs, mk, hybrid = NULL))
+  expect_false(plain$params$hybrid)
+  expect_gte(sum(plain$obs$depth[17:20] == 1), 3)
+  expect_equal(tree_consensus(lapply(runs, mk, hybrid = NULL), hybrid = TRUE)$obs$path, cons$obs$path)
+})
