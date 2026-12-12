@@ -147,6 +147,13 @@
 #'   marginal over the slice's cards in play: tokens seen in the slice's fitted lists, plus tokens that an open
 #'   carried lineage holds with carried weight at least this (any weight above 0 when it is 0). The clustering
 #'   still uses every card; only the switch's test changes, so its draw is no longer the exact conditional.
+#' @param in_play_model Score the whole model on each slice's cards in play. `FALSE` (the default) uses
+#'   every card the data has seen. `TRUE` makes every item marginal of a slice (assignment draws, new lineages,
+#'   split-merge, the label-group start, merges, held-out scores and the shock switch) a Dirichlet over the
+#'   cards in the slice's lists, fitted and held out: each carried lineage keeps its carried weight on those
+#'   cards only, and `beta` goes on each of them. The card list is the same whatever `carry` or `beta`, so
+#'   held-out scores compare across settings (but not with fits made without it), and the switch is the
+#'   exact conditional. Merges use the cards of the window's lists. Not with `flux_in_play`.
 #' @param half_life Half-life, in days, of a cluster's carried mass.
 #' @param slice_days Length of a slice in days.
 #' @param origin Optional date that starts a slice: a `Date` or `"YYYY-MM-DD"`. Slices are lined up so
@@ -247,6 +254,7 @@ lineage_fit <- function(data,
                         flux_detect = 0,
                         flux_vote_cap = Inf,
                         flux_in_play = NULL,
+                        in_play_model = FALSE,
                         half_life = 7,
                         slice_days = 7,
                         origin = NULL,
@@ -291,6 +299,7 @@ lineage_fit <- function(data,
                flux_detect = flux_detect,
                flux_vote_cap = flux_vote_cap,
                flux_in_play = flux_in_play,
+               in_play_model = in_play_model,
                half_life = half_life,
                slice_days = slice_days,
                origin = origin,
@@ -340,6 +349,7 @@ fit_temporal <- function(data,
                          flux_detect = 0,
                          flux_vote_cap = Inf,
                          flux_in_play = NULL,
+                         in_play_model = FALSE,
                          half_life = 7,
                          slice_days = 7,
                          origin = NULL,
@@ -413,6 +423,13 @@ fit_temporal <- function(data,
   if (!is.null(flux_in_play) && !(is.numeric(flux_in_play) && length(flux_in_play) == 1 &&
                                    is.finite(flux_in_play) && flux_in_play >= 0)) {
     stop("`flux_in_play` must be NULL (off) or one number from 0 up", call. = FALSE)
+  }
+  # in_play_model = "all" (tests only): every card counts as in play, bit for bit the plain fit.
+  if (!(identical(in_play_model, TRUE) || identical(in_play_model, FALSE) || identical(in_play_model, "all"))) {
+    stop("`in_play_model` must be TRUE or FALSE", call. = FALSE)
+  }
+  if (!isFALSE(in_play_model) && !is.null(flux_in_play)) {
+    stop("Give `in_play_model` or `flux_in_play`, not both", call. = FALSE)
   }
   if (flux_detect > 0 && length(flux_dates) > 0) {
     stop("Give `flux_dates` or `flux_detect`, not both", call. = FALSE)
@@ -624,7 +641,8 @@ fit_temporal <- function(data,
     rho = rho,
     flux_detect = flux_detect,
     flux_vote_cap = flux_vote_cap,
-    flux_in_play = if (is.null(flux_in_play)) NA_real_ else flux_in_play
+    flux_in_play = if (is.null(flux_in_play)) NA_real_ else flux_in_play,
+    in_play_model = if (identical(in_play_model, "all")) 2L else as.integer(in_play_model)
   )
 
   # ---- Tidy the output -----------------------------------------------------------------------------
@@ -679,6 +697,7 @@ fit_temporal <- function(data,
     slice_table$flux_lbf <- out$flux_lbf
     if (!is.null(flux_in_play)) slice_table$in_play <- out$flux_in_play
   }
+  if (!isFALSE(in_play_model)) slice_table$in_play <- out$flux_in_play
   cluster_table <- data.frame(
     slice = out$cl_slice + 1L,
     lineage = cluster_id,
@@ -721,6 +740,7 @@ fit_temporal <- function(data,
     flux_detect = flux_detect,
     flux_vote_cap = flux_vote_cap,
     flux_in_play = flux_in_play,
+    in_play_model = in_play_model,
     half_life = half_life,
     slice_days = slice_days,
     origin = origin,
@@ -763,7 +783,10 @@ fit_temporal <- function(data,
       splits = split_table,
       params = params
     ),
-    class = "lineage_fit"
+    class = "lineage_fit",
+    # With options(lineagedp.check_switch = TRUE): the largest gap between the switch's log Bayes factor and
+    # the slice joint's, and between a lineage's likelihood total and its in-play counts (tests only).
+    check = if (isTRUE(getOption("lineagedp.check_switch"))) out$check
   )
 }
 

@@ -64,7 +64,9 @@ struct Cluster {
 
   double carry_total = 0;  // total of carry_tok
   double now_total = 0;    // total of now_tok
-  double lik_total = 0;    // total of tot: what the likelihood sees
+  double lik_total = 0;    // total of tot: what the likelihood sees (with in_play_model, over the slice's cards only)
+  double carry_off = 0;    // with in_play_model: carried weight on cards not in the slice's lists
+  double carry_in = 0;     // with in_play_model: carried weight on the slice's cards (summed directly)
 
   double carry_lab_total = 0;
   double now_lab_total = 0;
@@ -198,13 +200,15 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
                      NumericVector acc_p = NumericVector(), double acc_c = 0,
                      double acc_half = 0, double acc_day = NA_REAL, double rho = 0,
                      double flux_detect = 0, double flux_vote_cap = 0,
-                     double flux_in_play = NA_REAL) {
+                     double flux_in_play = NA_REAL, int in_play_model = 0) {
   // ---- Tokenise ------------------------------------------------------------------------------------
   int V = 0;
   std::vector<Obs> obs = tokenise(row_obs, row_key, row_x, n, V);
 
   const double b = beta;
-  const double Vb = V * b;
+  // With in_play_model, Vb is beta x (the slice's cards in play) and is set slice by slice (see below).
+  double Vb = V * b;
+  const double Vb_full = Vb;
   // Threads for the split-merge nearest-neighbour table: options(lineagedp.threads = ), default 1. Read
   // here, on R's thread; the worker threads never touch R.
   int n_threads = 1;
@@ -1144,7 +1148,7 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
           sync(k, v);
         }
       }
-      c.lik_total = s + rho * c.carry_total + c.now_total;
+      c.lik_total = (c.carry_off > 0 ? (f + rho) * c.carry_in : s + rho * c.carry_total) + c.now_total;
     }
   };
 
@@ -1159,6 +1163,16 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
   // but nobody plays now (the beta x V prior mass that grows with the window) no longer weigh on the switch.
   // The clustering itself still uses the full vocabulary. NA: the full vocabulary, as before.
   const bool use_in_play = detect && !ISNAN(flux_in_play);
+  if (in_play_model && use_in_play) Rcpp::stop("in_play_model and flux_in_play cannot both be on");
+  if (in_play_model && base_strength > 0) Rcpp::stop("in_play_model does not support base_strength");
+  std::vector<char> model_play(in_play_model ? V : 0, 0);
+  // options(lineagedp.check_switch = TRUE): test the switch against the slice joint after every draw (slow).
+  bool check_switch = false;
+  {
+    SEXP opt = Rf_GetOption1(Rf_install("lineagedp.check_switch"));
+    if (opt != R_NilValue && Rf_length(opt) == 1 && Rf_asLogical(opt) == TRUE) check_switch = true;
+  }
+  double check_lbf = 0, check_tot = 0;
   std::vector<char> in_play(use_in_play ? V : 0, 0);
   double Vb_play = Vb;
   auto set_in_play = [&](const std::vector<int>& E) {
@@ -1191,7 +1205,8 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
       for (int side = 0; side < 2; side++) {
         const double st = side == 0 ? flux_tight : tight;
         const double f = st / c.carry_total + rho;
-        const double A = use_in_play ? f * C : st + rho * c.carry_total;
+        const double A = use_in_play ? f * C
+                         : (c.carry_off > 0 ? f * c.carry_in : st + rho * c.carry_total);
         double l = lgam(A + VbS) - lgam(A + c.now_total + VbS);
         for (int v = 0; v < V; v++) {
           const double n = c.now_tok[v];
@@ -1242,6 +1257,18 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
   };
   auto merge_step = [&](int t) {
     const int W = std::min(merge_window, t + 1);
+    // With in_play_model 1 the test's vocabulary is the cards in the window's lists (fitted and held out),
+    // the same on the one-lineage and two-lineage sides. Vb is reset at the next slice's start.
+    if (in_play_model == 1) {
+      std::fill(model_play.begin(), model_play.end(), 0);
+      for (int u = t - W + 1; u <= t; u++) {
+        for (int i : by_slice[u]) for (int v : obs[i].tok) model_play[v] = 1;
+        for (int i : held_by_slice[u]) for (int v : obs[i].tok) model_play[v] = 1;
+      }
+      int U = 0;
+      for (int v = 0; v < V; v++) U += model_play[v];
+      Vb = U * b;
+    }
     std::vector<MGroup> gs;
     std::unordered_map<int, int> gi;
     for (int u = t - W + 1; u <= t; u++) {
@@ -1394,6 +1421,30 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
     // With shock detection the slice starts at the normal carry (so held-out "ahead" scores do not know
     // whether a shock is coming); the switch is set below, before the slice is fitted.
     const double strength = (!detect && flux[t]) ? flux_tight : tight;
+    // Whole model on cards in play (in_play_model 1; 12 Dec 2026): the slice's vocabulary is the cards in its
+    // lists, fitted and held out (card names only, no assignments), so it is the same whatever carry or beta.
+    // Every item marginal of the slice is a Dirichlet over those cards: each carried lineage keeps its rescaled
+    // weight on them only (carry_in) and beta goes on each of them (Vb = U x beta). Cards nobody plays this
+    // week carry no prior mass. in_play_model 2 (a check): every card is in play, bit for bit the plain fit.
+    if (in_play_model) {
+      std::fill(model_play.begin(), model_play.end(), in_play_model == 2 ? 1 : 0);
+      if (in_play_model == 1) {
+        for (int i : by_slice[t]) for (int v : obs[i].tok) model_play[v] = 1;
+        for (int i : held_by_slice[t]) for (int v : obs[i].tok) model_play[v] = 1;
+      }
+      int U = 0;
+      for (int v = 0; v < V; v++) U += model_play[v];
+      play_n[t] = U;
+      Vb = in_play_model == 2 ? Vb_full : U * b;
+      for (Cluster& c : K) {
+        c.carry_off = 0;
+        c.carry_in = 0;
+        if (!c.open || c.carry_total <= 0 || c.sparse) continue;
+        for (int v = 0; v < V; v++) {
+          if (model_play[v]) c.carry_in += c.carry_tok[v]; else c.carry_off += c.carry_tok[v];
+        }
+      }
+    }
     for (int k = 0; k < static_cast<int>(K.size()); k++) {
       Cluster& c = K[k];
       if (!c.open) continue;
@@ -1406,7 +1457,7 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
           sync(k, v);
         }
       }
-      c.lik_total = c.carry_total > 0 ? strength + rho * c.carry_total : 0;
+      c.lik_total = c.carry_total > 0 ? (c.carry_off > 0 ? (f + rho) * c.carry_in : strength + rho * c.carry_total) : 0;
     }
 
     // The base measure for new clusters: the pooled mix of the previous slice's fitted observations
@@ -1593,6 +1644,24 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
           // marginals depend on it. Prior odds flux_detect : 1 - flux_detect.
           const double lbf = shock_lbf();
           shock_lsum += lbf;
+          if (check_switch) {
+            // The switch's log Bayes factor against the model's own slice joint (sum of log_slice) with
+            // the switch on minus off, and each carried lineage's likelihood total against its in-play tokens.
+            double j_now = 0, j_other = 0;
+            for (int k = 0; k < static_cast<int>(K.size()); k++) if (K[k].open) j_now += log_slice(k);
+            set_strength(shock ? tight : flux_tight);
+            for (int k = 0; k < static_cast<int>(K.size()); k++) if (K[k].open) j_other += log_slice(k);
+            set_strength(shock ? flux_tight : tight);
+            const double d = std::fabs(lbf - (shock ? j_now - j_other : j_other - j_now));
+            if (d > check_lbf) check_lbf = d;
+            for (const Cluster& c : K) {
+              if (!c.open || c.sparse || c.carry_total <= 0) continue;
+              double tt = 0;
+              for (int v = 0; v < V; v++) if (!in_play_model || model_play[v]) tt += c.tot[v];
+              const double e = std::fabs(tt - c.lik_total) / std::max(1.0, c.lik_total);
+              if (e > check_tot) check_tot = e;
+            }
+          }
           const double lo = lbf + std::log(flux_detect) - std::log1p(-flux_detect);
           const double p = lo > 0 ? 1 / (1 + std::exp(-lo)) : std::exp(lo) / (1 + std::exp(lo));
           shock_psum += p;
@@ -1710,6 +1779,7 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
   return List::create(
       _["z"] = wrap(z), _["slice"] = wrap(slice), _["slice_n"] = slice_n, _["flux"] = flux_out, _["flux_p"] = flux_p_out,
       _["flux_lbf"] = wrap(flux_lbf), _["flux_in_play"] = wrap(play_n),
+      _["check"] = NumericVector::create(_["lbf"] = check_lbf, _["tot"] = check_tot),
       _["t0"] = t0, _["cl_slice"] = wrap(out_slice), _["cl_id"] = wrap(out_id),
       _["cl_n"] = wrap(out_n), _["cl_carried"] = wrap(out_carried), _["ahead"] = ahead,
       _["within"] = within, _["V"] = V, _["delta"] = delta,

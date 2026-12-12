@@ -17,6 +17,7 @@ lineage_fit(
   flux_detect = 0,
   flux_vote_cap = Inf,
   flux_in_play = NULL,
+  in_play_model = FALSE,
   half_life = 7,
   slice_days = 7,
   origin = NULL,
@@ -87,13 +88,21 @@ see the Flux section. \code{flux_days} is then not used.}
 to plus or minus this before they are summed (a capped vote), so the evidence counts lineages that
 shifted rather than lists. \code{Inf} (the default) is the plain sum.}
 
-
 \item{flux_in_play}{With \code{flux_detect}: score the switch on the cards in play only. \code{NULL} (the default)
 scores it over every card the data has seen, so a slice's evidence falls as the window grows (a bigger
 vocabulary means more Dirichlet prior mass on cards nobody plays). A number scores each lineage's item
 marginal over the slice's cards in play: tokens seen in the slice's fitted lists, plus tokens that an open
 carried lineage holds with carried weight at least this (any weight above 0 when it is 0). The clustering
 still uses every card; only the switch's test changes, so its draw is no longer the exact conditional.}
+
+\item{in_play_model}{Score the whole model on each slice's cards in play. \code{FALSE} (the default) uses
+every card the data has seen. \code{TRUE} makes every item marginal of a slice (assignment draws, new lineages,
+split-merge, the label-group start, merges, held-out scores and the shock switch) a Dirichlet over the
+cards in the slice's lists, fitted and held out: each carried lineage keeps its carried weight on those
+cards only, and \code{beta} goes on each of them. The card list is the same whatever \code{carry} or \code{beta}, so
+held-out scores compare across settings (but not with fits made without it), and the switch is the
+exact conditional. Merges use the cards of the window's lists. Not with \code{flux_in_play}.}
+
 \item{half_life}{Half-life, in days, of a cluster's carried mass.}
 
 \item{slice_days}{Length of a slice in days.}

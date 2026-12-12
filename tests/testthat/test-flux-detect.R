@@ -59,3 +59,24 @@ test_that("flux_in_play scores the switch on the cards in play and leaves the de
   expect_true(all(s$in_play[-1] >= hi$slices$in_play[-1]))
   expect_error(f(flux_in_play = -1), "flux_in_play")
 })
+
+test_that("in_play_model: every card in play is the plain fit, and the switch is the model's exact conditional", {
+  sim <- simulate_lineages(weeks = 26, flux_week = 13, flux_items = 6, seed = 1)
+  hold <- stats::setNames(seq_len(nrow(sim$info)) %% 10 == 0, sim$info$obs)
+  f <- function(...) lineage_fit(sim$data, sim$info$date, sim$info$label, part_weights = sim$part_weights,
+                                 carry = 500, flux_carry = 125, flux_detect = 0.02, seed = 1, holdout = hold,
+                                 split_merge = 2, merge = TRUE, ...)
+  a <- f(); b <- f(in_play_model = "all")
+  expect_identical(a$obs, b$obs)
+  expect_identical(a$heldout, b$heldout)
+  expect_identical(a$merges, b$merges)
+  expect_identical(a$slices, b$slices[names(a$slices)])
+  old <- options(lineagedp.check_switch = TRUE)
+  on.exit(options(old))
+  p <- f(in_play_model = TRUE)
+  expect_lt(attr(p, "check")[["lbf"]], 1e-8)
+  expect_lt(attr(p, "check")[["tot"]], 1e-10)
+  expect_true(all(p$slices$in_play <= p$params$vocabulary))
+  expect_true(all(is.finite(p$heldout$ahead)))
+  expect_error(f(in_play_model = TRUE, flux_in_play = 1), "not both")
+})
