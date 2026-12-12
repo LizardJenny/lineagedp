@@ -197,7 +197,8 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
                      IntegerVector lab_ptr = IntegerVector(), IntegerVector lab_idx = IntegerVector(),
                      NumericVector acc_p = NumericVector(), double acc_c = 0,
                      double acc_half = 0, double acc_day = NA_REAL, double rho = 0,
-                     double flux_detect = 0, double flux_vote_cap = 0) {
+                     double flux_detect = 0, double flux_vote_cap = 0,
+                     NumericVector flux_logodds = NumericVector(), double flux_temper = 1) {
   // ---- Tokenise ------------------------------------------------------------------------------------
   int V = 0;
   std::vector<Obs> obs = tokenise(row_obs, row_key, row_x, n, V);
@@ -1126,6 +1127,13 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
   const bool detect = flux_detect > 0;
   if (detect && !(flux_detect < 1)) Rcpp::stop("flux_detect must be in (0, 1)");
   std::vector<double> flux_p(T, NA_REAL);
+  std::vector<double> flux_lbf(T, NA_REAL);  // the switch's mean log Bayes factor over the slice's draws (untempered)
+  // Per-slice prior log-odds (flux_logodds, one per slice; 12 Dec 2026) replace the flat flux_detect when
+  // given, and flux_temper scales the evidence. Defaults: flat prior, temper 1 (the exact conditional).
+  const bool per_slice = flux_logodds.size() > 0;
+  if (detect && per_slice && flux_logodds.size() != T) Rcpp::stop("flux_logodds must have one value per slice");
+  if (detect && !(flux_temper > 0)) Rcpp::stop("flux_temper must be positive");
+  const double flat_lo = detect ? std::log(flux_detect) - std::log1p(-flux_detect) : 0;
 
   // Re-rescale every carried cluster to total `s` mid-slice, keeping this slice's counts on top.
   auto set_strength = [&](double s) {
@@ -1405,6 +1413,7 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
     // a strong prior before the evidence is weighed; each sweep then draws it from its conditional.
     bool shock = false;
     double shock_psum = 0;
+    double shock_lsum = 0;
     int shock_draws = 0;
     if (detect && t > 0 && !E.empty()) {
       shock = true;
@@ -1557,7 +1566,10 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
           // Gibbs step for the switch given the slice's assignments: only the carried clusters' item
           // marginals depend on it. Prior odds flux_detect : 1 - flux_detect.
           const double lbf = shock_lbf();
-          const double lo = lbf + std::log(flux_detect) - std::log1p(-flux_detect);
+          shock_lsum += lbf;
+          // Flat prior at temper 1 keeps the original expression, so those fits stay bit for bit as before.
+          const double lo = (!per_slice && flux_temper == 1) ? lbf + std::log(flux_detect) - std::log1p(-flux_detect)
+                                                             : flux_temper * lbf + (per_slice ? flux_logodds[t] : flat_lo);
           const double p = lo > 0 ? 1 / (1 + std::exp(-lo)) : std::exp(lo) / (1 + std::exp(lo));
           shock_psum += p;
           shock_draws++;
@@ -1584,6 +1596,7 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
     if (detect) {
       flux[t] = shock ? 1 : 0;
       flux_p[t] = shock_draws > 0 ? shock_psum / shock_draws : (shock ? 1.0 : 0.0);
+      if (shock_draws > 0) flux_lbf[t] = shock_lsum / shock_draws;
     }
     for (int i : held_by_slice[t]) within[i] = predict(i);
     slice_n[t] = static_cast<int>(E.size());
@@ -1671,7 +1684,7 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
   NumericVector flux_p_out(flux_p.begin(), flux_p.end());
 
   return List::create(
-      _["z"] = wrap(z), _["slice"] = wrap(slice), _["slice_n"] = slice_n, _["flux"] = flux_out, _["flux_p"] = flux_p_out,
+      _["z"] = wrap(z), _["slice"] = wrap(slice), _["slice_n"] = slice_n, _["flux"] = flux_out, _["flux_p"] = flux_p_out, _["flux_lbf"] = wrap(flux_lbf),
       _["t0"] = t0, _["cl_slice"] = wrap(out_slice), _["cl_id"] = wrap(out_id),
       _["cl_n"] = wrap(out_n), _["cl_carried"] = wrap(out_carried), _["ahead"] = ahead,
       _["within"] = within, _["V"] = V, _["delta"] = delta,
