@@ -153,7 +153,13 @@
 #' @param backend `"auto"`, `"future"`, `"multicore"`, `"cluster"` or `"sequential"`.
 #' @param seed Seed for drawing the configurations, the held-out observations and the halves. The global
 #'   random number stream is left as it was.
-#' @param verbose Print a line saying how many fits will be run.
+#' @param verbose Report progress: a line saying how many fits will be run, then one line per fit
+#'   that finishes, with the fits done out of the total, the time elapsed and a rough estimate of the
+#'   time left (the time so far per fit done, times the fits left). With `backend = "multicore"` and
+#'   `"sequential"` each fit is reported as it finishes. With `"cluster"` and `"future"` the fits are
+#'   handed out in batches of one per worker and reported batch by batch, so a fast fit can wait on a
+#'   slow one in its batch. Messages go through [message()], so [suppressMessages()] silences them.
+#'   Progress never changes the results.
 #'
 #' @return An object of class `lineage_tune`, a list with:
 #' \describe{
@@ -452,7 +458,14 @@ lineage_tune <- function(data,
     out
   }
 
-  fits <- run_jobs(seq_len(nrow(jobs)), run_one, cores, backend)
+  progress <- if (verbose) {
+    progress_reporter(nrow(jobs), "fits", function(j, out) {
+      job <- jobs[j, ]
+      paste0("config ", job$config, ", seed ", seeds[job$seed_index], if (job$role == "half") ", half",
+             if (is.list(out) && !is.null(out$error)) paste0(", failed: ", out$error))
+    })
+  }
+  fits <- run_jobs(seq_len(nrow(jobs)), run_one, cores, backend, progress)
   fits <- lapply(fits, function(x) {
     if (is.list(x) && !is.null(x$seconds)) x else list(error = "the worker running this fit failed", seconds = 0)
   })
@@ -858,7 +871,7 @@ check_space <- function(space, target, model, fixed) {
     stop("`space` must be a named list of value vectors and tune_range()s", call. = FALSE)
   }
   allowed <- setdiff(c(names(formals(target)), pseudo_settings(model)),
-                     c("data", "date", "label", "seed", "holdout", "fit", "cores", "...", "method"))
+                     c("data", "date", "label", "seed", "holdout", "fit", "cores", "verbose", "...", "method"))
   unknown <- setdiff(names(space), allowed)
   if (length(unknown) > 0) {
     stop("can't tune ", paste(unknown, collapse = ", "), ": not a setting of ",
@@ -1138,7 +1151,7 @@ format_table <- function(tab) {
 }
 
 # Run fn over xs: through future.apply when a parallel plan is set, else forked or socket workers.
-run_jobs <- function(xs, fn, cores, backend) {
+run_jobs <- function(xs, fn, cores, backend, progress = NULL) {
   if (backend == "auto") {
     backend <- if (requireNamespace("future.apply", quietly = TRUE) && requireNamespace("future", quietly = TRUE) &&
                    future::nbrOfWorkers() > 1) {
@@ -1149,6 +1162,7 @@ run_jobs <- function(xs, fn, cores, backend) {
       "sequential"
     }
   }
+  if (!is.null(progress)) return(run_jobs_progress(xs, fn, cores, backend, progress))
   switch(backend,
     sequential = lapply(xs, fn),
     multicore = {
@@ -1168,4 +1182,99 @@ run_jobs <- function(xs, fn, cores, backend) {
       future.apply::future_lapply(xs, fn, future.seed = TRUE)
     }
   )
+}
+
+# run_jobs() with a progress callback, `progress(i, result)`, called in this process as each job is collected.
+# Every job is the same call as without progress (each fit carries its own seed), so the results are the same.
+# Sequential and multicore report each job as it finishes; cluster and future run batches of one job per
+# worker, since their apply functions give nothing back until every job is done.
+run_jobs_progress <- function(xs, fn, cores, backend, progress) {
+  if (backend == "sequential") {
+    out <- vector("list", length(xs))
+    for (i in seq_along(xs)) {
+      out[i] <- list(fn(xs[[i]]))
+      progress(i, out[[i]])
+    }
+    return(out)
+  }
+  if (backend == "multicore") {
+    if (.Platform$OS.type != "unix") stop("`backend = \"multicore\"` needs Linux or macOS", call. = FALSE)
+    return(mc_pool(xs, fn, cores, progress))
+  }
+  if (backend == "future" && !requireNamespace("future.apply", quietly = TRUE)) {
+    stop("`backend = \"future\"` needs the future.apply package", call. = FALSE)
+  }
+  if (backend == "cluster") {
+    cl <- parallel::makePSOCKcluster(cores)
+    on.exit(parallel::stopCluster(cl))
+    parallel::clusterEvalQ(cl, library(lineagedp))
+    apply_batch <- function(b) parallel::parLapplyLB(cl, b, fn)
+    width <- cores
+  } else {
+    apply_batch <- function(b) future.apply::future_lapply(b, fn, future.seed = TRUE)
+    width <- max(1L, as.integer(future::nbrOfWorkers()))
+  }
+  out <- vector("list", length(xs))
+  for (batch in split(seq_along(xs), ceiling(seq_along(xs) / width))) {
+    res <- apply_batch(xs[batch])
+    for (k in seq_along(batch)) {
+      out[batch[k]] <- list(res[[k]])
+      progress(batch[k], res[[k]])
+    }
+  }
+  out
+}
+
+# A pool of forked processes: at most `cores` jobs at once, each started as another finishes, like
+# mclapply(mc.preschedule = FALSE), but collected one by one so that `on_done(i, result)` runs here as each
+# finishes. A process that dies gives NULL, as mclapply does.
+mc_pool <- function(xs, fn, cores, on_done) {
+  out <- vector("list", length(xs))
+  running <- list()  # the parallel jobs, named by process id
+  index <- integer()  # their positions in xs, named the same
+  next_job <- 1L
+  on.exit(if (length(running) > 0) {
+    tools::pskill(as.integer(names(running)))
+    parallel::mccollect(running, wait = TRUE)
+  })
+  while (next_job <= length(xs) || length(running) > 0) {
+    while (length(running) < cores && next_job <= length(xs)) {
+      job <- parallel::mcparallel(fn(xs[[next_job]]))
+      running[[as.character(job$pid)]] <- job
+      index[[as.character(job$pid)]] <- next_job
+      next_job <- next_job + 1L
+    }
+    done <- parallel::mccollect(running, wait = FALSE, timeout = 1)
+    for (pid in names(done)) {
+      i <- index[[pid]]
+      out[i] <- list(done[[pid]])
+      running[[pid]] <- NULL
+      index <- index[names(index) != pid]
+      on_done(i, out[[i]])
+    }
+  }
+  out
+}
+
+# A progress callback for `total` jobs: each call prints the jobs done, the time elapsed and the time left
+# at the pace so far. `detail(i, result)`, if given, adds a note on the job.
+progress_reporter <- function(total, what, detail = NULL) {
+  started <- proc.time()[["elapsed"]]
+  done <- 0L
+  function(i, result) {
+    done <<- done + 1L
+    elapsed <- proc.time()[["elapsed"]] - started
+    left <- elapsed / done * (total - done)
+    line <- sprintf("%d/%d %s done, %s elapsed", done, total, what, format_seconds(elapsed))
+    if (done < total) line <- paste0(line, ", about ", format_seconds(left), " left")
+    if (!is.null(detail)) line <- paste0(line, " (", detail(i, result), ")")
+    message(line)
+  }
+}
+
+format_seconds <- function(s) {
+  s <- round(s)
+  if (s < 60) return(paste0(s, "s"))
+  if (s < 3600) return(sprintf("%dm %02ds", s %/% 60, s %% 60))
+  sprintf("%dh %02dm", s %/% 3600, (s %% 3600) %/% 60)
 }
