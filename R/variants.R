@@ -45,6 +45,10 @@
 #' @param init Pooled only: number of variants the sampler starts from (fewer in small lineages).
 #' @param sweeps Gibbs sweeps (per slice for the temporal method, per lineage for the pooled one).
 #' @param min_size Variants with fewer observations are folded into the biggest.
+#' @param carry_items Temporal only: which items each variant's carried mix covers, as for [lineage_fit()].
+#'   `"asked"` rescales it over the items present in each slice and gives items seen for the first time
+#'   the same prior in every variant, so a change in the item set (a survey's new questions) does not cut
+#'   a lineage into variants by era. Ignored by the pooled pass.
 #' @param seed Seed for the sampler. The temporal method restarts it for each lineage; the pooled method
 #'   uses one stream across lineages, biggest first.
 #' @param cores Temporal only: lineages fitted at once, in forked processes (Unix only; elsewhere one at a
@@ -103,8 +107,10 @@ lineage_variants <- function(fit,
                              min_size = 5,
                              seed = 1,
                              cores = 1,
-                             verbose = FALSE) {
+                             verbose = FALSE,
+                             carry_items = c("all", "asked")) {
   method <- match.arg(method)
+  carry_items <- match.arg(carry_items)
   temporal <- method == "temporal"
   if (is.null(carry)) carry <- if (temporal) 500 else 50
   if (is.null(evidence)) evidence <- if (temporal) 0.35 else 0.25
@@ -163,7 +169,7 @@ lineage_variants <- function(fit,
                         split_merge = split_merge, split_near = split_near,
                         split_scans = split_scans, stop_after = stop_after, slice_days = slice_days, half_life = half_life,
                         beta = beta, min_mass = min_mass, sweeps = sweeps, min_size = min_size,
-                        seed = seed)
+                        seed = seed, carry_asked = as.integer(carry_items == "asked"))
     }
     forked <- cores > 1 && .Platform$OS.type == "unix"
     if (!verbose) {
@@ -241,7 +247,7 @@ lineage_variants <- function(fit,
 # Returns a list of index vectors, biggest variant first.
 temporal_variants <- function(members, obs_rows, token, x, days, alpha, carry, base, split_merge,
                               split_near, split_scans, stop_after, slice_days, half_life, beta, min_mass, sweeps,
-                              min_size, seed) {
+                              min_size, seed, carry_asked = 0L) {
   n <- length(members)
   if (n < 2 * min_size) return(list(members))
 
@@ -277,7 +283,8 @@ temporal_variants <- function(members, obs_rows, token, x, days, alpha, carry, b
     sm_scans = as.integer(split_scans),
     sm_near = split_near,
     stop_after = as.integer(stop_after),
-    t0_in = NA_real_  # slices start on the lineage's earliest date
+    t0_in = NA_real_,  # slices start on the lineage's earliest date
+    carry_asked = carry_asked
   )
 
   # Variants in order of their first observation, then biggest first (ties keep that order). Small ones

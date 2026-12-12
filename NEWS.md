@@ -1,5 +1,9 @@
 # lineagedp (development version)
 
+* `lineage_variants(carry_items = "asked")`, the same option for the temporal variants pass. Without it, a
+  change in the item set cuts a lineage into one variant per era: on the CES cross-sections both big
+  lineages split into a 2006-13 and a 2014-25 variant at the 2014 change of questions.
+
 * `verbose` progress for long runs. `lineage_fit(verbose = TRUE)` prints a line after each slice (its
   observations, the lineages used and still open, and the time elapsed). `lineage_tune(verbose = TRUE)`
   now reports each fit as it finishes, with the fits done out of the total, the time elapsed and a rough
