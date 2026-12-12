@@ -81,6 +81,12 @@
 #' the number of observations, so big lineages dominate it; with `flux_vote_cap` each lineage's log Bayes
 #' factor is clipped to plus or minus the cap before summing. The switch is then no longer drawn from its exact
 #' conditional but from a tempered one that counts lineages.
+#' With `flux_vote_min = K` the vote is one-sided instead: a carried lineage with observations in the slice
+#' has shifted when its own log Bayes factor favours `flux_carry`, and the slice is in flux when at least
+#' `K` lineages shifted, however many stayed stable. The switch is then set by the count, not drawn, and
+#' `flux_detect` only turns detection on (its value is not used); `flux_p` is the share of sweeps with `K` or
+#' more votes. `slices` reports the count at the last sweep (`flux_votes`) and how many of those lineages had
+#' fewer than 5 observations in the slice (`flux_votes_small`).
 #'
 #' @section Merges:
 #' Gibbs moves of single observations cannot join two clusters, so a lineage that the sampler has cut
@@ -141,6 +147,9 @@
 #' @param flux_vote_cap With `flux_detect`: each carried lineage's log Bayes factor for the switch is clipped
 #'   to plus or minus this before they are summed (a capped vote), so the evidence counts lineages that
 #'   shifted rather than lists. `Inf` (the default) is the plain sum.
+#' @param flux_vote_min With `flux_detect`: a one-sided vote. A slice is in flux when at least this many
+#'   carried lineages individually favour `flux_carry` (log Bayes factor above 0), ignoring the lineages
+#'   that stayed stable. `0` (the default) is off: the switch is drawn from the summed evidence.
 #' @param half_life Half-life, in days, of a cluster's carried mass.
 #' @param slice_days Length of a slice in days.
 #' @param origin Optional date that starts a slice: a `Date` or `"YYYY-MM-DD"`. Slices are lined up so
@@ -240,6 +249,7 @@ lineage_fit <- function(data,
                         flux_days = 21,
                         flux_detect = 0,
                         flux_vote_cap = Inf,
+                        flux_vote_min = 0,
                         half_life = 7,
                         slice_days = 7,
                         origin = NULL,
@@ -283,6 +293,7 @@ lineage_fit <- function(data,
                flux_days = flux_days,
                flux_detect = flux_detect,
                flux_vote_cap = flux_vote_cap,
+               flux_vote_min = flux_vote_min,
                half_life = half_life,
                slice_days = slice_days,
                origin = origin,
@@ -331,6 +342,7 @@ fit_temporal <- function(data,
                          flux_days = 21,
                          flux_detect = 0,
                          flux_vote_cap = Inf,
+                         flux_vote_min = 0,
                          half_life = 7,
                          slice_days = 7,
                          origin = NULL,
@@ -400,6 +412,13 @@ fit_temporal <- function(data,
   }
   if (!(is.numeric(flux_vote_cap) && length(flux_vote_cap) == 1 && !is.na(flux_vote_cap) && flux_vote_cap > 0)) {
     stop("`flux_vote_cap` must be one positive number (Inf: no cap)", call. = FALSE)
+  }
+  if (!(is.numeric(flux_vote_min) && length(flux_vote_min) == 1 && is.finite(flux_vote_min) &&
+        flux_vote_min >= 0 && flux_vote_min == floor(flux_vote_min))) {
+    stop("`flux_vote_min` must be one whole number, 0 (off) or more", call. = FALSE)
+  }
+  if (flux_vote_min > 0 && !(flux_detect > 0)) {
+    stop("`flux_vote_min` needs `flux_detect`", call. = FALSE)
   }
   if (flux_detect > 0 && length(flux_dates) > 0) {
     stop("Give `flux_dates` or `flux_detect`, not both", call. = FALSE)
@@ -610,7 +629,8 @@ fit_temporal <- function(data,
     acc_day = acc$day,
     rho = rho,
     flux_detect = flux_detect,
-    flux_vote_cap = flux_vote_cap
+    flux_vote_cap = flux_vote_cap,
+    flux_vote_min = as.integer(flux_vote_min)
   )
 
   # ---- Tidy the output -----------------------------------------------------------------------------
@@ -661,6 +681,10 @@ fit_temporal <- function(data,
     flux = out$flux
   )
   if (flux_detect > 0) slice_table$flux_p <- out$flux_p
+  if (flux_detect > 0) {
+    slice_table$flux_votes <- out$flux_votes
+    slice_table$flux_votes_small <- out$flux_votes_small
+  }
   cluster_table <- data.frame(
     slice = out$cl_slice + 1L,
     lineage = cluster_id,
@@ -702,6 +726,7 @@ fit_temporal <- function(data,
     flux_days = flux_days,
     flux_detect = flux_detect,
     flux_vote_cap = flux_vote_cap,
+    flux_vote_min = flux_vote_min,
     half_life = half_life,
     slice_days = slice_days,
     origin = origin,

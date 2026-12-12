@@ -197,7 +197,7 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
                      IntegerVector lab_ptr = IntegerVector(), IntegerVector lab_idx = IntegerVector(),
                      NumericVector acc_p = NumericVector(), double acc_c = 0,
                      double acc_half = 0, double acc_day = NA_REAL, double rho = 0,
-                     double flux_detect = 0, double flux_vote_cap = 0) {
+                     double flux_detect = 0, double flux_vote_cap = 0, int flux_vote_min = 0) {
   // ---- Tokenise ------------------------------------------------------------------------------------
   int V = 0;
   std::vector<Obs> obs = tokenise(row_obs, row_key, row_x, n, V);
@@ -1126,6 +1126,12 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
   const bool detect = flux_detect > 0;
   if (detect && !(flux_detect < 1)) Rcpp::stop("flux_detect must be in (0, 1)");
   std::vector<double> flux_p(T, NA_REAL);
+  if (detect && flux_vote_min < 0) Rcpp::stop("flux_vote_min must be 0 (off) or a positive count");
+  // One-sided vote (flux_vote_min = K > 0): the number of carried clusters, with observations in the slice,
+  // whose own log Bayes factor favours flux_tight (> 0), as of the slice's last sweep; and how many of
+  // those hold fewer than 5 observations in the slice (to see how much of the count small decks make).
+  std::vector<int> flux_votes(T, NA_INTEGER), flux_votes_small(T, NA_INTEGER);
+  int shock_votes = 0, shock_votes_small = 0;
 
   // Re-rescale every carried cluster to total `s` mid-slice, keeping this slice's counts on top.
   auto set_strength = [&](double s) {
@@ -1150,6 +1156,8 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
   // clipped to [-cap, cap] first (a capped vote; 0 or Inf: no cap), so a few big lineages cannot decide the slice on their own.
   auto shock_lbf = [&]() {
     double out = 0;
+    shock_votes = 0;
+    shock_votes_small = 0;
     for (int k = 0; k < static_cast<int>(K.size()); k++) {
       const Cluster& c = K[k];
       if (!c.open || c.sparse || c.carry_total <= 0 || c.now_total <= 0) continue;
@@ -1166,6 +1174,10 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
           l += lgam(a + n) - lgam(a);
         }
         d += side == 0 ? l : -l;
+      }
+      if (d > 0) {
+        shock_votes++;
+        if (c.n_now < 5) shock_votes_small++;
       }
       if (flux_vote_cap > 0 && R_FINITE(flux_vote_cap)) {  // 0 or Inf: no cap
         if (d > flux_vote_cap) d = flux_vote_cap;
@@ -1557,11 +1569,20 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
           // Gibbs step for the switch given the slice's assignments: only the carried clusters' item
           // marginals depend on it. Prior odds flux_detect : 1 - flux_detect.
           const double lbf = shock_lbf();
-          const double lo = lbf + std::log(flux_detect) - std::log1p(-flux_detect);
-          const double p = lo > 0 ? 1 / (1 + std::exp(-lo)) : std::exp(lo) / (1 + std::exp(lo));
+          double p;
+          bool next;
+          if (flux_vote_min > 0) {
+            // One-sided vote: on when at least flux_vote_min clusters shifted, whatever the rest did.
+            // Set, not drawn; the prior flux_detect plays no part.
+            next = shock_votes >= flux_vote_min;
+            p = next ? 1.0 : 0.0;
+          } else {
+            const double lo = lbf + std::log(flux_detect) - std::log1p(-flux_detect);
+            p = lo > 0 ? 1 / (1 + std::exp(-lo)) : std::exp(lo) / (1 + std::exp(lo));
+            next = rng() < p;
+          }
           shock_psum += p;
           shock_draws++;
-          const bool next = rng() < p;
           if (next != shock) {
             shock = next;
             set_strength(shock ? flux_tight : tight);
@@ -1584,6 +1605,10 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
     if (detect) {
       flux[t] = shock ? 1 : 0;
       flux_p[t] = shock_draws > 0 ? shock_psum / shock_draws : (shock ? 1.0 : 0.0);
+      if (t > 0 && shock_draws > 0) {
+        flux_votes[t] = shock_votes;
+        flux_votes_small[t] = shock_votes_small;
+      }
     }
     for (int i : held_by_slice[t]) within[i] = predict(i);
     slice_n[t] = static_cast<int>(E.size());
@@ -1671,7 +1696,7 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
   NumericVector flux_p_out(flux_p.begin(), flux_p.end());
 
   return List::create(
-      _["z"] = wrap(z), _["slice"] = wrap(slice), _["slice_n"] = slice_n, _["flux"] = flux_out, _["flux_p"] = flux_p_out,
+      _["z"] = wrap(z), _["slice"] = wrap(slice), _["slice_n"] = slice_n, _["flux"] = flux_out, _["flux_p"] = flux_p_out, _["flux_votes"] = wrap(flux_votes), _["flux_votes_small"] = wrap(flux_votes_small),
       _["t0"] = t0, _["cl_slice"] = wrap(out_slice), _["cl_id"] = wrap(out_id),
       _["cl_n"] = wrap(out_n), _["cl_carried"] = wrap(out_carried), _["ahead"] = ahead,
       _["within"] = within, _["V"] = V, _["delta"] = delta,

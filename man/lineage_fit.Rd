@@ -16,6 +16,7 @@ lineage_fit(
   flux_days = 21,
   flux_detect = 0,
   flux_vote_cap = Inf,
+  flux_vote_min = 0,
   half_life = 7,
   slice_days = 7,
   origin = NULL,
@@ -85,6 +86,10 @@ see the Flux section. \code{flux_days} is then not used.}
 \item{flux_vote_cap}{With \code{flux_detect}: each carried lineage's log Bayes factor for the switch is clipped
 to plus or minus this before they are summed (a capped vote), so the evidence counts lineages that
 shifted rather than lists. \code{Inf} (the default) is the plain sum.}
+
+\item{flux_vote_min}{With \code{flux_detect}: a one-sided vote. A slice is in flux when at least this many
+carried lineages individually favour \code{flux_carry} (log Bayes factor above 0), ignoring the lineages
+that stayed stable. \code{0} (the default) is off: the switch is drawn from the summed evidence.}
 
 \item{half_life}{Half-life, in days, of a cluster's carried mass.}
 
@@ -274,6 +279,12 @@ ahead of their slice at \code{carry}, since the fit cannot know a shock is comin
 the number of observations, so big lineages dominate it; with \code{flux_vote_cap} each lineage's log Bayes
 factor is clipped to plus or minus the cap before summing. The switch is then no longer drawn from its exact
 conditional but from a tempered one that counts lineages.
+With \code{flux_vote_min = K} the vote is one-sided instead: a carried lineage with observations in the slice
+has shifted when its own log Bayes factor favours \code{flux_carry}, and the slice is in flux when at least
+\code{K} lineages shifted, however many stayed stable. The switch is then set by the count, not drawn, and
+\code{flux_detect} only turns detection on (its value is not used); \code{flux_p} is the share of sweeps with \code{K} or
+more votes. \code{slices} reports the count at the last sweep (\code{flux_votes}) and how many of those lineages had
+fewer than 5 observations in the slice (\code{flux_votes_small}).
 }
 
 \section{Merges}{
