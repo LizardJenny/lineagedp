@@ -196,7 +196,8 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
                      int group_start = 1,
                      IntegerVector lab_ptr = IntegerVector(), IntegerVector lab_idx = IntegerVector(),
                      NumericVector acc_p = NumericVector(), double acc_c = 0,
-                     double acc_half = 0, double acc_day = NA_REAL, double rho = 0) {
+                     double acc_half = 0, double acc_day = NA_REAL, double rho = 0,
+                     double flux_detect = 0) {
   // ---- Tokenise ------------------------------------------------------------------------------------
   int V = 0;
   std::vector<Obs> obs = tokenise(row_obs, row_key, row_x, n, V);
@@ -1116,6 +1117,53 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
     }
   }
 
+  // ---- Shock detection (flux_detect > 0; 12 Dec 2026) -----------------------------------------------
+  // Instead of flux dates, each slice after the first has a hidden switch: on, the carried clusters' prior
+  // has total flux_tight; off, tight. Given the slice's assignments, the switch's conditional depends only
+  // on the carried clusters' Dirichlet-multinomial item marginals, so it is drawn after every sweep (a
+  // Gibbs step), and the slice ends with its last draw. Off (flux_detect = 0), nothing here runs and fits
+  // are bit for bit as before.
+  const bool detect = flux_detect > 0;
+  if (detect && !(flux_detect < 1)) Rcpp::stop("flux_detect must be in (0, 1)");
+  std::vector<double> flux_p(T, NA_REAL);
+
+  // Re-rescale every carried cluster to total `s` mid-slice, keeping this slice's counts on top.
+  auto set_strength = [&](double s) {
+    for (int k = 0; k < static_cast<int>(K.size()); k++) {
+      Cluster& c = K[k];
+      if (!c.open || c.sparse || c.carry_total <= 0) continue;
+      const double f = s / c.carry_total;
+      for (int v = 0; v < V; v++) {
+        const double x = (f + rho) * c.carry_tok[v] + c.now_tok[v];
+        if (x != c.tot[v]) {
+          c.tot[v] = x;
+          c.lgt[v] = lgam(x + b);
+          sync(k, v);
+        }
+      }
+      c.lik_total = s + rho * c.carry_total + c.now_total;
+    }
+  };
+
+  // Summed log item marginal of this slice's counts in the carried clusters, with their prior at total s.
+  auto shock_lml = [&](double s) {
+    double out = 0;
+    for (int k = 0; k < static_cast<int>(K.size()); k++) {
+      const Cluster& c = K[k];
+      if (!c.open || c.sparse || c.carry_total <= 0 || c.now_total <= 0) continue;
+      const double f = s / c.carry_total + rho;
+      const double A = s + rho * c.carry_total;
+      out += lgam(A + Vb) - lgam(A + c.now_total + Vb);
+      for (int v = 0; v < V; v++) {
+        const double n = c.now_tok[v];
+        if (n == 0) continue;
+        const double a = f * c.carry_tok[v] + b;
+        out += lgam(a + n) - lgam(a);
+      }
+    }
+    return out;
+  };
+
   // ---- Forward-only merges (as the JavaScript's mergeStep, 10 Dec 2026; off unless `merge`) ----------
   // Once slice t is fitted and carried forward, two open clusters that have run side by side (observations
   // in the same merge_min_weeks of the last merge_window slices, merge_min_lists each) with close centres
@@ -1297,7 +1345,9 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
 
     // Rescale each open cluster's carried mix to total `strength`, so the prior is equally firm however
     // much mass the cluster has carried. In a flux slice it is weaker, to let lineages change faster.
-    const double strength = flux[t] ? flux_tight : tight;
+    // With shock detection the slice starts at the normal carry (so held-out "ahead" scores do not know
+    // whether a shock is coming); the switch is set below, before the slice is fitted.
+    const double strength = (!detect && flux[t]) ? flux_tight : tight;
     for (int k = 0; k < static_cast<int>(K.size()); k++) {
       Cluster& c = K[k];
       if (!c.open) continue;
@@ -1338,6 +1388,16 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
 
     // Held-out observations are scored before the slice is fitted ("ahead") and after ("within").
     for (int i : held_by_slice[t]) ahead[i] = predict(i);
+
+    // Shock detection: the slice's switch starts on (weak carry), so a lineage that changed is not cut by
+    // a strong prior before the evidence is weighed; each sweep then draws it from its conditional.
+    bool shock = false;
+    double shock_psum = 0;
+    int shock_draws = 0;
+    if (detect && t > 0 && !E.empty()) {
+      shock = true;
+      set_strength(flux_tight);
+    }
 
     if (!E.empty()) {
       std::vector<int> order(E);
@@ -1481,6 +1541,20 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
         }
         for (int r = 0; r < split_merge; r++) sm_move(E);
         compact();
+        if (detect && t > 0) {
+          // Gibbs step for the switch given the slice's assignments: only the carried clusters' item
+          // marginals depend on it. Prior odds flux_detect : 1 - flux_detect.
+          const double lbf = shock_lml(flux_tight) - shock_lml(tight);
+          const double lo = lbf + std::log(flux_detect) - std::log1p(-flux_detect);
+          const double p = lo > 0 ? 1 / (1 + std::exp(-lo)) : std::exp(lo) / (1 + std::exp(lo));
+          shock_psum += p;
+          shock_draws++;
+          const bool next = rng() < p;
+          if (next != shock) {
+            shock = next;
+            set_strength(shock ? flux_tight : tight);
+          }
+        }
         if (stop_after > 0) {
           bool same = true;
           for (size_t q = 0; q < E.size(); q++) {
@@ -1495,6 +1569,10 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
       }
     }
 
+    if (detect) {
+      flux[t] = shock ? 1 : 0;
+      flux_p[t] = shock_draws > 0 ? shock_psum / shock_draws : (shock ? 1.0 : 0.0);
+    }
     for (int i : held_by_slice[t]) within[i] = predict(i);
     slice_n[t] = static_cast<int>(E.size());
 
@@ -1578,9 +1656,10 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
 
   LogicalVector flux_out(T);
   for (int t = 0; t < T; t++) flux_out[t] = flux[t];
+  NumericVector flux_p_out(flux_p.begin(), flux_p.end());
 
   return List::create(
-      _["z"] = wrap(z), _["slice"] = wrap(slice), _["slice_n"] = slice_n, _["flux"] = flux_out,
+      _["z"] = wrap(z), _["slice"] = wrap(slice), _["slice_n"] = slice_n, _["flux"] = flux_out, _["flux_p"] = flux_p_out,
       _["t0"] = t0, _["cl_slice"] = wrap(out_slice), _["cl_id"] = wrap(out_id),
       _["cl_n"] = wrap(out_n), _["cl_carried"] = wrap(out_carried), _["ahead"] = ahead,
       _["within"] = within, _["V"] = V, _["delta"] = delta,

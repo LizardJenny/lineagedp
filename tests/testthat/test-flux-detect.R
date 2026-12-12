@@ -1,0 +1,21 @@
+test_that("flux_detect = 0 is the plain fit, and flux_detect cannot be combined with flux_dates", {
+  sim <- simulate_lineages(weeks = 8, obs_per_week = 30, seed = 3)
+  a <- lineage_fit(sim$data, sim$info$date, sim$info$label, seed = 2)
+  b <- lineage_fit(sim$data, sim$info$date, sim$info$label, seed = 2, flux_detect = 0)
+  expect_identical(a$obs, b$obs)
+  expect_null(b$slices$flux_p)
+  expect_error(lineage_fit(sim$data, sim$info$date, flux_dates = "2031-11-20", flux_detect = 0.1), "not both")
+  expect_error(lineage_fit(sim$data, sim$info$date, flux_detect = 1), "flux_detect")
+})
+
+test_that("shock detection finds a planted flux week", {
+  sim <- simulate_lineages(weeks = 26, flux_week = 13, flux_items = 6, seed = 1)
+  fit <- lineage_fit(sim$data, sim$info$date, sim$info$label, part_weights = sim$part_weights,
+                     carry = 500, flux_carry = 125, flux_detect = 0.02, seed = 1)
+  s <- fit$slices
+  fw <- which(s$from <= sim$flux_date & s$from + 6 >= sim$flux_date)
+  expect_true(any(s$flux[fw + 0:2]))
+  expect_false(s$flux[1])
+  expect_true(all(s$flux_p >= 0 & s$flux_p <= 1, na.rm = TRUE))
+  expect_lte(sum(s$flux[-(fw + 0:2)]), 3)
+})

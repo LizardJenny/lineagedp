@@ -286,7 +286,7 @@ lineage_tune <- function(data,
 
   # ---- The space and the criteria ------------------------------------------------------------------
   if (is.null(space)) {
-    space <- tune_space(model, labels = !is.null(labs), flux = !is.null(fixed$flux_dates), method = method)
+    space <- tune_space(model, labels = !is.null(labs), flux = !is.null(fixed$flux_dates) || isTRUE(fixed$flux_detect > 0), method = method)
   }
   if ("method" %in% names(space)) stop("tune one baseline `method` at a time", call. = FALSE)
   space <- check_space(space, target, model, fixed)

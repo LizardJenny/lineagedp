@@ -1,5 +1,11 @@
 # lineagedp (development version)
 
+* `lineage_fit()` gains `flux_detect`, shock detection: instead of being given `flux_dates`, the fit finds
+  its own flux slices. Each slice after the first has a hidden switch between `carry` and `flux_carry`,
+  drawn after every sweep from its conditional given the slice's assignments (the carried lineages'
+  Dirichlet-multinomial item marginals at each strength, with prior probability `flux_detect`). `slices`
+  gains `flux_p`, the switch's mean conditional probability. Off by default (`flux_detect = 0`): fits are
+  bit for bit as before.
 * `tree_consensus()` clusters distinct path patterns (observations with the same node in every run) rather
   than observations, weighting each by its count, and builds the distances in C++ without a full matrix. On
   a 12,000-observation lineage with 20 runs, peak memory fell from 6.0 GB to 0.9-1.6 GB and time from

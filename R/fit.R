@@ -70,6 +70,15 @@
 #' framework release. Lineages then change many items at once and a strong carried prior would cut them
 #' in two. For `flux_days` after each of `flux_dates`, the carry is `flux_carry` instead of `carry`.
 #'
+#' The dates can instead be found by the fit (`flux_detect`, the prior probability of a flux slice). Each
+#' slice after the first then has a hidden switch: on, its carry is `flux_carry`; off, `carry`. Given the
+#' slice's assignments, the switch depends only on how well the carried lineages' item mixes, at each
+#' strength, explain what their observations hold in this slice (their Dirichlet-multinomial marginals),
+#' so it is drawn after every sweep, starting on. The slice keeps its last draw (`flux` in `slices`) and
+#' the mean of the switch's conditional probability over the sweeps (`flux_p`). A run of flux slices is as
+#' long as the evidence makes it; nothing is fixed like `flux_days`. Held-out observations are scored
+#' ahead of their slice at `carry`, since the fit cannot know a shock is coming.
+#'
 #' @section Merges:
 #' Gibbs moves of single observations cannot join two clusters, so a lineage that the sampler has cut
 #' in two that run side by side stays cut. With `merge = TRUE`, after each slice the fit tests pairs of
@@ -123,6 +132,9 @@
 #' @param flux_dates Optional dates of sudden change; see the Flux section.
 #' @param flux_carry The carry in the `flux_days` days after a flux date.
 #' @param flux_days Length of the weaker carry after each flux date.
+#' @param flux_detect Shock detection: the prior probability that a slice is in flux, from 0 (off, the
+#'   default) to below 1. With it, the fit finds its own flux slices instead of being given `flux_dates`;
+#'   see the Flux section. `flux_days` is then not used.
 #' @param half_life Half-life, in days, of a cluster's carried mass.
 #' @param slice_days Length of a slice in days.
 #' @param origin Optional date that starts a slice: a `Date` or `"YYYY-MM-DD"`. Slices are lined up so
@@ -176,7 +188,8 @@
 #'   \item{`obs`}{One row per observation: `obs`, `date`, `label`, `slice` and `lineage` (an integer
 #'     id, numbered in order of first appearance; `NA` for held-out observations).}
 #'   \item{`slices`}{One row per slice: `slice`, `from` (its first day), `n` (observations fitted) and
-#'     `flux` (whether the weaker carry applied).}
+#'     `flux` (whether the weaker carry applied); with `flux_detect`, also `flux_p` (the switch's mean
+#'     conditional probability of flux over the slice's sweeps).}
 #'   \item{`clusters`}{One row per lineage and slice it has observations in: `slice`, `lineage`, `n`
 #'     and `carried` (its decayed mass coming into the slice).}
 #'   \item{`merges`}{With `merge = TRUE`, one row per merge: `slice` (the first slice the two go on as
@@ -219,6 +232,7 @@ lineage_fit <- function(data,
                         flux_dates = NULL,
                         flux_carry = 300,
                         flux_days = 21,
+                        flux_detect = 0,
                         half_life = 7,
                         slice_days = 7,
                         origin = NULL,
@@ -260,6 +274,7 @@ lineage_fit <- function(data,
                flux_dates = flux_dates,
                flux_carry = flux_carry,
                flux_days = flux_days,
+               flux_detect = flux_detect,
                half_life = half_life,
                slice_days = slice_days,
                origin = origin,
@@ -306,6 +321,7 @@ fit_temporal <- function(data,
                          flux_dates = NULL,
                          flux_carry = 300,
                          flux_days = 21,
+                         flux_detect = 0,
                          half_life = 7,
                          slice_days = 7,
                          origin = NULL,
@@ -368,6 +384,13 @@ fit_temporal <- function(data,
   }
   if (!(is.numeric(sweeps) && length(sweeps) == 1 && sweeps >= 0)) {
     stop("`sweeps` must be a count", call. = FALSE)
+  }
+  if (!(is.numeric(flux_detect) && length(flux_detect) == 1 && is.finite(flux_detect) &&
+        flux_detect >= 0 && flux_detect < 1)) {
+    stop("`flux_detect` must be one number from 0 (off) to below 1", call. = FALSE)
+  }
+  if (flux_detect > 0 && length(flux_dates) > 0) {
+    stop("Give `flux_dates` or `flux_detect`, not both", call. = FALSE)
   }
   # The sampler's generator takes a 32-bit unsigned seed.
   if (!(is.numeric(seed) && length(seed) == 1 && is.finite(seed) &&
@@ -573,7 +596,8 @@ fit_temporal <- function(data,
     acc_c = acc$strength,
     acc_half = acc$half_life,
     acc_day = acc$day,
-    rho = rho
+    rho = rho,
+    flux_detect = flux_detect
   )
 
   # ---- Tidy the output -----------------------------------------------------------------------------
@@ -623,6 +647,7 @@ fit_temporal <- function(data,
     n = out$slice_n,
     flux = out$flux
   )
+  if (flux_detect > 0) slice_table$flux_p <- out$flux_p
   cluster_table <- data.frame(
     slice = out$cl_slice + 1L,
     lineage = cluster_id,
@@ -662,6 +687,7 @@ fit_temporal <- function(data,
     flux_dates = if (is.null(flux_dates)) NULL else as.Date(flux_dates),
     flux_carry = flux_carry,
     flux_days = flux_days,
+    flux_detect = flux_detect,
     half_life = half_life,
     slice_days = slice_days,
     origin = origin,

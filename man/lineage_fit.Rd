@@ -14,6 +14,7 @@ lineage_fit(
   flux_dates = NULL,
   flux_carry = 300,
   flux_days = 21,
+  flux_detect = 0,
   half_life = 7,
   slice_days = 7,
   origin = NULL,
@@ -75,6 +76,10 @@ named count 1.}
 \item{flux_carry}{The carry in the \code{flux_days} days after a flux date.}
 
 \item{flux_days}{Length of the weaker carry after each flux date.}
+
+\item{flux_detect}{Shock detection: the prior probability that a slice is in flux, from 0 (off, the
+default) to below 1. With it, the fit finds its own flux slices instead of being given \code{flux_dates};
+see the Flux section. \code{flux_days} is then not used.}
 
 \item{half_life}{Half-life, in days, of a cluster's carried mass.}
 
@@ -153,7 +158,8 @@ An object of class \code{lineage_fit}, a list with:
 \item{\code{obs}}{One row per observation: \code{obs}, \code{date}, \code{label}, \code{slice} and \code{lineage} (an integer
 id, numbered in order of first appearance; \code{NA} for held-out observations).}
 \item{\code{slices}}{One row per slice: \code{slice}, \code{from} (its first day), \code{n} (observations fitted) and
-\code{flux} (whether the weaker carry applied).}
+\code{flux} (whether the weaker carry applied); with \code{flux_detect}, also \code{flux_p} (the switch's mean
+conditional probability of flux over the slice's sweeps).}
 \item{\code{clusters}}{One row per lineage and slice it has observations in: \code{slice}, \code{lineage}, \code{n}
 and \code{carried} (its decayed mass coming into the slice).}
 \item{\code{merges}}{With \code{merge = TRUE}, one row per merge: \code{slice} (the first slice the two go on as
@@ -251,6 +257,15 @@ bit for bit as without it.
 Some dates bring sudden change: a ban or a set release in a card game, a new parliament, a major
 framework release. Lineages then change many items at once and a strong carried prior would cut them
 in two. For \code{flux_days} after each of \code{flux_dates}, the carry is \code{flux_carry} instead of \code{carry}.
+
+The dates can instead be found by the fit (\code{flux_detect}, the prior probability of a flux slice). Each
+slice after the first then has a hidden switch: on, its carry is \code{flux_carry}; off, \code{carry}. Given the
+slice's assignments, the switch depends only on how well the carried lineages' item mixes, at each
+strength, explain what their observations hold in this slice (their Dirichlet-multinomial marginals),
+so it is drawn after every sweep, starting on. The slice keeps its last draw (\code{flux} in \code{slices}) and
+the mean of the switch's conditional probability over the sweeps (\code{flux_p}). A run of flux slices is as
+long as the evidence makes it; nothing is fixed like \code{flux_days}. Held-out observations are scored
+ahead of their slice at \code{carry}, since the fit cannot know a shock is coming.
 }
 
 \section{Merges}{
