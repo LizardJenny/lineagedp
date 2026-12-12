@@ -147,6 +147,11 @@
 #'   marginal over the slice's cards in play: tokens seen in the slice's fitted lists, plus tokens that an open
 #'   carried lineage holds with carried weight at least this (any weight above 0 when it is 0). The clustering
 #'   still uses every card; only the switch's test changes, so its draw is no longer the exact conditional.
+#' @param flux_vocab With `flux_detect`: a fixed token count for the switch's Dirichlet prior. `NULL` (the
+#'   default) uses the fit's own vocabulary size V, so a slice's evidence depends on the window. A count N
+#'   (at least V) scores the switch as if the vocabulary had N tokens, the N - V extra ones never played, so
+#'   fits of different windows given the same N put the same beta x N prior mass on the switch. The clustering
+#'   still uses V; only the switch's test changes. Not with `flux_in_play`.
 #' @param half_life Half-life, in days, of a cluster's carried mass.
 #' @param slice_days Length of a slice in days.
 #' @param origin Optional date that starts a slice: a `Date` or `"YYYY-MM-DD"`. Slices are lined up so
@@ -247,6 +252,7 @@ lineage_fit <- function(data,
                         flux_detect = 0,
                         flux_vote_cap = Inf,
                         flux_in_play = NULL,
+                        flux_vocab = NULL,
                         half_life = 7,
                         slice_days = 7,
                         origin = NULL,
@@ -291,6 +297,7 @@ lineage_fit <- function(data,
                flux_detect = flux_detect,
                flux_vote_cap = flux_vote_cap,
                flux_in_play = flux_in_play,
+               flux_vocab = flux_vocab,
                half_life = half_life,
                slice_days = slice_days,
                origin = origin,
@@ -340,6 +347,7 @@ fit_temporal <- function(data,
                          flux_detect = 0,
                          flux_vote_cap = Inf,
                          flux_in_play = NULL,
+                         flux_vocab = NULL,
                          half_life = 7,
                          slice_days = 7,
                          origin = NULL,
@@ -413,6 +421,13 @@ fit_temporal <- function(data,
   if (!is.null(flux_in_play) && !(is.numeric(flux_in_play) && length(flux_in_play) == 1 &&
                                    is.finite(flux_in_play) && flux_in_play >= 0)) {
     stop("`flux_in_play` must be NULL (off) or one number from 0 up", call. = FALSE)
+  }
+  if (!is.null(flux_vocab) && !(is.numeric(flux_vocab) && length(flux_vocab) == 1 &&
+                                 is.finite(flux_vocab) && flux_vocab >= 1)) {
+    stop("`flux_vocab` must be NULL (off) or one count from 1 up", call. = FALSE)
+  }
+  if (!is.null(flux_vocab) && !is.null(flux_in_play)) {
+    stop("Give `flux_vocab` or `flux_in_play`, not both", call. = FALSE)
   }
   if (flux_detect > 0 && length(flux_dates) > 0) {
     stop("Give `flux_dates` or `flux_detect`, not both", call. = FALSE)
@@ -624,7 +639,8 @@ fit_temporal <- function(data,
     rho = rho,
     flux_detect = flux_detect,
     flux_vote_cap = flux_vote_cap,
-    flux_in_play = if (is.null(flux_in_play)) NA_real_ else flux_in_play
+    flux_in_play = if (is.null(flux_in_play)) NA_real_ else flux_in_play,
+    flux_vocab = if (is.null(flux_vocab)) NA_real_ else flux_vocab
   )
 
   # ---- Tidy the output -----------------------------------------------------------------------------
@@ -721,6 +737,7 @@ fit_temporal <- function(data,
     flux_detect = flux_detect,
     flux_vote_cap = flux_vote_cap,
     flux_in_play = flux_in_play,
+    flux_vocab = flux_vocab,
     half_life = half_life,
     slice_days = slice_days,
     origin = origin,

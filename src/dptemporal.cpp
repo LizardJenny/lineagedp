@@ -198,7 +198,7 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
                      NumericVector acc_p = NumericVector(), double acc_c = 0,
                      double acc_half = 0, double acc_day = NA_REAL, double rho = 0,
                      double flux_detect = 0, double flux_vote_cap = 0,
-                     double flux_in_play = NA_REAL) {
+                     double flux_in_play = NA_REAL, double flux_vocab = NA_REAL) {
   // ---- Tokenise ------------------------------------------------------------------------------------
   int V = 0;
   std::vector<Obs> obs = tokenise(row_obs, row_key, row_x, n, V);
@@ -1159,6 +1159,13 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
   // but nobody plays now (the beta x V prior mass that grows with the window) no longer weigh on the switch.
   // The clustering itself still uses the full vocabulary. NA: the full vocabulary, as before.
   const bool use_in_play = detect && !ISNAN(flux_in_play);
+  // With flux_vocab (not NA; 12 Dec 2026), the switch's Dirichlet covers flux_vocab tokens instead of V: the
+  // flux_vocab - V extra tokens are never played, so they add only prior mass (beta each) to the total, the same
+  // for every window given the same count. The clustering still uses V.
+  const bool use_vocab = detect && !ISNAN(flux_vocab);
+  if (use_vocab && flux_vocab < V) Rcpp::stop("flux_vocab (%g) is below the data's token count (%d)", flux_vocab, V);
+  if (use_vocab && use_in_play) Rcpp::stop("give flux_vocab or flux_in_play, not both");
+  const double Vb_vocab = use_vocab ? flux_vocab * b : Vb;
   std::vector<char> in_play(use_in_play ? V : 0, 0);
   double Vb_play = Vb;
   auto set_in_play = [&](const std::vector<int>& E) {
@@ -1186,7 +1193,7 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
         C = 0;
         for (int v = 0; v < V; v++) if (in_play[v]) C += c.carry_tok[v];
       }
-      const double VbS = use_in_play ? Vb_play : Vb;
+      const double VbS = use_in_play ? Vb_play : Vb_vocab;
       double d = 0;
       for (int side = 0; side < 2; side++) {
         const double st = side == 0 ? flux_tight : tight;
