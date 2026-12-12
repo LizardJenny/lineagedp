@@ -4,3 +4,7 @@
 *.Rcheck/
 *.tar.gz
 inst/doc/
+
+# Warcraft Logs pulls
+.env
+wcl-data/
