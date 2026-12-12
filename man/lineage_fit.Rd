@@ -49,7 +49,8 @@ lineage_fit(
   split_guard = TRUE,
   split_guard_parts = NULL,
   split_guard_drop = NULL,
-  carry_items = c("all", "asked")
+  carry_items = c("all", "asked"),
+  verbose = FALSE
 )
 }
 \arguments{
@@ -172,6 +173,10 @@ changes over time, as when a survey adds and drops questions: with \code{"all"},
 the first time has no carried weight in any lineage, so it counts as evidence for a new lineage, and
 items no longer asked keep prior weight no observation can use. The pooled mix comes from the fitted
 observations only, but held-out observations scored \code{ahead} then know which items the slice asks.}
+
+\item{verbose}{Print a line after each slice is fitted, to follow a long fit: the slice, its
+observations, the lineages used in it, the lineages still open (carried) and the time elapsed.
+Printing does not change the fit: a verbose fit is the same, to the last draw, as a quiet one.}
 }
 \value{
 An object of class \code{lineage_fit}, a list with:
