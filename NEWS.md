@@ -1,5 +1,17 @@
 # lineagedp (development version)
 
+* `lineage_fit()` gains `flux_detect`, shock detection: instead of being given `flux_dates`, the fit finds
+  its own flux slices. Each slice after the first has a hidden switch between `carry` and `flux_carry`,
+  drawn after every sweep from its conditional given the slice's assignments (the carried lineages'
+  Dirichlet-multinomial item marginals at each strength, with prior probability `flux_detect`). `slices`
+  gains `flux_p`, the switch's mean conditional probability. Off by default (`flux_detect = 0`): fits are
+  bit for bit as before.
+
+* `lineage_fit()` gains `flux_prior` and `flux_temper` for shock detection. `flux_prior` gives each slice its own
+  prior probability of a shock (a named vector keyed by slice start date), for a prior computed outside the fit
+  such as lineage-free weekly churn; `flux_temper` weights the switch's evidence. `slices` gains `flux_lbf`, the
+  switch's mean evidence. Off by default: fits are bit for bit as before.
+
 * `lineage_fit(carry_items = "asked")` for data whose item set changes over time, such as surveys that add
   and drop questions. Each slice's carried mix is rescaled over the items present in that slice, and an
   item seen for the first time gets the same prior in every lineage (its share of the slice's pooled mix).
