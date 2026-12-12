@@ -17,6 +17,8 @@ lineage_fit(
   flux_detect = 0,
   flux_prior = NULL,
   flux_temper = 1,
+  flux_in_play = NULL,
+  flux_vocab = NULL,
   half_life = 7,
   slice_days = 7,
   origin = NULL,
@@ -92,6 +94,19 @@ fit (for example from week-to-week change in the lists), so the fit still uses n
 \item{flux_temper}{With \code{flux_detect}: a positive weight on the switch's evidence (its log Bayes factor is
 multiplied by this before the prior log-odds are added). 1 (the default) is the exact conditional; below 1
 gives the prior more say.}
+
+\item{flux_in_play}{With \code{flux_detect}: score the switch on the cards in play only. \code{NULL} (the default)
+scores it over every card the data has seen, so a slice's evidence falls as the window grows (a bigger
+vocabulary means more Dirichlet prior mass on cards nobody plays). A number scores each lineage's item
+marginal over the slice's cards in play: tokens seen in the slice's fitted lists, plus tokens that an open
+carried lineage holds with carried weight at least this (any weight above 0 when it is 0). The clustering
+still uses every card; only the switch's test changes, so its draw is no longer the exact conditional.}
+
+\item{flux_vocab}{With \code{flux_detect}: a fixed token count for the switch's Dirichlet prior. \code{NULL} (the
+default) uses the fit's own vocabulary size V, so a slice's evidence depends on the window. A count N
+(at least V) scores the switch as if the vocabulary had N tokens, the N - V extra ones never played, so
+fits of different windows given the same N put the same beta x N prior mass on the switch. The clustering
+still uses V; only the switch's test changes. Not with \code{flux_in_play}.}
 
 \item{half_life}{Half-life, in days, of a cluster's carried mass.}
 

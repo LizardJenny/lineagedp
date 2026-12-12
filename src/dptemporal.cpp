@@ -199,7 +199,8 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
                      double acc_half = 0, double acc_day = NA_REAL, double rho = 0,
                      double flux_detect = 0,
                      NumericVector flux_logodds = NumericVector(), double flux_temper = 1,
-                     int carry_asked = 0) {
+                     int carry_asked = 0,
+                     double flux_in_play = NA_REAL, double flux_vocab = NA_REAL) {
   // ---- Tokenise ------------------------------------------------------------------------------------
   int V = 0;
   std::vector<Obs> obs = tokenise(row_obs, row_key, row_x, n, V);
@@ -1178,6 +1179,7 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
   if (detect && per_slice && flux_logodds.size() != T) Rcpp::stop("flux_logodds must have one value per slice");
   if (detect && !(flux_temper > 0)) Rcpp::stop("flux_temper must be positive");
   const double flat_lo = detect ? std::log(flux_detect) - std::log1p(-flux_detect) : 0;
+  std::vector<int> play_n(T, NA_INTEGER);  // with flux_in_play: the slice's number of tokens in play
 
   // Re-rescale every carried cluster to total `s` mid-slice, keeping this slice's counts on top.
   auto set_strength = [&](double s) {
@@ -1199,17 +1201,55 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
 
   // The log Bayes factor for the switch (flux_tight over tight): the sum over carried clusters with observations
   // in this slice of each one's log item marginal ratio.
+  //
+  // With flux_in_play (not NA), each lineage's marginal is taken over the slice's cards in play only (in_play,
+  // set once per slice before its sweeps): tokens seen in the slice's fitted lists, plus tokens that some open
+  // carried cluster holds with carried weight >= flux_in_play (> 0 when it is 0). The Dirichlet is restricted to
+  // those tokens: its total is the rescaled carried mass on them plus beta for each, so cards the window has seen
+  // but nobody plays now (the beta x V prior mass that grows with the window) no longer weigh on the switch.
+  // The clustering itself still uses the full vocabulary. NA: the full vocabulary, as before.
+  const bool use_in_play = detect && !ISNAN(flux_in_play);
+  // With flux_vocab (not NA; 12 Dec 2026), the switch's Dirichlet covers flux_vocab tokens instead of V: the
+  // flux_vocab - V extra tokens are never played, so they add only prior mass (beta each) to the total, the same
+  // for every window given the same count. The clustering still uses V.
+  const bool use_vocab = detect && !ISNAN(flux_vocab);
+  if (use_vocab && flux_vocab < V) Rcpp::stop("flux_vocab (%g) is below the data's token count (%d)", flux_vocab, V);
+  if (use_vocab && use_in_play) Rcpp::stop("give flux_vocab or flux_in_play, not both");
+  const double Vb_vocab = use_vocab ? flux_vocab * b : Vb;
+  std::vector<char> in_play(use_in_play ? V : 0, 0);
+  double Vb_play = Vb;
+  auto set_in_play = [&](const std::vector<int>& E) {
+    std::fill(in_play.begin(), in_play.end(), 0);
+    for (int i : E) for (int v : obs[i].tok) in_play[v] = 1;
+    for (const Cluster& c : K) {
+      if (!c.open || c.sparse || c.carry_total <= 0) continue;
+      for (int v = 0; v < V; v++) {
+        const double x = c.carry_tok[v];
+        if (x > 0 && x >= flux_in_play) in_play[v] = 1;
+      }
+    }
+    int U = 0;
+    for (int v = 0; v < V; v++) U += in_play[v];
+    Vb_play = U * b;
+    return U;
+  };
   auto shock_lbf = [&]() {
     double out = 0;
     for (int k = 0; k < static_cast<int>(K.size()); k++) {
       const Cluster& c = K[k];
       if (!c.open || c.sparse || c.carry_total <= 0 || c.now_total <= 0) continue;
+      double C = c.carry_total;  // carried mass on the scored tokens
+      if (use_in_play) {
+        C = 0;
+        for (int v = 0; v < V; v++) if (in_play[v]) C += c.carry_tok[v];
+      }
+      const double VbS = use_in_play ? Vb_play : Vb_vocab;
       double d = 0;
       for (int side = 0; side < 2; side++) {
         const double st = side == 0 ? flux_tight : tight;
         const double f = st / c.carry_total + rho;
-        const double A = st + rho * c.carry_total;
-        double l = lgam(A + Vb) - lgam(A + c.now_total + Vb);
+        const double A = use_in_play ? f * C : st + rho * c.carry_total;
+        double l = lgam(A + VbS) - lgam(A + c.now_total + VbS);
         for (int v = 0; v < V; v++) {
           const double n = c.now_tok[v];
           if (n == 0) continue;
@@ -1501,6 +1541,7 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
     double shock_lsum = 0;
     int shock_draws = 0;
     if (detect && t > 0 && !E.empty()) {
+      if (use_in_play) play_n[t] = set_in_play(E);
       shock = true;
       set_strength(flux_tight);
     }
@@ -1788,7 +1829,8 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
   NumericVector flux_p_out(flux_p.begin(), flux_p.end());
 
   return List::create(
-      _["z"] = wrap(z), _["slice"] = wrap(slice), _["slice_n"] = slice_n, _["flux"] = flux_out, _["flux_p"] = flux_p_out, _["flux_lbf"] = wrap(flux_lbf),
+      _["z"] = wrap(z), _["slice"] = wrap(slice), _["slice_n"] = slice_n, _["flux"] = flux_out, _["flux_p"] = flux_p_out,
+      _["flux_lbf"] = wrap(flux_lbf), _["flux_in_play"] = wrap(play_n),
       _["t0"] = t0, _["cl_slice"] = wrap(out_slice), _["cl_id"] = wrap(out_id),
       _["cl_n"] = wrap(out_n), _["cl_carried"] = wrap(out_carried), _["ahead"] = ahead,
       _["within"] = within, _["V"] = V, _["delta"] = delta,
