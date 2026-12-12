@@ -45,10 +45,18 @@
 #' @param init Pooled only: number of variants the sampler starts from (fewer in small lineages).
 #' @param sweeps Gibbs sweeps (per slice for the temporal method, per lineage for the pooled one).
 #' @param min_size Variants with fewer observations are folded into the biggest.
+#' @param carry_items Temporal only: which items each variant's carried mix covers, as for [lineage_fit()].
+#'   `"asked"` rescales it over the items present in each slice and gives items seen for the first time
+#'   the same prior in every variant, so a change in the item set (a survey's new questions) does not cut
+#'   a lineage into variants by era. Ignored by the pooled pass.
 #' @param seed Seed for the sampler. The temporal method restarts it for each lineage; the pooled method
 #'   uses one stream across lineages, biggest first.
 #' @param cores Temporal only: lineages fitted at once, in forked processes (Unix only; elsewhere one at a
 #'   time). Each lineage is fitted alone with the same seed, so the answer does not depend on `cores`.
+#' @param verbose Report progress: how many lineages will be split, then (temporal) one line per lineage
+#'   as it finishes, with its size, its variants, the lineages done out of the total, the time elapsed
+#'   and a rough estimate of the time left, or (pooled) one line when the split is done. Messages go
+#'   through [message()]. Progress never changes the variants.
 #'
 #' @return An object of class `lineage_variants`, a list with:
 #' \describe{
@@ -98,8 +106,11 @@ lineage_variants <- function(fit,
                              sweeps = 30,
                              min_size = 5,
                              seed = 1,
-                             cores = 1) {
+                             cores = 1,
+                             verbose = FALSE,
+                             carry_items = c("all", "asked")) {
   method <- match.arg(method)
+  carry_items <- match.arg(carry_items)
   temporal <- method == "temporal"
   if (is.null(carry)) carry <- if (temporal) 500 else 50
   if (is.null(evidence)) evidence <- if (temporal) 0.35 else 0.25
@@ -147,23 +158,42 @@ lineage_variants <- function(fit,
   token <- paste(row_parts(data), as.character(data$item), sep = "\r")
   row_obs <- match(as.character(data$obs), ids)
 
+  started <- proc.time()[["elapsed"]]
   if (temporal) {
     days <- variant_days(fit, date, ids)
     obs_rows <- rows_by_obs(row_obs, length(ids))
     # Each lineage is fitted alone with the same seed, so running them in parallel gives the same answer.
     # Biggest first (the order of `groups`), each handed out as a process frees up.
-    each <- if (cores > 1 && .Platform$OS.type == "unix") {
-      function(x, f) parallel::mclapply(x, f, mc.cores = cores, mc.preschedule = FALSE)
-    } else {
-      lapply
-    }
-    split <- each(groups, function(members) {
-      temporal_variants(members, obs_rows, token, x, days, alpha = alpha, carry = carry, base = base,
+    one <- function(g) {
+      temporal_variants(groups[[g]], obs_rows, token, x, days, alpha = alpha, carry = carry, base = base,
                         split_merge = split_merge, split_near = split_near,
                         split_scans = split_scans, stop_after = stop_after, slice_days = slice_days, half_life = half_life,
                         beta = beta, min_mass = min_mass, sweeps = sweeps, min_size = min_size,
-                        seed = seed)
-    })
+                        seed = seed, carry_asked = as.integer(carry_items == "asked"))
+    }
+    forked <- cores > 1 && .Platform$OS.type == "unix"
+    if (!verbose) {
+      split <- if (forked) {
+        parallel::mclapply(seq_along(groups), one, mc.cores = cores, mc.preschedule = FALSE)
+      } else {
+        lapply(seq_along(groups), one)
+      }
+    } else {
+      message(length(groups), " lineages with ", min_n, " or more observations to split")
+      progress <- progress_reporter(length(groups), "lineages", function(g, res) {
+        paste0("lineage ", big[g], ": ", length(groups[[g]]), " observations, ",
+               if (is.list(res)) length(res) else "?", " variants")
+      })
+      if (forked) {
+        split <- mc_pool(seq_along(groups), one, cores, progress)
+      } else {
+        split <- vector("list", length(groups))
+        for (g in seq_along(groups)) {
+          split[g] <- list(one(g))
+          progress(g, split[[g]])
+        }
+      }
+    }
   } else {
     split <- split_variants_cpp(
       row_obs = row_obs - 1L,
@@ -179,6 +209,10 @@ lineage_variants <- function(fit,
       seed = seed
     )
     split <- lapply(split, function(variants) lapply(variants, function(members) members + 1L))
+    if (verbose) {
+      message(length(groups), " lineages with ", min_n, " or more observations split together in ",
+              format_seconds(proc.time()[["elapsed"]] - started))
+    }
   }
 
   # Number variants within each lineage, biggest first. Lineages that weren't split are all variant 1.
@@ -213,7 +247,7 @@ lineage_variants <- function(fit,
 # Returns a list of index vectors, biggest variant first.
 temporal_variants <- function(members, obs_rows, token, x, days, alpha, carry, base, split_merge,
                               split_near, split_scans, stop_after, slice_days, half_life, beta, min_mass, sweeps,
-                              min_size, seed) {
+                              min_size, seed, carry_asked = 0L) {
   n <- length(members)
   if (n < 2 * min_size) return(list(members))
 
@@ -249,7 +283,8 @@ temporal_variants <- function(members, obs_rows, token, x, days, alpha, carry, b
     sm_scans = as.integer(split_scans),
     sm_near = split_near,
     stop_after = as.integer(stop_after),
-    t0_in = NA_real_  # slices start on the lineage's earliest date
+    t0_in = NA_real_,  # slices start on the lineage's earliest date
+    carry_asked = carry_asked
   )
 
   # Variants in order of their first observation, then biggest first (ties keep that order). Small ones

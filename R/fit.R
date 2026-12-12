@@ -70,6 +70,15 @@
 #' framework release. Lineages then change many items at once and a strong carried prior would cut them
 #' in two. For `flux_days` after each of `flux_dates`, the carry is `flux_carry` instead of `carry`.
 #'
+#' The dates can instead be found by the fit (`flux_detect`, the prior probability of a flux slice). Each
+#' slice after the first then has a hidden switch: on, its carry is `flux_carry`; off, `carry`. Given the
+#' slice's assignments, the switch depends only on how well the carried lineages' item mixes, at each
+#' strength, explain what their observations hold in this slice (their Dirichlet-multinomial marginals),
+#' so it is drawn after every sweep, starting on. The slice keeps its last draw (`flux` in `slices`) and
+#' the mean of the switch's conditional probability over the sweeps (`flux_p`). A run of flux slices is as
+#' long as the evidence makes it; nothing is fixed like `flux_days`. Held-out observations are scored
+#' ahead of their slice at `carry`, since the fit cannot know a shock is coming.
+#'
 #' @section Merges:
 #' Gibbs moves of single observations cannot join two clusters, so a lineage that the sampler has cut
 #' in two that run side by side stays cut. With `merge = TRUE`, after each slice the fit tests pairs of
@@ -85,6 +94,13 @@
 #' label shares overlap by at least `merge_names` (a number from 0 to 1); `merge_names = NULL` turns the
 #' guard off. Labels say whether two big, named lineages are one deck, and without the guard lineages
 #' that share a large common core (as Pokemon decks share trainer cards) can merge across decks.
+#'
+#' @section Changing item sets:
+#' If the items that can be observed change over time (a survey that adds and drops questions), the
+#' carried mix of every lineage misses the new items, and a lineage fits the observations of a slice with
+#' new items worse than a newly opened one does. `carry_items = "asked"` rescales the carried mix over the
+#' items present in each slice and gives items seen for the first time the same prior in every lineage
+#' (see the argument).
 #'
 #' @section Split-merge:
 #' Gibbs moves of single observations also rarely open a new cluster that a third of a lineage moves to
@@ -123,6 +139,28 @@
 #' @param flux_dates Optional dates of sudden change; see the Flux section.
 #' @param flux_carry The carry in the `flux_days` days after a flux date.
 #' @param flux_days Length of the weaker carry after each flux date.
+#' @param flux_detect Shock detection: the prior probability that a slice is in flux, from 0 (off, the
+#'   default) to below 1. With it, the fit finds its own flux slices instead of being given `flux_dates`;
+#'   see the Flux section. `flux_days` is then not used.
+#' @param flux_prior With `flux_detect`: optional per-slice prior probabilities of a flux slice, a named numeric
+#'   vector whose names are slice start dates (`"YYYY-MM-DD"`, as in the result's `slices$from`) and whose values
+#'   are in (0, 1). Slices not named keep the flat prior `flux_detect`. Meant for a prior computed outside the
+#'   fit (for example from week-to-week change in the lists), so the fit still uses no dates of events.
+#' @param flux_temper With `flux_detect`: a positive weight on the switch's evidence (its log Bayes factor is
+#'   multiplied by this before the prior log-odds are added). 1 (the default) is the exact conditional; below 1
+#'   gives the prior more say.
+#' @param flux_pool With `flux_detect`: optional card pool for the switch, a data frame with columns `item`,
+#'   `start` and `end` (dates): the item is in the pool from `start` up to the day before `end` (one row per
+#'   window; several rows per item are allowed, for example one per set that prints it). A slice's pool is the
+#'   items in it on some day of the slice; items not in `flux_pool` are always in (for example basic lands).
+#'   The switch then scores each lineage on its slice's pool only: the lineage's carried mix renormalised to the
+#'   pool, and a Dirichlet prior whose total mass is the same in every slice (`flux_pool_mass`), spread evenly
+#'   over the pool. So a release that adds cards or a rotation that removes them does not change how much prior
+#'   mass the switch weighs, and the switch no longer depends on how many cards the whole window has seen.
+#'   The clustering still uses every card. Slices then also report `pool`, the slice's pool size in tokens.
+#' @param flux_pool_mass With `flux_pool`: the switch's total Dirichlet prior mass in every slice. `NULL` (the
+#'   default) is `beta` times the median pool size over the slices. With every item always in the pool and
+#'   `flux_pool_mass` = `beta` x the token count, the switch is the default one.
 #' @param half_life Half-life, in days, of a cluster's carried mass.
 #' @param slice_days Length of a slice in days.
 #' @param origin Optional date that starts a slice: a `Date` or `"YYYY-MM-DD"`. Slices are lined up so
@@ -167,6 +205,17 @@
 #' @param split_guard_parts,split_guard_drop Parts whose items the guard reads, and items it ignores.
 #'   `NULL` (the defaults): the parts not given a weight below 1 in `part_weights`, and the items given a
 #'   weight below 1 in `item_weights`.
+#' @param carry_items Which items the carried mix covers in each slice. `"all"` (the default): every item
+#'   the lineage has carried, rescaled to `carry`. `"asked"`: only the items present in the slice's fitted
+#'   observations, rescaled to `carry`, and an item seen for the first time (in no earlier slice) gets the
+#'   same prior in every lineage, its share of the slice's pooled mix. Use it when the item set itself
+#'   changes over time, as when a survey adds and drops questions: with `"all"`, an item that appears for
+#'   the first time has no carried weight in any lineage, so it counts as evidence for a new lineage, and
+#'   items no longer asked keep prior weight no observation can use. The pooled mix comes from the fitted
+#'   observations only, but held-out observations scored `ahead` then know which items the slice asks.
+#' @param verbose Print a line after each slice is fitted, to follow a long fit: the slice, its
+#'   observations, the lineages used in it, the lineages still open (carried) and the time elapsed.
+#'   Printing does not change the fit: a verbose fit is the same, to the last draw, as a quiet one.
 #' @param holdout Optional logical vector, laid out like `date`: observations to leave out of the fit
 #'   and score by their log predictive probability (`heldout` in the value). Comparing these scores
 #'   across settings is the way to tune `carry` and the rest without ground truth.
@@ -176,7 +225,8 @@
 #'   \item{`obs`}{One row per observation: `obs`, `date`, `label`, `slice` and `lineage` (an integer
 #'     id, numbered in order of first appearance; `NA` for held-out observations).}
 #'   \item{`slices`}{One row per slice: `slice`, `from` (its first day), `n` (observations fitted) and
-#'     `flux` (whether the weaker carry applied).}
+#'     `flux` (whether the weaker carry applied); with `flux_detect`, also `flux_p` (the switch's mean
+#'     conditional probability of flux over the slice's sweeps).}
 #'   \item{`clusters`}{One row per lineage and slice it has observations in: `slice`, `lineage`, `n`
 #'     and `carried` (its decayed mass coming into the slice).}
 #'   \item{`merges`}{With `merge = TRUE`, one row per merge: `slice` (the first slice the two go on as
@@ -219,6 +269,11 @@ lineage_fit <- function(data,
                         flux_dates = NULL,
                         flux_carry = 300,
                         flux_days = 21,
+                        flux_detect = 0,
+                        flux_prior = NULL,
+                        flux_temper = 1,
+                        flux_pool = NULL,
+                        flux_pool_mass = NULL,
                         half_life = 7,
                         slice_days = 7,
                         origin = NULL,
@@ -250,7 +305,9 @@ lineage_fit <- function(data,
                         split_scans = 5,
                         split_guard = TRUE,
                         split_guard_parts = NULL,
-                        split_guard_drop = NULL) {
+                        split_guard_drop = NULL,
+                        carry_items = c("all", "asked"),
+                        verbose = FALSE) {
   fit_temporal(data = data,
                date = date,
                label = label,
@@ -260,6 +317,11 @@ lineage_fit <- function(data,
                flux_dates = flux_dates,
                flux_carry = flux_carry,
                flux_days = flux_days,
+               flux_detect = flux_detect,
+               flux_prior = flux_prior,
+               flux_temper = flux_temper,
+               flux_pool = flux_pool,
+               flux_pool_mass = flux_pool_mass,
                half_life = half_life,
                slice_days = slice_days,
                origin = origin,
@@ -291,7 +353,9 @@ lineage_fit <- function(data,
                split_scans = split_scans,
                split_guard = split_guard,
                split_guard_parts = split_guard_parts,
-               split_guard_drop = split_guard_drop)
+               split_guard_drop = split_guard_drop,
+               carry_items = carry_items,
+               verbose = verbose)
 }
 
 # The sampler behind lineage_fit() and lineage_baseline(). `rho` adds the decayed carried counts on top of
@@ -306,6 +370,11 @@ fit_temporal <- function(data,
                          flux_dates = NULL,
                          flux_carry = 300,
                          flux_days = 21,
+                         flux_detect = 0,
+                         flux_prior = NULL,
+                         flux_temper = 1,
+                         flux_pool = NULL,
+                         flux_pool_mass = NULL,
                          half_life = 7,
                          slice_days = 7,
                          origin = NULL,
@@ -338,7 +407,9 @@ fit_temporal <- function(data,
                          split_guard = TRUE,
                          split_guard_parts = NULL,
                          split_guard_drop = NULL,
-                         rho = 0) {
+                         rho = 0,
+                         carry_items = c("all", "asked"),
+                         verbose = FALSE) {
   # ---- Check the arguments -------------------------------------------------------------------------
   stopifnot(is.data.frame(data))
   missing_cols <- setdiff(c("obs", "item", "count"), names(data))
@@ -346,6 +417,13 @@ fit_temporal <- function(data,
     stop("`data` needs the columns ", paste(missing_cols, collapse = ", "), call. = FALSE)
   }
 
+  carry_items <- match.arg(carry_items)
+  if (carry_items == "asked" && rho > 0) {
+    stop("`carry_items = \"asked\"` needs `rho = 0`", call. = FALSE)
+  }
+  if (carry_items == "asked" && flux_detect > 0) {
+    stop("`carry_items = \"asked\"` cannot be combined with `flux_detect` yet", call. = FALSE)
+  }
   if (!(is.numeric(rho) && length(rho) == 1 && is.finite(rho) && rho >= 0)) {
     stop("`rho` must be one number, 0 or more", call. = FALSE)
   }
@@ -368,6 +446,41 @@ fit_temporal <- function(data,
   }
   if (!(is.numeric(sweeps) && length(sweeps) == 1 && sweeps >= 0)) {
     stop("`sweeps` must be a count", call. = FALSE)
+  }
+  if (!(is.numeric(flux_detect) && length(flux_detect) == 1 && is.finite(flux_detect) &&
+        flux_detect >= 0 && flux_detect < 1)) {
+    stop("`flux_detect` must be one number from 0 (off) to below 1", call. = FALSE)
+  }
+  if (!(is.numeric(flux_temper) && length(flux_temper) == 1 && is.finite(flux_temper) && flux_temper > 0)) {
+    stop("`flux_temper` must be one positive number", call. = FALSE)
+  }
+  if (!is.null(flux_pool)) {
+    if (!(flux_detect > 0)) stop("`flux_pool` needs `flux_detect` above 0", call. = FALSE)
+    if (!(is.data.frame(flux_pool) && all(c("item", "start", "end") %in% names(flux_pool)))) {
+      stop("`flux_pool` must be a data frame with columns item, start and end", call. = FALSE)
+    }
+    if (anyNA(tryCatch(as.Date(c(as.character(flux_pool$start), as.character(flux_pool$end))), error = function(e) NA))) {
+      stop("`flux_pool` start and end must be dates or \"YYYY-MM-DD\" strings", call. = FALSE)
+    }
+  }
+  if (!is.null(flux_pool_mass)) {
+    if (is.null(flux_pool)) stop("`flux_pool_mass` needs `flux_pool`", call. = FALSE)
+    if (!(is.numeric(flux_pool_mass) && length(flux_pool_mass) == 1 && is.finite(flux_pool_mass) && flux_pool_mass > 0)) {
+      stop("`flux_pool_mass` must be one positive number", call. = FALSE)
+    }
+  }
+  if (!is.null(flux_prior)) {
+    if (!(flux_detect > 0)) stop("`flux_prior` needs `flux_detect` above 0", call. = FALSE)
+    if (!(is.numeric(flux_prior) && !is.null(names(flux_prior)) && all(is.finite(flux_prior)) &&
+          all(flux_prior > 0 & flux_prior < 1))) {
+      stop("`flux_prior` must be a named vector of probabilities in (0, 1), named by slice start date", call. = FALSE)
+    }
+    if (anyNA(tryCatch(as.Date(names(flux_prior)), error = function(e) NA))) {
+      stop("`flux_prior` names must be \"YYYY-MM-DD\" slice start dates", call. = FALSE)
+    }
+  }
+  if (flux_detect > 0 && length(flux_dates) > 0) {
+    stop("Give `flux_dates` or `flux_detect`, not both", call. = FALSE)
   }
   # The sampler's generator takes a 32-bit unsigned seed.
   if (!(is.numeric(seed) && length(seed) == 1 && is.finite(seed) &&
@@ -484,6 +597,17 @@ fit_temporal <- function(data,
     origin <- as.Date(origin_day, origin = "1970-01-01")
     t0 <- origin_day + floor((t0 - origin_day) / slice_days) * slice_days
   }
+  flux_logodds <- numeric(0)
+  if (!is.null(flux_prior)) {
+    n_sl <- floor((max(as.numeric(dates)) - t0) / slice_days) + 1
+    starts <- as.character(as.Date(t0 + (seq_len(n_sl) - 1) * slice_days, origin = "1970-01-01"))
+    keys <- as.character(as.Date(names(flux_prior)))
+    bad <- setdiff(keys, starts)
+    if (length(bad)) stop("`flux_prior` names a date that starts no slice: ", bad[1], call. = FALSE)
+    p_sl <- rep(flux_detect, n_sl)
+    p_sl[match(keys, starts)] <- as.numeric(flux_prior)
+    flux_logodds <- stats::qlogis(p_sl)
+  }
 
   # ---- One value per row ---------------------------------------------------------------------------
   part <- row_parts(data)
@@ -523,6 +647,27 @@ fit_temporal <- function(data,
                         label_accuracy_half_life, label_accuracy_date, t0)
 
   # ---- Fit -----------------------------------------------------------------------------------------
+  # Card pool for the switch: per slice, the token ids (as the sampler numbers them: first appearance among
+  # rows with positive weight) whose item is in the pool on some day of the slice. Items not in `flux_pool`
+  # are always in. Total prior mass: `flux_pool_mass`, or beta x the median pool size.
+  pool <- list(ptr = integer(0), idx = integer(0), mass = NA_real_)
+  if (!is.null(flux_pool)) {
+    keep <- x > 0
+    tok_ids <- unique(token[keep]); tok_item <- item[keep][match(tok_ids, token[keep])]
+    n_sl <- floor((max(as.numeric(dates)) - t0) / slice_days) + 1
+    s_from <- t0 + (seq_len(n_sl) - 1) * slice_days; s_to <- s_from + slice_days
+    fp_item <- as.character(flux_pool$item); fp_a <- as.numeric(as.Date(flux_pool$start)); fp_b <- as.numeric(as.Date(flux_pool$end))
+    ruled <- tok_item %in% fp_item
+    idx <- vector("list", n_sl)
+    for (s in seq_len(n_sl)) {
+      ok_items <- unique(fp_item[fp_a < s_to[s] & fp_b > s_from[s]])
+      idx[[s]] <- which(!ruled | tok_item %in% ok_items) - 1L
+    }
+    sizes <- lengths(idx)
+    mass <- if (is.null(flux_pool_mass)) beta * stats::median(sizes) else flux_pool_mass
+    pool <- list(ptr = c(0L, cumsum(sizes)), idx = as.integer(unlist(idx)), mass = as.numeric(mass))
+  }
+
   out <- dp_temporal_cpp(
     row_obs = match(as.character(data$obs), ids) - 1L,
     row_key = token,
@@ -573,7 +718,15 @@ fit_temporal <- function(data,
     acc_c = acc$strength,
     acc_half = acc$half_life,
     acc_day = acc$day,
-    rho = rho
+    rho = rho,
+    flux_detect = flux_detect,
+    flux_logodds = flux_logodds,
+    flux_temper = flux_temper,
+    pool_ptr = pool$ptr,
+    pool_idx = pool$idx,
+    pool_mass = pool$mass,
+    carry_asked = as.integer(carry_items == "asked"),
+    verbose = as.integer(isTRUE(verbose))
   )
 
   # ---- Tidy the output -----------------------------------------------------------------------------
@@ -623,6 +776,11 @@ fit_temporal <- function(data,
     n = out$slice_n,
     flux = out$flux
   )
+  if (flux_detect > 0) {
+    slice_table$flux_p <- out$flux_p
+    slice_table$flux_lbf <- out$flux_lbf
+    if (!is.null(flux_pool)) slice_table$pool <- out$flux_pool_n
+  }
   cluster_table <- data.frame(
     slice = out$cl_slice + 1L,
     lineage = cluster_id,
@@ -662,6 +820,11 @@ fit_temporal <- function(data,
     flux_dates = if (is.null(flux_dates)) NULL else as.Date(flux_dates),
     flux_carry = flux_carry,
     flux_days = flux_days,
+    flux_detect = flux_detect,
+    flux_prior = flux_prior,
+    flux_temper = flux_temper,
+    flux_pool = flux_pool,
+    flux_pool_mass = flux_pool_mass,
     half_life = half_life,
     slice_days = slice_days,
     origin = origin,

@@ -91,7 +91,13 @@ the recommendation section.}
 \item{seed}{Seed for drawing the configurations, the held-out observations and the halves. The global
 random number stream is left as it was.}
 
-\item{verbose}{Print a line saying how many fits will be run.}
+\item{verbose}{Report progress: a line saying how many fits will be run, then one line per fit
+that finishes, with the fits done out of the total, the time elapsed and a rough estimate of the
+time left (the time so far per fit done, times the fits left). With \code{backend = "multicore"} and
+\code{"sequential"} each fit is reported as it finishes. With \code{"cluster"} and \code{"future"} the fits are
+handed out in batches of one per worker and reported batch by batch, so a fast fit can wait on a
+slow one in its batch. Messages go through \code{\link[=message]{message()}}, so \code{\link[=suppressMessages]{suppressMessages()}} silences them.
+Progress never changes the results.}
 }
 \value{
 An object of class \code{lineage_tune}, a list with:

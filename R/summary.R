@@ -87,6 +87,8 @@ summary.lineage_fit <- function(object, data = NULL, variants = NULL, top = 5, m
                   "label_weight", "label_beta", "min_label", "group_start", "min_mass", "sweeps", "seed",
                   "merge", "split_merge")]
   settings$flux_dates <- p$flux_dates
+  settings$flux_detect <- if (is.null(p$flux_detect)) 0 else p$flux_detect
+  settings$flux_slices <- sum(fit$slices$flux)
   settings$labels_used <- length(p$labels_used)
   settings$item_weights <- length(p$item_weights)
   settings$part_weights <- p$part_weights
@@ -160,6 +162,8 @@ print.summary.lineage_fit <- function(x, ...) {
   cat("\nSettings:\n")
   flux <- if (length(s$flux_dates) > 0) {
     paste0(", flux_carry ", s$flux_carry, " for ", s$flux_days, " days after ", length(s$flux_dates), " date(s)")
+  } else if (isTRUE(s$flux_detect > 0)) {
+    paste0(", flux_carry ", s$flux_carry, " in ", s$flux_slices, " detected slice(s) (prior ", s$flux_detect, ")")
   } else ""
   cat("  carry ", s$carry, flux, ", half_life ", s$half_life, ", alpha ", s$alpha, ", beta ", s$beta, "\n", sep = "")
   cat("  labels ", if (s$labels_used > 0) paste(s$labels_used, "used, label_weight", s$label_weight) else "not used",

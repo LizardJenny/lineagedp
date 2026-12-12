@@ -14,6 +14,11 @@ lineage_fit(
   flux_dates = NULL,
   flux_carry = 300,
   flux_days = 21,
+  flux_detect = 0,
+  flux_prior = NULL,
+  flux_temper = 1,
+  flux_pool = NULL,
+  flux_pool_mass = NULL,
   half_life = 7,
   slice_days = 7,
   origin = NULL,
@@ -45,7 +50,9 @@ lineage_fit(
   split_scans = 5,
   split_guard = TRUE,
   split_guard_parts = NULL,
-  split_guard_drop = NULL
+  split_guard_drop = NULL,
+  carry_items = c("all", "asked"),
+  verbose = FALSE
 )
 }
 \arguments{
@@ -75,6 +82,33 @@ named count 1.}
 \item{flux_carry}{The carry in the \code{flux_days} days after a flux date.}
 
 \item{flux_days}{Length of the weaker carry after each flux date.}
+
+\item{flux_detect}{Shock detection: the prior probability that a slice is in flux, from 0 (off, the
+default) to below 1. With it, the fit finds its own flux slices instead of being given \code{flux_dates};
+see the Flux section. \code{flux_days} is then not used.}
+
+\item{flux_prior}{With \code{flux_detect}: optional per-slice prior probabilities of a flux slice, a named numeric
+vector whose names are slice start dates (\code{"YYYY-MM-DD"}, as in the result's \code{slices$from}) and whose values
+are in (0, 1). Slices not named keep the flat prior \code{flux_detect}. Meant for a prior computed outside the
+fit (for example from week-to-week change in the lists), so the fit still uses no dates of events.}
+
+\item{flux_temper}{With \code{flux_detect}: a positive weight on the switch's evidence (its log Bayes factor is
+multiplied by this before the prior log-odds are added). 1 (the default) is the exact conditional; below 1
+gives the prior more say.}
+
+\item{flux_pool}{With \code{flux_detect}: optional card pool for the switch, a data frame with columns \code{item},
+\code{start} and \code{end} (dates): the item is in the pool from \code{start} up to the day before \code{end} (one row per
+window; several rows per item are allowed, for example one per set that prints it). A slice's pool is the
+items in it on some day of the slice; items not in \code{flux_pool} are always in (for example basic lands).
+The switch then scores each lineage on its slice's pool only: the lineage's carried mix renormalised to the
+pool, and a Dirichlet prior whose total mass is the same in every slice (\code{flux_pool_mass}), spread evenly
+over the pool. So a release that adds cards or a rotation that removes them does not change how much prior
+mass the switch weighs, and the switch no longer depends on how many cards the whole window has seen.
+The clustering still uses every card. Slices then also report \code{pool}, the slice's pool size in tokens.}
+
+\item{flux_pool_mass}{With \code{flux_pool}: the switch's total Dirichlet prior mass in every slice. \code{NULL} (the
+default) is \code{beta} times the median pool size over the slices. With every item always in the pool and
+\code{flux_pool_mass} = \code{beta} x the token count, the switch is the default one.}
 
 \item{half_life}{Half-life, in days, of a cluster's carried mass.}
 
@@ -146,6 +180,19 @@ Gibbs scans that build each proposal.}
 \item{split_guard_parts, split_guard_drop}{Parts whose items the guard reads, and items it ignores.
 \code{NULL} (the defaults): the parts not given a weight below 1 in \code{part_weights}, and the items given a
 weight below 1 in \code{item_weights}.}
+
+\item{carry_items}{Which items the carried mix covers in each slice. \code{"all"} (the default): every item
+the lineage has carried, rescaled to \code{carry}. \code{"asked"}: only the items present in the slice's fitted
+observations, rescaled to \code{carry}, and an item seen for the first time (in no earlier slice) gets the
+same prior in every lineage, its share of the slice's pooled mix. Use it when the item set itself
+changes over time, as when a survey adds and drops questions: with \code{"all"}, an item that appears for
+the first time has no carried weight in any lineage, so it counts as evidence for a new lineage, and
+items no longer asked keep prior weight no observation can use. The pooled mix comes from the fitted
+observations only, but held-out observations scored \code{ahead} then know which items the slice asks.}
+
+\item{verbose}{Print a line after each slice is fitted, to follow a long fit: the slice, its
+observations, the lineages used in it, the lineages still open (carried) and the time elapsed.
+Printing does not change the fit: a verbose fit is the same, to the last draw, as a quiet one.}
 }
 \value{
 An object of class \code{lineage_fit}, a list with:
@@ -153,7 +200,8 @@ An object of class \code{lineage_fit}, a list with:
 \item{\code{obs}}{One row per observation: \code{obs}, \code{date}, \code{label}, \code{slice} and \code{lineage} (an integer
 id, numbered in order of first appearance; \code{NA} for held-out observations).}
 \item{\code{slices}}{One row per slice: \code{slice}, \code{from} (its first day), \code{n} (observations fitted) and
-\code{flux} (whether the weaker carry applied).}
+\code{flux} (whether the weaker carry applied); with \code{flux_detect}, also \code{flux_p} (the switch's mean
+conditional probability of flux over the slice's sweeps).}
 \item{\code{clusters}}{One row per lineage and slice it has observations in: \code{slice}, \code{lineage}, \code{n}
 and \code{carried} (its decayed mass coming into the slice).}
 \item{\code{merges}}{With \code{merge = TRUE}, one row per merge: \code{slice} (the first slice the two go on as
@@ -251,6 +299,15 @@ bit for bit as without it.
 Some dates bring sudden change: a ban or a set release in a card game, a new parliament, a major
 framework release. Lineages then change many items at once and a strong carried prior would cut them
 in two. For \code{flux_days} after each of \code{flux_dates}, the carry is \code{flux_carry} instead of \code{carry}.
+
+The dates can instead be found by the fit (\code{flux_detect}, the prior probability of a flux slice). Each
+slice after the first then has a hidden switch: on, its carry is \code{flux_carry}; off, \code{carry}. Given the
+slice's assignments, the switch depends only on how well the carried lineages' item mixes, at each
+strength, explain what their observations hold in this slice (their Dirichlet-multinomial marginals),
+so it is drawn after every sweep, starting on. The slice keeps its last draw (\code{flux} in \code{slices}) and
+the mean of the switch's conditional probability over the sweeps (\code{flux_p}). A run of flux slices is as
+long as the evidence makes it; nothing is fixed like \code{flux_days}. Held-out observations are scored
+ahead of their slice at \code{carry}, since the fit cannot know a shock is coming.
 }
 
 \section{Merges}{
@@ -269,6 +326,15 @@ in the window, most of them labelled, are never merged (\code{merge_names = "nev
 label shares overlap by at least \code{merge_names} (a number from 0 to 1); \code{merge_names = NULL} turns the
 guard off. Labels say whether two big, named lineages are one deck, and without the guard lineages
 that share a large common core (as Pokemon decks share trainer cards) can merge across decks.
+}
+
+\section{Changing item sets}{
+
+If the items that can be observed change over time (a survey that adds and drops questions), the
+carried mix of every lineage misses the new items, and a lineage fits the observations of a slice with
+new items worse than a newly opened one does. \code{carry_items = "asked"} rescales the carried mix over the
+items present in each slice and gives items seen for the first time the same prior in every lineage
+(see the argument).
 }
 
 \section{Split-merge}{

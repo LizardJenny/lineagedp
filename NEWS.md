@@ -1,11 +1,61 @@
 # lineagedp (development version)
 
+* `lineage_bhc()`: Bayesian hierarchical clustering (Heller and Ghahramani 2005), inside each lineage of a
+  fit or over all observations, with an optional temporal likelihood (`carry`, `half_life`) and a label-free
+  cut where a merge's posterior falls below 0.5. Groups larger than `exact_max` use randomized BHC; there the
+  sampled observations keep the side the sample tree gave them.
+
 * `lineage_bhc()` is faster with the same tree. Candidate merges are scored on `options(lineagedp.threads)`
   threads, pairs are scored without building their merged statistics, and the temporal likelihood reuses
   each cluster's cached running sum for the slices before the other cluster starts. All of this is bit for
   bit the same as before. `options(lineagedp.bhc_fast = TRUE)` also rearranges the temporal terms (equal in
   exact arithmetic, log r differs by about 1e-10). Temporal BHC on 4,000 MTGO Standard lists went from
   932 s to 185 s on 4 threads, and to 53 s with `lineagedp.bhc_fast`, with an identical tree.
+
+* `lineage_variants(carry_items = "asked")`, the same option for the temporal variants pass. Without it, a
+  change in the item set cuts a lineage into one variant per era: on the CES cross-sections both big
+  lineages split into a 2006-13 and a 2014-25 variant at the 2014 change of questions.
+
+* `verbose` progress for long runs. `lineage_fit(verbose = TRUE)` prints a line after each slice (its
+  observations, the lineages used and still open, and the time elapsed). `lineage_tune(verbose = TRUE)`
+  now reports each fit as it finishes, with the fits done out of the total, the time elapsed and a rough
+  time left; with `backend = "cluster"` or `"future"` fits are reported batch by batch (one fit per
+  worker). `lineage_variants(verbose = TRUE)` reports each lineage it splits. Quiet by default, and
+  progress never changes a result: fits are bit for bit the same with and without it.
+
+* `lineage_fit()` gains `flux_detect`, shock detection: instead of being given `flux_dates`, the fit finds
+  its own flux slices. Each slice after the first has a hidden switch between `carry` and `flux_carry`,
+  drawn after every sweep from its conditional given the slice's assignments (the carried lineages'
+  Dirichlet-multinomial item marginals at each strength, with prior probability `flux_detect`). `slices`
+  gains `flux_p`, the switch's mean conditional probability. Off by default (`flux_detect = 0`): fits are
+  bit for bit as before.
+
+* `lineage_fit()` gains `flux_prior` and `flux_temper` for shock detection. `flux_prior` gives each slice its own
+  prior probability of a shock (a named vector keyed by slice start date), for a prior computed outside the fit
+  such as lineage-free weekly churn; `flux_temper` weights the switch's evidence. `slices` gains `flux_lbf`, the
+  switch's mean evidence. Off by default: fits are bit for bit as before.
+
+* `lineage_fit(carry_items = "asked")` for data whose item set changes over time, such as surveys that add
+  and drop questions. Each slice's carried mix is rescaled over the items present in that slice, and an
+  item seen for the first time gets the same prior in every lineage (its share of the slice's pooled mix).
+  With the default (`"all"`, fits unchanged bit for bit), a new item has no carried weight in any lineage,
+  so it counts as evidence for a new lineage: on the CES cross-sections 2006-2025 the left lineage was
+  replaced by a new one in 2019-21, when the question set changed, though its answers had not. With
+  `"asked"` the left and right lineages run unbroken through 2025 in every seed.
+
+* `lineage_tune(model = "variants")` and `model = "tree"` (with one lineage fit): the `"stability"` score
+  leaves out pairs of seeds where neither fit splits anything, as the per-seed values in `by_seed` already
+  did. Before, one such pair made the whole score `NA`, so with three or more seeds a configuration that
+  split in some seeds but not others dropped out of the ranking. With two seeds (one pair) nothing changes.
+
+* Faster split-merge moves, with the same fits bit for bit (checked against the previous version on 43 fits
+  across settings, and on the SARS-CoV-2 sample at 100 and 500 a week). During a move the per-token holder
+  lists that only the Gibbs draw reads are brought up to date once at its end instead of after every
+  observation moved; `lgam` values of cluster counts are kept in a 16,384-slot table by argument, so a count
+  that comes back as observations go out and in is not recomputed; a move's slice term sums over the slice's
+  tokens rather than the whole vocabulary; and new clusters' token maps no longer allocate on a lookup. On
+  the SARS-CoV-2 sample: `lineage_tree()` at 500 a week 78 s to 50 s, `lineage_variants()` 16.5 s to 10.8 s,
+  and a split-merge `lineage_fit()` (carry 300, `split_merge = 20`) at 100 a week 162 s to 74 s.
 
 * `tree_consensus()` clusters distinct path patterns (observations with the same node in every run) rather
   than observations, weighting each by its count, and builds the distances in C++ without a full matrix. On

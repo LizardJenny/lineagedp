@@ -79,6 +79,32 @@ struct LgamCache {
   }
 };
 
+// A larger direct-mapped table of lgam by argument that is never cleared (lgam is a pure function, so a
+// stored value stays right). get(x) returns exactly lgam(x): a slot is reused only when it holds the same
+// double. For arguments that come back across many calls, such as a token's count in a cluster as
+// observations are taken out and put back during split-merge scans.
+struct LgamTable {
+  static const int BITS = 14;
+  static const int SLOTS = 1 << BITS;
+  std::vector<double> key, val;
+  LgamTable() : key(SLOTS, R_NaN), val(SLOTS, 0.0) {}
+  double get(double x) {
+    uint64_t bits;
+    std::memcpy(&bits, &x, sizeof bits);
+    bits ^= bits >> 29;
+    bits *= 0xbf58476d1ce4e5b9ULL;
+    bits ^= bits >> 32;
+    const int q = static_cast<int>(bits & (SLOTS - 1));
+    if (key[q] == x) return val[q];  // never true for NaN, so NaN is never stored as a hit
+    const double g = lgam(x);
+    if (x == x) {
+      key[q] = x;
+      val[q] = g;
+    }
+    return g;
+  }
+};
+
 // Draw an index from unnormalised log probabilities lp[0..n). Overwrites lp.
 inline int sample_log(std::vector<double>& lp, int n, Mulberry& rng) {
   double mx = R_NegInf;

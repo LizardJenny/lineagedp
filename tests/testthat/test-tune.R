@@ -249,3 +249,10 @@ test_that("tune_space(\"ncrp\") covers the tree prior and the time settings", {
   expect_error(lineage_tune(st$data, st$info$date, model = "ncrp", depth = 0), "`depth`")
   expect_error(lineage_tune(st$data, st$info$date, model = "ncrp", space = list(alpha = 1:2)), "lineage_ncrp")
 })
+
+test_that("stability leaves out seed pairs that split nothing, for variants and trees only", {
+  expect_equal(stability_score(c(0.8, NA, 0.6), TRUE), 0.7)
+  expect_identical(stability_score(c(NA_real_, NA_real_, NA_real_), TRUE), NA_real_)
+  expect_identical(stability_score(c(0.8, NA, 0.6), FALSE), NA_real_)
+  expect_equal(stability_score(c(0.8, 0.6), FALSE), 0.7)
+})
