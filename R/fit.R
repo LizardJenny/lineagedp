@@ -77,7 +77,10 @@
 #' so it is drawn after every sweep, starting on. The slice keeps its last draw (`flux` in `slices`) and
 #' the mean of the switch's conditional probability over the sweeps (`flux_p`). A run of flux slices is as
 #' long as the evidence makes it; nothing is fixed like `flux_days`. Held-out observations are scored
-#' ahead of their slice at `carry`, since the fit cannot know a shock is coming.
+#' ahead of their slice at `carry`, since the fit cannot know a shock is coming. The evidence grows with
+#' the number of observations, so big lineages dominate it; with `flux_vote_cap` each lineage's log Bayes
+#' factor is clipped to plus or minus the cap before summing. The switch is then no longer drawn from its exact
+#' conditional but from a tempered one that counts lineages.
 #'
 #' @section Merges:
 #' Gibbs moves of single observations cannot join two clusters, so a lineage that the sampler has cut
@@ -135,6 +138,9 @@
 #' @param flux_detect Shock detection: the prior probability that a slice is in flux, from 0 (off, the
 #'   default) to below 1. With it, the fit finds its own flux slices instead of being given `flux_dates`;
 #'   see the Flux section. `flux_days` is then not used.
+#' @param flux_vote_cap With `flux_detect`: each carried lineage's log Bayes factor for the switch is clipped
+#'   to plus or minus this before they are summed (a capped vote), so the evidence counts lineages that
+#'   shifted rather than lists. `Inf` (the default) is the plain sum.
 #' @param half_life Half-life, in days, of a cluster's carried mass.
 #' @param slice_days Length of a slice in days.
 #' @param origin Optional date that starts a slice: a `Date` or `"YYYY-MM-DD"`. Slices are lined up so
@@ -233,6 +239,7 @@ lineage_fit <- function(data,
                         flux_carry = 300,
                         flux_days = 21,
                         flux_detect = 0,
+                        flux_vote_cap = Inf,
                         half_life = 7,
                         slice_days = 7,
                         origin = NULL,
@@ -275,6 +282,7 @@ lineage_fit <- function(data,
                flux_carry = flux_carry,
                flux_days = flux_days,
                flux_detect = flux_detect,
+               flux_vote_cap = flux_vote_cap,
                half_life = half_life,
                slice_days = slice_days,
                origin = origin,
@@ -322,6 +330,7 @@ fit_temporal <- function(data,
                          flux_carry = 300,
                          flux_days = 21,
                          flux_detect = 0,
+                         flux_vote_cap = Inf,
                          half_life = 7,
                          slice_days = 7,
                          origin = NULL,
@@ -388,6 +397,9 @@ fit_temporal <- function(data,
   if (!(is.numeric(flux_detect) && length(flux_detect) == 1 && is.finite(flux_detect) &&
         flux_detect >= 0 && flux_detect < 1)) {
     stop("`flux_detect` must be one number from 0 (off) to below 1", call. = FALSE)
+  }
+  if (!(is.numeric(flux_vote_cap) && length(flux_vote_cap) == 1 && !is.na(flux_vote_cap) && flux_vote_cap > 0)) {
+    stop("`flux_vote_cap` must be one positive number (Inf: no cap)", call. = FALSE)
   }
   if (flux_detect > 0 && length(flux_dates) > 0) {
     stop("Give `flux_dates` or `flux_detect`, not both", call. = FALSE)
@@ -597,7 +609,8 @@ fit_temporal <- function(data,
     acc_half = acc$half_life,
     acc_day = acc$day,
     rho = rho,
-    flux_detect = flux_detect
+    flux_detect = flux_detect,
+    flux_vote_cap = flux_vote_cap
   )
 
   # ---- Tidy the output -----------------------------------------------------------------------------
@@ -688,6 +701,7 @@ fit_temporal <- function(data,
     flux_carry = flux_carry,
     flux_days = flux_days,
     flux_detect = flux_detect,
+    flux_vote_cap = flux_vote_cap,
     half_life = half_life,
     slice_days = slice_days,
     origin = origin,

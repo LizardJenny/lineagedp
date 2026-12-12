@@ -197,7 +197,7 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
                      IntegerVector lab_ptr = IntegerVector(), IntegerVector lab_idx = IntegerVector(),
                      NumericVector acc_p = NumericVector(), double acc_c = 0,
                      double acc_half = 0, double acc_day = NA_REAL, double rho = 0,
-                     double flux_detect = 0) {
+                     double flux_detect = 0, double flux_vote_cap = 0) {
   // ---- Tokenise ------------------------------------------------------------------------------------
   int V = 0;
   std::vector<Obs> obs = tokenise(row_obs, row_key, row_x, n, V);
@@ -1145,21 +1145,33 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
     }
   };
 
-  // Summed log item marginal of this slice's counts in the carried clusters, with their prior at total s.
-  auto shock_lml = [&](double s) {
+  // The log Bayes factor for the switch (flux_tight over tight): the sum over carried clusters with observations
+  // in this slice of each one's log item marginal ratio. With flux_vote_cap finite, each cluster's term is
+  // clipped to [-cap, cap] first (a capped vote; 0 or Inf: no cap), so a few big lineages cannot decide the slice on their own.
+  auto shock_lbf = [&]() {
     double out = 0;
     for (int k = 0; k < static_cast<int>(K.size()); k++) {
       const Cluster& c = K[k];
       if (!c.open || c.sparse || c.carry_total <= 0 || c.now_total <= 0) continue;
-      const double f = s / c.carry_total + rho;
-      const double A = s + rho * c.carry_total;
-      out += lgam(A + Vb) - lgam(A + c.now_total + Vb);
-      for (int v = 0; v < V; v++) {
-        const double n = c.now_tok[v];
-        if (n == 0) continue;
-        const double a = f * c.carry_tok[v] + b;
-        out += lgam(a + n) - lgam(a);
+      double d = 0;
+      for (int side = 0; side < 2; side++) {
+        const double st = side == 0 ? flux_tight : tight;
+        const double f = st / c.carry_total + rho;
+        const double A = st + rho * c.carry_total;
+        double l = lgam(A + Vb) - lgam(A + c.now_total + Vb);
+        for (int v = 0; v < V; v++) {
+          const double n = c.now_tok[v];
+          if (n == 0) continue;
+          const double a = f * c.carry_tok[v] + b;
+          l += lgam(a + n) - lgam(a);
+        }
+        d += side == 0 ? l : -l;
       }
+      if (flux_vote_cap > 0 && R_FINITE(flux_vote_cap)) {  // 0 or Inf: no cap
+        if (d > flux_vote_cap) d = flux_vote_cap;
+        if (d < -flux_vote_cap) d = -flux_vote_cap;
+      }
+      out += d;
     }
     return out;
   };
@@ -1544,7 +1556,7 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
         if (detect && t > 0) {
           // Gibbs step for the switch given the slice's assignments: only the carried clusters' item
           // marginals depend on it. Prior odds flux_detect : 1 - flux_detect.
-          const double lbf = shock_lml(flux_tight) - shock_lml(tight);
+          const double lbf = shock_lbf();
           const double lo = lbf + std::log(flux_detect) - std::log1p(-flux_detect);
           const double p = lo > 0 ? 1 / (1 + std::exp(-lo)) : std::exp(lo) / (1 + std::exp(lo));
           shock_psum += p;

@@ -15,6 +15,7 @@ lineage_fit(
   flux_carry = 300,
   flux_days = 21,
   flux_detect = 0,
+  flux_vote_cap = Inf,
   half_life = 7,
   slice_days = 7,
   origin = NULL,
@@ -80,6 +81,10 @@ named count 1.}
 \item{flux_detect}{Shock detection: the prior probability that a slice is in flux, from 0 (off, the
 default) to below 1. With it, the fit finds its own flux slices instead of being given \code{flux_dates};
 see the Flux section. \code{flux_days} is then not used.}
+
+\item{flux_vote_cap}{With \code{flux_detect}: each carried lineage's log Bayes factor for the switch is clipped
+to plus or minus this before they are summed (a capped vote), so the evidence counts lineages that
+shifted rather than lists. \code{Inf} (the default) is the plain sum.}
 
 \item{half_life}{Half-life, in days, of a cluster's carried mass.}
 
@@ -265,7 +270,10 @@ strength, explain what their observations hold in this slice (their Dirichlet-mu
 so it is drawn after every sweep, starting on. The slice keeps its last draw (\code{flux} in \code{slices}) and
 the mean of the switch's conditional probability over the sweeps (\code{flux_p}). A run of flux slices is as
 long as the evidence makes it; nothing is fixed like \code{flux_days}. Held-out observations are scored
-ahead of their slice at \code{carry}, since the fit cannot know a shock is coming.
+ahead of their slice at \code{carry}, since the fit cannot know a shock is coming. The evidence grows with
+the number of observations, so big lineages dominate it; with \code{flux_vote_cap} each lineage's log Bayes
+factor is clipped to plus or minus the cap before summing. The switch is then no longer drawn from its exact
+conditional but from a tempered one that counts lineages.
 }
 
 \section{Merges}{
