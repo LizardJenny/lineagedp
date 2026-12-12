@@ -6,6 +6,34 @@
   Dirichlet-multinomial item marginals at each strength, with prior probability `flux_detect`). `slices`
   gains `flux_p`, the switch's mean conditional probability. Off by default (`flux_detect = 0`): fits are
   bit for bit as before.
+
+* `lineage_fit()` gains `flux_prior` and `flux_temper` for shock detection. `flux_prior` gives each slice its own
+  prior probability of a shock (a named vector keyed by slice start date), for a prior computed outside the fit
+  such as lineage-free weekly churn; `flux_temper` weights the switch's evidence. `slices` gains `flux_lbf`, the
+  switch's mean evidence. Off by default: fits are bit for bit as before.
+
+* `lineage_fit(carry_items = "asked")` for data whose item set changes over time, such as surveys that add
+  and drop questions. Each slice's carried mix is rescaled over the items present in that slice, and an
+  item seen for the first time gets the same prior in every lineage (its share of the slice's pooled mix).
+  With the default (`"all"`, fits unchanged bit for bit), a new item has no carried weight in any lineage,
+  so it counts as evidence for a new lineage: on the CES cross-sections 2006-2025 the left lineage was
+  replaced by a new one in 2019-21, when the question set changed, though its answers had not. With
+  `"asked"` the left and right lineages run unbroken through 2025 in every seed.
+
+* `lineage_tune(model = "variants")` and `model = "tree"` (with one lineage fit): the `"stability"` score
+  leaves out pairs of seeds where neither fit splits anything, as the per-seed values in `by_seed` already
+  did. Before, one such pair made the whole score `NA`, so with three or more seeds a configuration that
+  split in some seeds but not others dropped out of the ranking. With two seeds (one pair) nothing changes.
+
+* Faster split-merge moves, with the same fits bit for bit (checked against the previous version on 43 fits
+  across settings, and on the SARS-CoV-2 sample at 100 and 500 a week). During a move the per-token holder
+  lists that only the Gibbs draw reads are brought up to date once at its end instead of after every
+  observation moved; `lgam` values of cluster counts are kept in a 16,384-slot table by argument, so a count
+  that comes back as observations go out and in is not recomputed; a move's slice term sums over the slice's
+  tokens rather than the whole vocabulary; and new clusters' token maps no longer allocate on a lookup. On
+  the SARS-CoV-2 sample: `lineage_tree()` at 500 a week 78 s to 50 s, `lineage_variants()` 16.5 s to 10.8 s,
+  and a split-merge `lineage_fit()` (carry 300, `split_merge = 20`) at 100 a week 162 s to 74 s.
+
 * `tree_consensus()` clusters distinct path patterns (observations with the same node in every run) rather
   than observations, weighting each by its count, and builds the distances in C++ without a full matrix. On
   a 12,000-observation lineage with 20 runs, peak memory fell from 6.0 GB to 0.9-1.6 GB and time from

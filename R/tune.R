@@ -498,7 +498,7 @@ lineage_tune <- function(data,
         vapply(seq_along(main), function(k2) agreement(main[[k2]], half[[k2]], model), numeric(1))
       }
       scores[r, k] <- if (identical(crit, "stability")) {
-        mean(ari)
+        stability_score(ari, split_model)
       } else {
         mean(per_seed, na.rm = identical(crit, "halves") && split_model)
       }
@@ -1026,6 +1026,15 @@ agreement <- function(a, b, model, across_fits = FALSE) {
   }, numeric(1))
   size <- vapply(either, function(l) sum(lin == l), numeric(1))
   sum(per * size) / sum(size)
+}
+
+# The stability score from the agreement of every pair of seeds. For variants and trees (split_model), a
+# pair where neither fit splits anything has no agreement (NA) and is left out, as in the per-seed values;
+# the score is NA only when no pair splits anything. Before 0.4.2 any such pair made the whole score NA,
+# which with three or more seeds dropped configurations that split in some seeds.
+stability_score <- function(ari, split_model) {
+  out <- mean(ari, na.rm = split_model)
+  if (is.nan(out)) NA_real_ else out
 }
 
 # Rows not beaten on every criterion at once (higher is better). Rows with a missing score are left out.

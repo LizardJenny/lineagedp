@@ -48,7 +48,8 @@ lineage_fit(
   split_scans = 5,
   split_guard = TRUE,
   split_guard_parts = NULL,
-  split_guard_drop = NULL
+  split_guard_drop = NULL,
+  carry_items = c("all", "asked")
 )
 }
 \arguments{
@@ -162,6 +163,15 @@ Gibbs scans that build each proposal.}
 \item{split_guard_parts, split_guard_drop}{Parts whose items the guard reads, and items it ignores.
 \code{NULL} (the defaults): the parts not given a weight below 1 in \code{part_weights}, and the items given a
 weight below 1 in \code{item_weights}.}
+
+\item{carry_items}{Which items the carried mix covers in each slice. \code{"all"} (the default): every item
+the lineage has carried, rescaled to \code{carry}. \code{"asked"}: only the items present in the slice's fitted
+observations, rescaled to \code{carry}, and an item seen for the first time (in no earlier slice) gets the
+same prior in every lineage, its share of the slice's pooled mix. Use it when the item set itself
+changes over time, as when a survey adds and drops questions: with \code{"all"}, an item that appears for
+the first time has no carried weight in any lineage, so it counts as evidence for a new lineage, and
+items no longer asked keep prior weight no observation can use. The pooled mix comes from the fitted
+observations only, but held-out observations scored \code{ahead} then know which items the slice asks.}
 }
 \value{
 An object of class \code{lineage_fit}, a list with:
@@ -295,6 +305,15 @@ in the window, most of them labelled, are never merged (\code{merge_names = "nev
 label shares overlap by at least \code{merge_names} (a number from 0 to 1); \code{merge_names = NULL} turns the
 guard off. Labels say whether two big, named lineages are one deck, and without the guard lineages
 that share a large common core (as Pokemon decks share trainer cards) can merge across decks.
+}
+
+\section{Changing item sets}{
+
+If the items that can be observed change over time (a survey that adds and drops questions), the
+carried mix of every lineage misses the new items, and a lineage fits the observations of a slice with
+new items worse than a newly opened one does. \code{carry_items = "asked"} rescales the carried mix over the
+items present in each slice and gives items seen for the first time the same prior in every lineage
+(see the argument).
 }
 
 \section{Split-merge}{
