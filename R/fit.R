@@ -86,6 +86,13 @@
 #' guard off. Labels say whether two big, named lineages are one deck, and without the guard lineages
 #' that share a large common core (as Pokemon decks share trainer cards) can merge across decks.
 #'
+#' @section Changing item sets:
+#' If the items that can be observed change over time (a survey that adds and drops questions), the
+#' carried mix of every lineage misses the new items, and a lineage fits the observations of a slice with
+#' new items worse than a newly opened one does. `carry_items = "asked"` rescales the carried mix over the
+#' items present in each slice and gives items seen for the first time the same prior in every lineage
+#' (see the argument).
+#'
 #' @section Split-merge:
 #' Gibbs moves of single observations also rarely open a new cluster that a third of a lineage moves to
 #' at once. With `split_merge` above 0, each sweep is followed by that many split-merge proposals within
@@ -167,6 +174,14 @@
 #' @param split_guard_parts,split_guard_drop Parts whose items the guard reads, and items it ignores.
 #'   `NULL` (the defaults): the parts not given a weight below 1 in `part_weights`, and the items given a
 #'   weight below 1 in `item_weights`.
+#' @param carry_items Which items the carried mix covers in each slice. `"all"` (the default): every item
+#'   the lineage has carried, rescaled to `carry`. `"asked"`: only the items present in the slice's fitted
+#'   observations, rescaled to `carry`, and an item seen for the first time (in no earlier slice) gets the
+#'   same prior in every lineage, its share of the slice's pooled mix. Use it when the item set itself
+#'   changes over time, as when a survey adds and drops questions: with `"all"`, an item that appears for
+#'   the first time has no carried weight in any lineage, so it counts as evidence for a new lineage, and
+#'   items no longer asked keep prior weight no observation can use. The pooled mix comes from the fitted
+#'   observations only, but held-out observations scored `ahead` then know which items the slice asks.
 #' @param holdout Optional logical vector, laid out like `date`: observations to leave out of the fit
 #'   and score by their log predictive probability (`heldout` in the value). Comparing these scores
 #'   across settings is the way to tune `carry` and the rest without ground truth.
@@ -250,7 +265,8 @@ lineage_fit <- function(data,
                         split_scans = 5,
                         split_guard = TRUE,
                         split_guard_parts = NULL,
-                        split_guard_drop = NULL) {
+                        split_guard_drop = NULL,
+                        carry_items = c("all", "asked")) {
   fit_temporal(data = data,
                date = date,
                label = label,
@@ -291,7 +307,8 @@ lineage_fit <- function(data,
                split_scans = split_scans,
                split_guard = split_guard,
                split_guard_parts = split_guard_parts,
-               split_guard_drop = split_guard_drop)
+               split_guard_drop = split_guard_drop,
+               carry_items = carry_items)
 }
 
 # The sampler behind lineage_fit() and lineage_baseline(). `rho` adds the decayed carried counts on top of
@@ -338,7 +355,8 @@ fit_temporal <- function(data,
                          split_guard = TRUE,
                          split_guard_parts = NULL,
                          split_guard_drop = NULL,
-                         rho = 0) {
+                         rho = 0,
+                         carry_items = c("all", "asked")) {
   # ---- Check the arguments -------------------------------------------------------------------------
   stopifnot(is.data.frame(data))
   missing_cols <- setdiff(c("obs", "item", "count"), names(data))
@@ -346,6 +364,10 @@ fit_temporal <- function(data,
     stop("`data` needs the columns ", paste(missing_cols, collapse = ", "), call. = FALSE)
   }
 
+  carry_items <- match.arg(carry_items)
+  if (carry_items == "asked" && rho > 0) {
+    stop("`carry_items = \"asked\"` needs `rho = 0`", call. = FALSE)
+  }
   if (!(is.numeric(rho) && length(rho) == 1 && is.finite(rho) && rho >= 0)) {
     stop("`rho` must be one number, 0 or more", call. = FALSE)
   }
@@ -573,7 +595,8 @@ fit_temporal <- function(data,
     acc_c = acc$strength,
     acc_half = acc$half_life,
     acc_day = acc$day,
-    rho = rho
+    rho = rho,
+    carry_asked = as.integer(carry_items == "asked")
   )
 
   # ---- Tidy the output -----------------------------------------------------------------------------
