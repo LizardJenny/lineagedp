@@ -149,6 +149,18 @@
 #' @param flux_temper With `flux_detect`: a positive weight on the switch's evidence (its log Bayes factor is
 #'   multiplied by this before the prior log-odds are added). 1 (the default) is the exact conditional; below 1
 #'   gives the prior more say.
+#' @param flux_pool With `flux_detect`: optional card pool for the switch, a data frame with columns `item`,
+#'   `start` and `end` (dates): the item is in the pool from `start` up to the day before `end` (one row per
+#'   window; several rows per item are allowed, for example one per set that prints it). A slice's pool is the
+#'   items in it on some day of the slice; items not in `flux_pool` are always in (for example basic lands).
+#'   The switch then scores each lineage on its slice's pool only: the lineage's carried mix renormalised to the
+#'   pool, and a Dirichlet prior whose total mass is the same in every slice (`flux_pool_mass`), spread evenly
+#'   over the pool. So a release that adds cards or a rotation that removes them does not change how much prior
+#'   mass the switch weighs, and the switch no longer depends on how many cards the whole window has seen.
+#'   The clustering still uses every card. Slices then also report `pool`, the slice's pool size in tokens.
+#' @param flux_pool_mass With `flux_pool`: the switch's total Dirichlet prior mass in every slice. `NULL` (the
+#'   default) is `beta` times the median pool size over the slices. With every item always in the pool and
+#'   `flux_pool_mass` = `beta` x the token count, the switch is the default one.
 #' @param half_life Half-life, in days, of a cluster's carried mass.
 #' @param slice_days Length of a slice in days.
 #' @param origin Optional date that starts a slice: a `Date` or `"YYYY-MM-DD"`. Slices are lined up so
@@ -260,6 +272,8 @@ lineage_fit <- function(data,
                         flux_detect = 0,
                         flux_prior = NULL,
                         flux_temper = 1,
+                        flux_pool = NULL,
+                        flux_pool_mass = NULL,
                         half_life = 7,
                         slice_days = 7,
                         origin = NULL,
@@ -306,6 +320,8 @@ lineage_fit <- function(data,
                flux_detect = flux_detect,
                flux_prior = flux_prior,
                flux_temper = flux_temper,
+               flux_pool = flux_pool,
+               flux_pool_mass = flux_pool_mass,
                half_life = half_life,
                slice_days = slice_days,
                origin = origin,
@@ -357,6 +373,8 @@ fit_temporal <- function(data,
                          flux_detect = 0,
                          flux_prior = NULL,
                          flux_temper = 1,
+                         flux_pool = NULL,
+                         flux_pool_mass = NULL,
                          half_life = 7,
                          slice_days = 7,
                          origin = NULL,
@@ -435,6 +453,21 @@ fit_temporal <- function(data,
   }
   if (!(is.numeric(flux_temper) && length(flux_temper) == 1 && is.finite(flux_temper) && flux_temper > 0)) {
     stop("`flux_temper` must be one positive number", call. = FALSE)
+  }
+  if (!is.null(flux_pool)) {
+    if (!(flux_detect > 0)) stop("`flux_pool` needs `flux_detect` above 0", call. = FALSE)
+    if (!(is.data.frame(flux_pool) && all(c("item", "start", "end") %in% names(flux_pool)))) {
+      stop("`flux_pool` must be a data frame with columns item, start and end", call. = FALSE)
+    }
+    if (anyNA(tryCatch(as.Date(c(as.character(flux_pool$start), as.character(flux_pool$end))), error = function(e) NA))) {
+      stop("`flux_pool` start and end must be dates or \"YYYY-MM-DD\" strings", call. = FALSE)
+    }
+  }
+  if (!is.null(flux_pool_mass)) {
+    if (is.null(flux_pool)) stop("`flux_pool_mass` needs `flux_pool`", call. = FALSE)
+    if (!(is.numeric(flux_pool_mass) && length(flux_pool_mass) == 1 && is.finite(flux_pool_mass) && flux_pool_mass > 0)) {
+      stop("`flux_pool_mass` must be one positive number", call. = FALSE)
+    }
   }
   if (!is.null(flux_prior)) {
     if (!(flux_detect > 0)) stop("`flux_prior` needs `flux_detect` above 0", call. = FALSE)
@@ -614,6 +647,27 @@ fit_temporal <- function(data,
                         label_accuracy_half_life, label_accuracy_date, t0)
 
   # ---- Fit -----------------------------------------------------------------------------------------
+  # Card pool for the switch: per slice, the token ids (as the sampler numbers them: first appearance among
+  # rows with positive weight) whose item is in the pool on some day of the slice. Items not in `flux_pool`
+  # are always in. Total prior mass: `flux_pool_mass`, or beta x the median pool size.
+  pool <- list(ptr = integer(0), idx = integer(0), mass = NA_real_)
+  if (!is.null(flux_pool)) {
+    keep <- x > 0
+    tok_ids <- unique(token[keep]); tok_item <- item[keep][match(tok_ids, token[keep])]
+    n_sl <- floor((max(as.numeric(dates)) - t0) / slice_days) + 1
+    s_from <- t0 + (seq_len(n_sl) - 1) * slice_days; s_to <- s_from + slice_days
+    fp_item <- as.character(flux_pool$item); fp_a <- as.numeric(as.Date(flux_pool$start)); fp_b <- as.numeric(as.Date(flux_pool$end))
+    ruled <- tok_item %in% fp_item
+    idx <- vector("list", n_sl)
+    for (s in seq_len(n_sl)) {
+      ok_items <- unique(fp_item[fp_a < s_to[s] & fp_b > s_from[s]])
+      idx[[s]] <- which(!ruled | tok_item %in% ok_items) - 1L
+    }
+    sizes <- lengths(idx)
+    mass <- if (is.null(flux_pool_mass)) beta * stats::median(sizes) else flux_pool_mass
+    pool <- list(ptr = c(0L, cumsum(sizes)), idx = as.integer(unlist(idx)), mass = as.numeric(mass))
+  }
+
   out <- dp_temporal_cpp(
     row_obs = match(as.character(data$obs), ids) - 1L,
     row_key = token,
@@ -668,6 +722,9 @@ fit_temporal <- function(data,
     flux_detect = flux_detect,
     flux_logodds = flux_logodds,
     flux_temper = flux_temper,
+    pool_ptr = pool$ptr,
+    pool_idx = pool$idx,
+    pool_mass = pool$mass,
     carry_asked = as.integer(carry_items == "asked"),
     verbose = as.integer(isTRUE(verbose))
   )
@@ -722,6 +779,7 @@ fit_temporal <- function(data,
   if (flux_detect > 0) {
     slice_table$flux_p <- out$flux_p
     slice_table$flux_lbf <- out$flux_lbf
+    if (!is.null(flux_pool)) slice_table$pool <- out$flux_pool_n
   }
   cluster_table <- data.frame(
     slice = out$cl_slice + 1L,
@@ -765,6 +823,8 @@ fit_temporal <- function(data,
     flux_detect = flux_detect,
     flux_prior = flux_prior,
     flux_temper = flux_temper,
+    flux_pool = flux_pool,
+    flux_pool_mass = flux_pool_mass,
     half_life = half_life,
     slice_days = slice_days,
     origin = origin,
