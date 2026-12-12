@@ -197,7 +197,7 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
                      IntegerVector lab_ptr = IntegerVector(), IntegerVector lab_idx = IntegerVector(),
                      NumericVector acc_p = NumericVector(), double acc_c = 0,
                      double acc_half = 0, double acc_day = NA_REAL, double rho = 0,
-                     double flux_detect = 0, double flux_vote_cap = 0, int flux_vote_min = 0) {
+                     double flux_detect = 0, double flux_vote_cap = 0, int flux_vote_min = 0, int flux_vote_lists = 1) {
   // ---- Tokenise ------------------------------------------------------------------------------------
   int V = 0;
   std::vector<Obs> obs = tokenise(row_obs, row_key, row_x, n, V);
@@ -1175,7 +1175,7 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
         }
         d += side == 0 ? l : -l;
       }
-      if (d > 0) {
+      if (d > 0 && c.n_now >= flux_vote_lists) {  // a vote counts only from clusters with flux_vote_lists+ observations
         shock_votes++;
         if (c.n_now < 5) shock_votes_small++;
       }

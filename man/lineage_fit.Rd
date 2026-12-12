@@ -17,6 +17,7 @@ lineage_fit(
   flux_detect = 0,
   flux_vote_cap = Inf,
   flux_vote_min = 0,
+  flux_vote_lists = 1,
   half_life = 7,
   slice_days = 7,
   origin = NULL,
@@ -90,6 +91,9 @@ shifted rather than lists. \code{Inf} (the default) is the plain sum.}
 \item{flux_vote_min}{With \code{flux_detect}: a one-sided vote. A slice is in flux when at least this many
 carried lineages individually favour \code{flux_carry} (log Bayes factor above 0), ignoring the lineages
 that stayed stable. \code{0} (the default) is off: the switch is drawn from the summed evidence.}
+
+\item{flux_vote_lists}{With \code{flux_vote_min}: only lineages with at least this many observations in the
+slice count as shifted. \code{1} (the default) counts every lineage.}
 
 \item{half_life}{Half-life, in days, of a cluster's carried mass.}
 
@@ -285,6 +289,8 @@ has shifted when its own log Bayes factor favours \code{flux_carry}, and the sli
 \code{flux_detect} only turns detection on (its value is not used); \code{flux_p} is the share of sweeps with \code{K} or
 more votes. \code{slices} reports the count at the last sweep (\code{flux_votes}) and how many of those lineages had
 fewer than 5 observations in the slice (\code{flux_votes_small}).
+With \code{flux_vote_lists = m}, only lineages with at least \code{m} observations in the slice can vote, so
+small lineages that lean to \code{flux_carry} by noise are not counted.
 }
 
 \section{Merges}{

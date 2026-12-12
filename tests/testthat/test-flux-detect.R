@@ -53,3 +53,15 @@ test_that("flux_vote_min = 0 is the drawn switch, and a one-sided vote sets the 
   expect_error(f(flux_vote_min = 1.5), "flux_vote_min")
   expect_error(lineage_fit(sim$data, sim$info$date, flux_vote_min = 2), "needs")
 })
+
+test_that("flux_vote_lists = 1 counts every lineage, and a higher bar drops small lineages' votes", {
+  sim <- simulate_lineages(weeks = 26, flux_week = 13, flux_items = 6, seed = 1)
+  f <- function(...) lineage_fit(sim$data, sim$info$date, sim$info$label, part_weights = sim$part_weights,
+                                 carry = 500, flux_carry = 125, flux_detect = 0.02, seed = 1, flux_vote_min = 2, ...)
+  a <- f(); b <- f(flux_vote_lists = 1)
+  expect_identical(a$slices, b$slices)
+  v <- f(flux_vote_lists = 5)$slices
+  expect_true(all(v$flux_votes_small == 0, na.rm = TRUE))
+  expect_identical(v$flux[-1], v$flux_votes[-1] >= 2)
+  expect_error(f(flux_vote_lists = 0), "flux_vote_lists")
+})

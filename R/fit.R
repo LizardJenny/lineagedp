@@ -87,6 +87,8 @@
 #' `flux_detect` only turns detection on (its value is not used); `flux_p` is the share of sweeps with `K` or
 #' more votes. `slices` reports the count at the last sweep (`flux_votes`) and how many of those lineages had
 #' fewer than 5 observations in the slice (`flux_votes_small`).
+#' With `flux_vote_lists = m`, only lineages with at least `m` observations in the slice can vote, so
+#' small lineages that lean to `flux_carry` by noise are not counted.
 #'
 #' @section Merges:
 #' Gibbs moves of single observations cannot join two clusters, so a lineage that the sampler has cut
@@ -150,6 +152,8 @@
 #' @param flux_vote_min With `flux_detect`: a one-sided vote. A slice is in flux when at least this many
 #'   carried lineages individually favour `flux_carry` (log Bayes factor above 0), ignoring the lineages
 #'   that stayed stable. `0` (the default) is off: the switch is drawn from the summed evidence.
+#' @param flux_vote_lists With `flux_vote_min`: only lineages with at least this many observations in the
+#'   slice count as shifted. `1` (the default) counts every lineage.
 #' @param half_life Half-life, in days, of a cluster's carried mass.
 #' @param slice_days Length of a slice in days.
 #' @param origin Optional date that starts a slice: a `Date` or `"YYYY-MM-DD"`. Slices are lined up so
@@ -250,6 +254,7 @@ lineage_fit <- function(data,
                         flux_detect = 0,
                         flux_vote_cap = Inf,
                         flux_vote_min = 0,
+                        flux_vote_lists = 1,
                         half_life = 7,
                         slice_days = 7,
                         origin = NULL,
@@ -294,6 +299,7 @@ lineage_fit <- function(data,
                flux_detect = flux_detect,
                flux_vote_cap = flux_vote_cap,
                flux_vote_min = flux_vote_min,
+               flux_vote_lists = flux_vote_lists,
                half_life = half_life,
                slice_days = slice_days,
                origin = origin,
@@ -343,6 +349,7 @@ fit_temporal <- function(data,
                          flux_detect = 0,
                          flux_vote_cap = Inf,
                          flux_vote_min = 0,
+                         flux_vote_lists = 1,
                          half_life = 7,
                          slice_days = 7,
                          origin = NULL,
@@ -416,6 +423,10 @@ fit_temporal <- function(data,
   if (!(is.numeric(flux_vote_min) && length(flux_vote_min) == 1 && is.finite(flux_vote_min) &&
         flux_vote_min >= 0 && flux_vote_min == floor(flux_vote_min))) {
     stop("`flux_vote_min` must be one whole number, 0 (off) or more", call. = FALSE)
+  }
+  if (!(is.numeric(flux_vote_lists) && length(flux_vote_lists) == 1 && is.finite(flux_vote_lists) &&
+        flux_vote_lists >= 1 && flux_vote_lists == floor(flux_vote_lists))) {
+    stop("`flux_vote_lists` must be one whole number, 1 or more", call. = FALSE)
   }
   if (flux_vote_min > 0 && !(flux_detect > 0)) {
     stop("`flux_vote_min` needs `flux_detect`", call. = FALSE)
@@ -630,7 +641,8 @@ fit_temporal <- function(data,
     rho = rho,
     flux_detect = flux_detect,
     flux_vote_cap = flux_vote_cap,
-    flux_vote_min = as.integer(flux_vote_min)
+    flux_vote_min = as.integer(flux_vote_min),
+    flux_vote_lists = as.integer(flux_vote_lists)
   )
 
   # ---- Tidy the output -----------------------------------------------------------------------------
@@ -727,6 +739,7 @@ fit_temporal <- function(data,
     flux_detect = flux_detect,
     flux_vote_cap = flux_vote_cap,
     flux_vote_min = flux_vote_min,
+    flux_vote_lists = flux_vote_lists,
     half_life = half_life,
     slice_days = slice_days,
     origin = origin,
