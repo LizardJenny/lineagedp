@@ -1,5 +1,17 @@
 # lineagedp (development version)
 
+* `lineage_bhc()`: Bayesian hierarchical clustering (Heller and Ghahramani 2005), inside each lineage of a
+  fit or over all observations, with an optional temporal likelihood (`carry`, `half_life`) and a label-free
+  cut where a merge's posterior falls below 0.5. Groups larger than `exact_max` use randomized BHC; there the
+  sampled observations keep the side the sample tree gave them.
+
+* `lineage_bhc()` is faster with the same tree. Candidate merges are scored on `options(lineagedp.threads)`
+  threads, pairs are scored without building their merged statistics, and the temporal likelihood reuses
+  each cluster's cached running sum for the slices before the other cluster starts. All of this is bit for
+  bit the same as before. `options(lineagedp.bhc_fast = TRUE)` also rearranges the temporal terms (equal in
+  exact arithmetic, log r differs by about 1e-10). Temporal BHC on 4,000 MTGO Standard lists went from
+  932 s to 185 s on 4 threads, and to 53 s with `lineagedp.bhc_fast`, with an identical tree.
+
 * `lineage_variants(carry_items = "asked")`, the same option for the temporal variants pass. Without it, a
   change in the item set cuts a lineage into one variant per era: on the CES cross-sections both big
   lineages split into a 2006-13 and a 2014-25 variant at the 2014 change of questions.
