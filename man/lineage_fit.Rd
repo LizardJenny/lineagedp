@@ -17,6 +17,7 @@ lineage_fit(
   flux_detect = 0,
   flux_prior = NULL,
   flux_temper = 1,
+  flux_run = NULL,
   half_life = 7,
   slice_days = 7,
   origin = NULL,
@@ -93,6 +94,16 @@ fit (for example from week-to-week change in the lists), so the fit still uses n
 \item{flux_temper}{With \code{flux_detect}: a positive weight on the switch's evidence (its log Bayes factor is
 multiplied by this before the prior log-odds are added). 1 (the default) is the exact conditional; below 1
 gives the prior more say.}
+
+\item{flux_run}{With \code{flux_detect}: a sticky switch. \code{NULL} (the default) draws each slice's switch on its own.
+A number is the mean length, in slices, of a run of flux slices: the switches then form a two-state Markov
+chain that is on in a share \code{flux_detect} of slices in the long run, stays on with probability
+\code{1 - 1 / flux_run} and turns on with \code{flux_detect / (1 - flux_detect) / flux_run}. It must be above
+\code{1 / (1 - flux_detect)}, the length at which the chain has no memory. The fit runs forward, so each slice's
+prior is the chain's prediction from the slice before (its \code{flux_p}), and \code{flux_prior} enters as a likelihood
+ratio against \code{flux_detect}. After the fit, a backward pass over the slices' \code{flux_lbf} gives \code{flux_p_smooth},
+the probability of flux given every slice's evidence, before and after. Meant for short slices (a day), whose
+evidence alone is thin; the carry used in the fit follows the forward draw only.}
 
 \item{half_life}{Half-life, in days, of a cluster's carried mass.}
 
@@ -185,7 +196,8 @@ An object of class \code{lineage_fit}, a list with:
 id, numbered in order of first appearance; \code{NA} for held-out observations).}
 \item{\code{slices}}{One row per slice: \code{slice}, \code{from} (its first day), \code{n} (observations fitted) and
 \code{flux} (whether the weaker carry applied); with \code{flux_detect}, also \code{flux_p} (the switch's mean
-conditional probability of flux over the slice's sweeps).}
+conditional probability of flux over the slice's sweeps) and \code{flux_lbf} (its mean untempered log Bayes
+    factor); with \code{flux_run}, also \code{flux_p_smooth} (see \code{flux_run}).}
 \item{\code{clusters}}{One row per lineage and slice it has observations in: \code{slice}, \code{lineage}, \code{n}
 and \code{carried} (its decayed mass coming into the slice).}
 \item{\code{merges}}{With \code{merge = TRUE}, one row per merge: \code{slice} (the first slice the two go on as

@@ -200,6 +200,7 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
                      double acc_half = 0, double acc_day = NA_REAL, double rho = 0,
                      double flux_detect = 0,
                      NumericVector flux_logodds = NumericVector(), double flux_temper = 1,
+                     double flux_run = 0,
                      int carry_asked = 0, int verbose = 0) {
   // ---- Tokenise ------------------------------------------------------------------------------------
   int V = 0;
@@ -1179,6 +1180,22 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
   if (detect && per_slice && flux_logodds.size() != T) Rcpp::stop("flux_logodds must have one value per slice");
   if (detect && !(flux_temper > 0)) Rcpp::stop("flux_temper must be positive");
   const double flat_lo = detect ? std::log(flux_detect) - std::log1p(-flux_detect) : 0;
+  // Sticky switch (flux_run > 0; 12 Dec 2026): the switches form a two-state Markov chain whose stationary
+  // share of flux slices is flux_detect and whose flux runs last flux_run slices on average (stay on with
+  // 1 - 1/flux_run; turn on with flux_detect / (1 - flux_detect) / flux_run). The fit runs forward, so each
+  // slice's prior is the chain's prediction from the previous slice's filtered probability (its flux_p);
+  // a per-slice prior (flux_logodds) then enters as a likelihood ratio against the flat flux_detect. The
+  // backward (smoothing) pass runs in R on flux_lbf. Off (0), nothing changes.
+  const bool sticky = detect && flux_run > 0;
+  const double stay_on = sticky ? 1 - 1 / flux_run : 0;
+  const double turn_on = sticky ? flux_detect / (1 - flux_detect) / flux_run : 0;
+  if (sticky && !(turn_on < 1 && stay_on > 0)) Rcpp::stop("flux_run is too short for flux_detect");
+  auto prior_lo = [&](int t) {
+    if (!sticky) return per_slice ? flux_logodds[t] : flat_lo;
+    const double f = (t > 1 && R_finite(flux_p[t - 1])) ? flux_p[t - 1] : flux_detect;
+    const double q = f * stay_on + (1 - f) * turn_on;
+    return std::log(q) - std::log1p(-q) + (per_slice ? flux_logodds[t] - flat_lo : 0);
+  };
 
   // Re-rescale every carried cluster to total `s` mid-slice, keeping this slice's counts on top.
   auto set_strength = [&](double s) {
@@ -1502,6 +1519,7 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
     double shock_psum = 0;
     double shock_lsum = 0;
     int shock_draws = 0;
+    const double slice_lo = (detect && t > 0) ? prior_lo(t) : 0;
     if (detect && t > 0 && !E.empty()) {
       shock = true;
       set_strength(flux_tight);
@@ -1668,8 +1686,8 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
           const double lbf = shock_lbf();
           shock_lsum += lbf;
           // Flat prior at temper 1 keeps the original expression, so those fits stay bit for bit as before.
-          const double lo = (!per_slice && flux_temper == 1) ? lbf + std::log(flux_detect) - std::log1p(-flux_detect)
-                                                             : flux_temper * lbf + (per_slice ? flux_logodds[t] : flat_lo);
+          const double lo = (!per_slice && flux_temper == 1 && !sticky) ? lbf + std::log(flux_detect) - std::log1p(-flux_detect)
+                                                                         : flux_temper * lbf + slice_lo;
           const double p = lo > 0 ? 1 / (1 + std::exp(-lo)) : std::exp(lo) / (1 + std::exp(lo));
           shock_psum += p;
           shock_draws++;
@@ -1696,6 +1714,8 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
     if (detect) {
       flux[t] = shock ? 1 : 0;
       flux_p[t] = shock_draws > 0 ? shock_psum / shock_draws : (shock ? 1.0 : 0.0);
+      // Sticky: a slice with nothing to fit keeps the chain's prediction, so the chain runs through it.
+      if (sticky && shock_draws == 0 && t > 0) flux_p[t] = 1 / (1 + std::exp(-slice_lo));
       if (shock_draws > 0) flux_lbf[t] = shock_lsum / shock_draws;
     }
     for (int i : held_by_slice[t]) within[i] = predict(i);

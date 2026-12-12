@@ -149,6 +149,15 @@
 #' @param flux_temper With `flux_detect`: a positive weight on the switch's evidence (its log Bayes factor is
 #'   multiplied by this before the prior log-odds are added). 1 (the default) is the exact conditional; below 1
 #'   gives the prior more say.
+#' @param flux_run With `flux_detect`: a sticky switch. `NULL` (the default) draws each slice's switch on its own.
+#'   A number is the mean length, in slices, of a run of flux slices: the switches then form a two-state Markov
+#'   chain that is on in a share `flux_detect` of slices in the long run, stays on with probability
+#'   `1 - 1 / flux_run` and turns on with `flux_detect / (1 - flux_detect) / flux_run`. It must be above
+#'   `1 / (1 - flux_detect)`, the length at which the chain has no memory. The fit runs forward, so each slice's
+#'   prior is the chain's prediction from the slice before (its `flux_p`), and `flux_prior` enters as a likelihood
+#'   ratio against `flux_detect`. After the fit, a backward pass over the slices' `flux_lbf` gives `flux_p_smooth`,
+#'   the probability of flux given every slice's evidence, before and after. Meant for short slices (a day), whose
+#'   evidence alone is thin; the carry used in the fit follows the forward draw only.
 #' @param half_life Half-life, in days, of a cluster's carried mass.
 #' @param slice_days Length of a slice in days.
 #' @param origin Optional date that starts a slice: a `Date` or `"YYYY-MM-DD"`. Slices are lined up so
@@ -214,7 +223,8 @@
 #'     id, numbered in order of first appearance; `NA` for held-out observations).}
 #'   \item{`slices`}{One row per slice: `slice`, `from` (its first day), `n` (observations fitted) and
 #'     `flux` (whether the weaker carry applied); with `flux_detect`, also `flux_p` (the switch's mean
-#'     conditional probability of flux over the slice's sweeps).}
+#'     conditional probability of flux over the slice's sweeps) and `flux_lbf` (its mean untempered log Bayes
+#'     factor); with `flux_run`, also `flux_p_smooth` (see `flux_run`).}
 #'   \item{`clusters`}{One row per lineage and slice it has observations in: `slice`, `lineage`, `n`
 #'     and `carried` (its decayed mass coming into the slice).}
 #'   \item{`merges`}{With `merge = TRUE`, one row per merge: `slice` (the first slice the two go on as
@@ -260,6 +270,7 @@ lineage_fit <- function(data,
                         flux_detect = 0,
                         flux_prior = NULL,
                         flux_temper = 1,
+                        flux_run = NULL,
                         half_life = 7,
                         slice_days = 7,
                         origin = NULL,
@@ -306,6 +317,7 @@ lineage_fit <- function(data,
                flux_detect = flux_detect,
                flux_prior = flux_prior,
                flux_temper = flux_temper,
+               flux_run = flux_run,
                half_life = half_life,
                slice_days = slice_days,
                origin = origin,
@@ -357,6 +369,7 @@ fit_temporal <- function(data,
                          flux_detect = 0,
                          flux_prior = NULL,
                          flux_temper = 1,
+                         flux_run = NULL,
                          half_life = 7,
                          slice_days = 7,
                          origin = NULL,
@@ -435,6 +448,12 @@ fit_temporal <- function(data,
   }
   if (!(is.numeric(flux_temper) && length(flux_temper) == 1 && is.finite(flux_temper) && flux_temper > 0)) {
     stop("`flux_temper` must be one positive number", call. = FALSE)
+  }
+  if (!is.null(flux_run)) {
+    if (!(flux_detect > 0)) stop("`flux_run` needs `flux_detect` above 0", call. = FALSE)
+    if (!(is.numeric(flux_run) && length(flux_run) == 1 && is.finite(flux_run) && flux_run > 1 / (1 - flux_detect))) {
+      stop("`flux_run` must be one number above 1 / (1 - flux_detect)", call. = FALSE)
+    }
   }
   if (!is.null(flux_prior)) {
     if (!(flux_detect > 0)) stop("`flux_prior` needs `flux_detect` above 0", call. = FALSE)
@@ -668,6 +687,7 @@ fit_temporal <- function(data,
     flux_detect = flux_detect,
     flux_logodds = flux_logodds,
     flux_temper = flux_temper,
+    flux_run = if (is.null(flux_run)) 0 else flux_run,
     carry_asked = as.integer(carry_items == "asked"),
     verbose = as.integer(isTRUE(verbose))
   )
@@ -722,6 +742,10 @@ fit_temporal <- function(data,
   if (flux_detect > 0) {
     slice_table$flux_p <- out$flux_p
     slice_table$flux_lbf <- out$flux_lbf
+    if (!is.null(flux_run)) {
+      lo <- if (length(flux_logodds)) flux_logodds - stats::qlogis(flux_detect) else rep(0, n_slices)
+      slice_table$flux_p_smooth <- flux_smooth(out$flux_lbf * flux_temper, lo, flux_detect, flux_run)
+    }
   }
   cluster_table <- data.frame(
     slice = out$cl_slice + 1L,
@@ -765,6 +789,7 @@ fit_temporal <- function(data,
     flux_detect = flux_detect,
     flux_prior = flux_prior,
     flux_temper = flux_temper,
+    flux_run = flux_run,
     half_life = half_life,
     slice_days = slice_days,
     origin = origin,
@@ -887,4 +912,46 @@ accuracy_prior <- function(accuracy, labels_used, strength, label_beta, half_lif
   p[!is.na(hit)] <- accuracy[hit[!is.na(hit)]]
   list(p = unname(as.numeric(p)), strength = strength, half_life = if (is.finite(half_life)) half_life else 0,
        day = as.numeric(day))
+}
+
+# Forward-backward over a two-state Markov switch (sticky shock detection). `ev` is each slice's tempered log
+# Bayes factor (NA: no evidence), `lo` the extra per-slice prior log-odds against `pi`; slice 1 has no switch.
+# Returns P(flux) per slice given all slices (slice 1: NA).
+flux_smooth <- function(ev, lo, pi, run) {
+  n <- length(ev)
+  out <- rep(NA_real_, n)
+  if (n < 2) return(out)
+  stay <- 1 - 1 / run
+  on <- pi / (1 - pi) / run
+  tr <- matrix(c(1 - on, on, 1 - stay, stay), 2, byrow = TRUE)  # rows: from off, on
+  e <- ev
+  e[!is.finite(e)] <- 0
+  e <- e + lo
+  idx <- 2:n
+  m <- length(idx)
+  a <- matrix(0, m, 2)
+  prev <- c(1 - pi, pi)
+  for (j in seq_len(m)) {
+    q <- as.vector(prev %*% tr)
+    l <- c(0, e[idx[j]])
+    w <- log(q) + l
+    w <- exp(w - max(w))
+    a[j, ] <- w / sum(w)
+    prev <- a[j, ]
+  }
+  b <- c(1, 1)
+  sm <- matrix(0, m, 2)
+  sm[m, ] <- a[m, ]
+  if (m > 1) {
+    for (j in (m - 1):1) {
+      l <- c(0, e[idx[j + 1]])
+      lw <- exp(l - max(l)) * b
+      b <- as.vector(tr %*% lw)
+      b <- b / sum(b)
+      w <- a[j, ] * b
+      sm[j, ] <- w / sum(w)
+    }
+  }
+  out[idx] <- sm[, 2]
+  out
 }
