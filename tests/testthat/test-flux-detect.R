@@ -20,20 +20,6 @@ test_that("shock detection finds a planted flux week", {
   expect_lte(sum(s$flux[-(fw + 0:2)]), 3)
 })
 
-test_that("flux_vote_cap = Inf is the plain sum, and a cap changes only the switch's evidence", {
-  sim <- simulate_lineages(weeks = 26, flux_week = 13, flux_items = 6, seed = 1)
-  f <- function(...) lineage_fit(sim$data, sim$info$date, sim$info$label, part_weights = sim$part_weights,
-                                 carry = 500, flux_carry = 125, flux_detect = 0.02, seed = 1, ...)
-  a <- f(); b <- f(flux_vote_cap = Inf)
-  expect_identical(a$obs, b$obs)
-  expect_identical(a$slices, b$slices)
-  cfit <- f(flux_vote_cap = 3)
-  expect_equal(cfit$params$flux_vote_cap, 3)
-  fw <- which(cfit$slices$from <= sim$flux_date & cfit$slices$from + 6 >= sim$flux_date)
-  expect_true(any(cfit$slices$flux[fw + 0:2]))
-  expect_error(f(flux_vote_cap = 0), "flux_vote_cap")
-})
-
 test_that("flux_prior and flux_temper: defaults change nothing, a flat per-slice prior matches the flat prior", {
   sim <- simulate_lineages(weeks = 26, flux_week = 13, flux_items = 6, seed = 1)
   f <- function(...) lineage_fit(sim$data, sim$info$date, sim$info$label, part_weights = sim$part_weights,

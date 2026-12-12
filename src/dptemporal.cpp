@@ -197,7 +197,7 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
                      IntegerVector lab_ptr = IntegerVector(), IntegerVector lab_idx = IntegerVector(),
                      NumericVector acc_p = NumericVector(), double acc_c = 0,
                      double acc_half = 0, double acc_day = NA_REAL, double rho = 0,
-                     double flux_detect = 0, double flux_vote_cap = 0,
+                     double flux_detect = 0,
                      NumericVector flux_logodds = NumericVector(), double flux_temper = 1) {
   // ---- Tokenise ------------------------------------------------------------------------------------
   int V = 0;
@@ -1154,8 +1154,7 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
   };
 
   // The log Bayes factor for the switch (flux_tight over tight): the sum over carried clusters with observations
-  // in this slice of each one's log item marginal ratio. With flux_vote_cap finite, each cluster's term is
-  // clipped to [-cap, cap] first (a capped vote; 0 or Inf: no cap), so a few big lineages cannot decide the slice on their own.
+  // in this slice of each one's log item marginal ratio.
   auto shock_lbf = [&]() {
     double out = 0;
     for (int k = 0; k < static_cast<int>(K.size()); k++) {
@@ -1174,10 +1173,6 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
           l += lgam(a + n) - lgam(a);
         }
         d += side == 0 ? l : -l;
-      }
-      if (flux_vote_cap > 0 && R_FINITE(flux_vote_cap)) {  // 0 or Inf: no cap
-        if (d > flux_vote_cap) d = flux_vote_cap;
-        if (d < -flux_vote_cap) d = -flux_vote_cap;
       }
       out += d;
     }
