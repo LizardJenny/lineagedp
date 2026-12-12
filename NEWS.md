@@ -4,6 +4,13 @@
   change in the item set cuts a lineage into one variant per era: on the CES cross-sections both big
   lineages split into a 2006-13 and a 2014-25 variant at the 2014 change of questions.
 
+* `verbose` progress for long runs. `lineage_fit(verbose = TRUE)` prints a line after each slice (its
+  observations, the lineages used and still open, and the time elapsed). `lineage_tune(verbose = TRUE)`
+  now reports each fit as it finishes, with the fits done out of the total, the time elapsed and a rough
+  time left; with `backend = "cluster"` or `"future"` fits are reported batch by batch (one fit per
+  worker). `lineage_variants(verbose = TRUE)` reports each lineage it splits. Quiet by default, and
+  progress never changes a result: fits are bit for bit the same with and without it.
+
 * `lineage_fit()` gains `flux_detect`, shock detection: instead of being given `flux_dates`, the fit finds
   its own flux slices. Each slice after the first has a hidden switch between `carry` and `flux_carry`,
   drawn after every sweep from its conditional given the slice's assignments (the carried lineages'

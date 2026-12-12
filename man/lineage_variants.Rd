@@ -29,6 +29,7 @@ lineage_variants(
   min_size = 5,
   seed = 1,
   cores = 1,
+  verbose = FALSE,
   carry_items = c("all", "asked")
 )
 }
@@ -78,6 +79,11 @@ uses one stream across lineages, biggest first.}
 
 \item{cores}{Temporal only: lineages fitted at once, in forked processes (Unix only; elsewhere one at a
 time). Each lineage is fitted alone with the same seed, so the answer does not depend on \code{cores}.}
+
+\item{verbose}{Report progress: how many lineages will be split, then (temporal) one line per lineage
+as it finishes, with its size, its variants, the lineages done out of the total, the time elapsed
+and a rough estimate of the time left, or (pooled) one line when the split is done. Messages go
+through \code{\link[=message]{message()}}. Progress never changes the variants.}
 
 \item{carry_items}{Temporal only: which items each variant's carried mix covers, as for \code{\link[=lineage_fit]{lineage_fit()}}.
 \code{"asked"} rescales it over the items present in each slice and gives items seen for the first time

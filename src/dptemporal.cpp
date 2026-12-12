@@ -51,6 +51,7 @@
 #include "common.h"
 
 #include <algorithm>
+#include <chrono>
 #include <thread>
 #include <unordered_map>
 
@@ -199,7 +200,7 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
                      double acc_half = 0, double acc_day = NA_REAL, double rho = 0,
                      double flux_detect = 0,
                      NumericVector flux_logodds = NumericVector(), double flux_temper = 1,
-                     int carry_asked = 0) {
+                     int carry_asked = 0, int verbose = 0) {
   // ---- Tokenise ------------------------------------------------------------------------------------
   int V = 0;
   std::vector<Obs> obs = tokenise(row_obs, row_key, row_x, n, V);
@@ -1392,6 +1393,7 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
   std::vector<double> group_count(V, 0.0);  // scratch: summed token counts of a label group
   std::vector<int> group_tok;               // scratch: tokens with group_count != 0
 
+  const auto started = std::chrono::steady_clock::now();
   // carry_asked: this slice's pooled item mix, and the items seen in the fitted observations of earlier slices.
   std::vector<double> slice_mix(carry_asked ? V : 0, 0.0);
   std::vector<char> seen_tok(carry_asked ? V : 0, 0);
@@ -1700,11 +1702,13 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
     slice_n[t] = static_cast<int>(E.size());
 
     // Record each cluster used in this slice, in order of its first observation.
+    int n_used = 0;
     {
       std::vector<char> seen(K.size(), 0);
       for (int i : E) {
         if (seen[z[i]]) continue;
         seen[z[i]] = 1;
+        n_used++;
         out_slice.push_back(t);
         out_id.push_back(z[i]);
         out_n.push_back(K[z[i]].n_now);
@@ -1721,6 +1725,17 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
       for (int v = 0; v < V; v++) {
         if (slice_mix[v] > 0) seen_tok[v] = 1;
       }
+    }
+
+    if (verbose) {
+      // Lineages open: all clusters still carried, used this slice or not. Reads state only, so a verbose
+      // fit draws the same random numbers as a quiet one.
+      int n_open = 0;
+      for (const Cluster& c : K) n_open += c.open ? 1 : 0;
+      const double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
+      Rprintf("slice %d/%d: %d observations, %d lineages used, %d open, %.1fs elapsed\n", t + 1, T,
+              static_cast<int>(E.size()), n_used, n_open, secs);
+      R_FlushConsole();
     }
 
     // End of slice: fold this slice's counts into the carried ones and decay everything by delta.

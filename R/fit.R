@@ -201,6 +201,9 @@
 #'   the first time has no carried weight in any lineage, so it counts as evidence for a new lineage, and
 #'   items no longer asked keep prior weight no observation can use. The pooled mix comes from the fitted
 #'   observations only, but held-out observations scored `ahead` then know which items the slice asks.
+#' @param verbose Print a line after each slice is fitted, to follow a long fit: the slice, its
+#'   observations, the lineages used in it, the lineages still open (carried) and the time elapsed.
+#'   Printing does not change the fit: a verbose fit is the same, to the last draw, as a quiet one.
 #' @param holdout Optional logical vector, laid out like `date`: observations to leave out of the fit
 #'   and score by their log predictive probability (`heldout` in the value). Comparing these scores
 #'   across settings is the way to tune `carry` and the rest without ground truth.
@@ -289,7 +292,8 @@ lineage_fit <- function(data,
                         split_guard = TRUE,
                         split_guard_parts = NULL,
                         split_guard_drop = NULL,
-                        carry_items = c("all", "asked")) {
+                        carry_items = c("all", "asked"),
+                        verbose = FALSE) {
   fit_temporal(data = data,
                date = date,
                label = label,
@@ -334,7 +338,8 @@ lineage_fit <- function(data,
                split_guard = split_guard,
                split_guard_parts = split_guard_parts,
                split_guard_drop = split_guard_drop,
-               carry_items = carry_items)
+               carry_items = carry_items,
+               verbose = verbose)
 }
 
 # The sampler behind lineage_fit() and lineage_baseline(). `rho` adds the decayed carried counts on top of
@@ -385,7 +390,8 @@ fit_temporal <- function(data,
                          split_guard_parts = NULL,
                          split_guard_drop = NULL,
                          rho = 0,
-                         carry_items = c("all", "asked")) {
+                         carry_items = c("all", "asked"),
+                         verbose = FALSE) {
   # ---- Check the arguments -------------------------------------------------------------------------
   stopifnot(is.data.frame(data))
   missing_cols <- setdiff(c("obs", "item", "count"), names(data))
@@ -662,7 +668,8 @@ fit_temporal <- function(data,
     flux_detect = flux_detect,
     flux_logodds = flux_logodds,
     flux_temper = flux_temper,
-    carry_asked = as.integer(carry_items == "asked")
+    carry_asked = as.integer(carry_items == "asked"),
+    verbose = as.integer(isTRUE(verbose))
   )
 
   # ---- Tidy the output -----------------------------------------------------------------------------
