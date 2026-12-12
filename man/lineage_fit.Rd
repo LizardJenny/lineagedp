@@ -17,6 +17,8 @@ lineage_fit(
   flux_detect = 0,
   flux_prior = NULL,
   flux_temper = 1,
+  flux_pool = NULL,
+  flux_pool_mass = NULL,
   half_life = 7,
   slice_days = 7,
   origin = NULL,
@@ -93,6 +95,20 @@ fit (for example from week-to-week change in the lists), so the fit still uses n
 \item{flux_temper}{With \code{flux_detect}: a positive weight on the switch's evidence (its log Bayes factor is
 multiplied by this before the prior log-odds are added). 1 (the default) is the exact conditional; below 1
 gives the prior more say.}
+
+\item{flux_pool}{With \code{flux_detect}: optional card pool for the switch, a data frame with columns \code{item},
+\code{start} and \code{end} (dates): the item is in the pool from \code{start} up to the day before \code{end} (one row per
+window; several rows per item are allowed, for example one per set that prints it). A slice's pool is the
+items in it on some day of the slice; items not in \code{flux_pool} are always in (for example basic lands).
+The switch then scores each lineage on its slice's pool only: the lineage's carried mix renormalised to the
+pool, and a Dirichlet prior whose total mass is the same in every slice (\code{flux_pool_mass}), spread evenly
+over the pool. So a release that adds cards or a rotation that removes them does not change how much prior
+mass the switch weighs, and the switch no longer depends on how many cards the whole window has seen.
+The clustering still uses every card. Slices then also report \code{pool}, the slice's pool size in tokens.}
+
+\item{flux_pool_mass}{With \code{flux_pool}: the switch's total Dirichlet prior mass in every slice. \code{NULL} (the
+default) is \code{beta} times the median pool size over the slices. With every item always in the pool and
+\code{flux_pool_mass} = \code{beta} x the token count, the switch is the default one.}
 
 \item{half_life}{Half-life, in days, of a cluster's carried mass.}
 

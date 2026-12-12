@@ -200,7 +200,9 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
                      double acc_half = 0, double acc_day = NA_REAL, double rho = 0,
                      double flux_detect = 0,
                      NumericVector flux_logodds = NumericVector(), double flux_temper = 1,
-                     int carry_asked = 0, int verbose = 0) {
+                     int carry_asked = 0, int verbose = 0,
+                     IntegerVector pool_ptr = IntegerVector(), IntegerVector pool_idx = IntegerVector(),
+                     double pool_mass = NA_REAL) {
   // ---- Tokenise ------------------------------------------------------------------------------------
   int V = 0;
   std::vector<Obs> obs = tokenise(row_obs, row_key, row_x, n, V);
@@ -1200,11 +1202,54 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
 
   // The log Bayes factor for the switch (flux_tight over tight): the sum over carried clusters with observations
   // in this slice of each one's log item marginal ratio.
+  //
+  // With a card pool (pool_mass not NA; 12 Dec 2026), slice t's switch is scored on its pool only: the tokens
+  // pool_idx[pool_ptr[t] .. pool_ptr[t + 1]) (for example the cards legal that week). Each lineage's carried mix
+  // is renormalised to the pool (strength st on the pool's tokens) and the Dirichlet's prior mass is pool_mass in
+  // total, spread evenly over the pool, so every slice puts the same prior mass on the switch however many cards
+  // a release adds or a rotation removes. Every token in every pool with pool_mass = V x beta is the default switch.
+  const bool use_pool = detect && !ISNAN(pool_mass);
+  if (use_pool && !(pool_mass > 0)) Rcpp::stop("pool_mass must be positive");
+  if (use_pool && pool_ptr.size() != T + 1) Rcpp::stop("pool_ptr must have one entry per slice plus one");
+  std::vector<char> in_pool(use_pool ? V : 0, 0);
+  std::vector<int> pool_n(T, NA_INTEGER);
+  double pool_b = b;
+  auto set_pool = [&](int t) {
+    std::fill(in_pool.begin(), in_pool.end(), 0);
+    int U = 0;
+    for (int j = pool_ptr[t]; j < pool_ptr[t + 1]; j++) {
+      const int v = pool_idx[j];
+      if (v >= 0 && v < V && !in_pool[v]) { in_pool[v] = 1; U++; }
+    }
+    pool_b = U > 0 ? pool_mass / U : b;
+    return U;
+  };
   auto shock_lbf = [&]() {
     double out = 0;
     for (int k = 0; k < static_cast<int>(K.size()); k++) {
       const Cluster& c = K[k];
       if (!c.open || c.sparse || c.carry_total <= 0 || c.now_total <= 0) continue;
+      if (use_pool) {
+        double C = 0, N = 0;
+        for (int v = 0; v < V; v++) if (in_pool[v]) { C += c.carry_tok[v]; N += c.now_tok[v]; }
+        if (C <= 0 || N <= 0) continue;
+        double d = 0;
+        for (int side = 0; side < 2; side++) {
+          const double st = side == 0 ? flux_tight : tight;
+          const double f = st / C + rho;
+          const double A = st + rho * C;
+          double l = lgam(A + pool_mass) - lgam(A + N + pool_mass);
+          for (int v = 0; v < V; v++) {
+            const double n = c.now_tok[v];
+            if (n == 0 || !in_pool[v]) continue;
+            const double a = f * c.carry_tok[v] + pool_b;
+            l += lgam(a + n) - lgam(a);
+          }
+          d += side == 0 ? l : -l;
+        }
+        out += d;
+        continue;
+      }
       double d = 0;
       for (int side = 0; side < 2; side++) {
         const double st = side == 0 ? flux_tight : tight;
@@ -1503,6 +1548,7 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
     double shock_lsum = 0;
     int shock_draws = 0;
     if (detect && t > 0 && !E.empty()) {
+      if (use_pool) pool_n[t] = set_pool(t);
       shock = true;
       set_strength(flux_tight);
     }
@@ -1803,7 +1849,7 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
   NumericVector flux_p_out(flux_p.begin(), flux_p.end());
 
   return List::create(
-      _["z"] = wrap(z), _["slice"] = wrap(slice), _["slice_n"] = slice_n, _["flux"] = flux_out, _["flux_p"] = flux_p_out, _["flux_lbf"] = wrap(flux_lbf),
+      _["z"] = wrap(z), _["slice"] = wrap(slice), _["slice_n"] = slice_n, _["flux"] = flux_out, _["flux_p"] = flux_p_out, _["flux_lbf"] = wrap(flux_lbf), _["flux_pool_n"] = wrap(pool_n),
       _["t0"] = t0, _["cl_slice"] = wrap(out_slice), _["cl_id"] = wrap(out_id),
       _["cl_n"] = wrap(out_n), _["cl_carried"] = wrap(out_carried), _["ahead"] = ahead,
       _["within"] = within, _["V"] = V, _["delta"] = delta,

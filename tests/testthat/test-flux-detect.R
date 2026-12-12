@@ -39,3 +39,25 @@ test_that("flux_prior and flux_temper: defaults change nothing, a flat per-slice
   expect_error(f(flux_prior = setNames(1, starts[2])), "flux_prior")
   expect_error(lineage_fit(sim$data, sim$info$date, flux_prior = setNames(0.5, starts[2])), "flux_detect")
 })
+
+test_that("flux_pool: every item always in, with mass beta x V, is the default switch; a pool changes only the switch", {
+  sim <- simulate_lineages(weeks = 26, flux_week = 13, flux_items = 6, seed = 1)
+  f <- function(...) lineage_fit(sim$data, sim$info$date, sim$info$label, part_weights = sim$part_weights,
+                                 carry = 500, flux_carry = 125, flux_detect = 0.02, seed = 1, ...)
+  a <- f()
+  items <- unique(as.character(sim$data$item))
+  V <- length(unique(paste(sim$data$part, sim$data$item)[sim$data$count > 0]))
+  full <- data.frame(item = items, start = "1900-01-01", end = "2100-01-01")
+  b <- f(flux_pool = full, flux_pool_mass = 0.03 * V)
+  expect_equal(a$slices$flux_lbf, b$slices$flux_lbf, tolerance = 1e-9)
+  expect_identical(a$slices$flux, b$slices$flux)
+  expect_true(all(b$slices$pool[-1] == V, na.rm = TRUE))
+  # Half the items out of the pool: smaller pools reported, the fit still runs.
+  half <- data.frame(item = items[seq_along(items) %% 2 == 0], start = "1900-01-01", end = "1900-01-02")
+  h <- f(flux_pool = half)
+  expect_true(all(h$slices$pool[-1] < V, na.rm = TRUE))
+  expect_true(all(is.finite(h$slices$flux_lbf[-1])))
+  expect_error(f(flux_pool = data.frame(item = "x")), "flux_pool")
+  expect_error(f(flux_pool_mass = 5), "needs `flux_pool`")
+  expect_error(lineage_fit(sim$data, sim$info$date, flux_pool = full), "flux_detect")
+})
