@@ -16,6 +16,7 @@ lineage_fit(
   flux_days = 21,
   flux_detect = 0,
   flux_vote_cap = Inf,
+  flux_in_play = NULL,
   half_life = 7,
   slice_days = 7,
   origin = NULL,
@@ -86,6 +87,13 @@ see the Flux section. \code{flux_days} is then not used.}
 to plus or minus this before they are summed (a capped vote), so the evidence counts lineages that
 shifted rather than lists. \code{Inf} (the default) is the plain sum.}
 
+
+\item{flux_in_play}{With \code{flux_detect}: score the switch on the cards in play only. \code{NULL} (the default)
+scores it over every card the data has seen, so a slice's evidence falls as the window grows (a bigger
+vocabulary means more Dirichlet prior mass on cards nobody plays). A number scores each lineage's item
+marginal over the slice's cards in play: tokens seen in the slice's fitted lists, plus tokens that an open
+carried lineage holds with carried weight at least this (any weight above 0 when it is 0). The clustering
+still uses every card; only the switch's test changes, so its draw is no longer the exact conditional.}
 \item{half_life}{Half-life, in days, of a cluster's carried mass.}
 
 \item{slice_days}{Length of a slice in days.}

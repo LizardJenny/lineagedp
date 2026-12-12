@@ -197,7 +197,8 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
                      IntegerVector lab_ptr = IntegerVector(), IntegerVector lab_idx = IntegerVector(),
                      NumericVector acc_p = NumericVector(), double acc_c = 0,
                      double acc_half = 0, double acc_day = NA_REAL, double rho = 0,
-                     double flux_detect = 0, double flux_vote_cap = 0) {
+                     double flux_detect = 0, double flux_vote_cap = 0,
+                     double flux_in_play = NA_REAL) {
   // ---- Tokenise ------------------------------------------------------------------------------------
   int V = 0;
   std::vector<Obs> obs = tokenise(row_obs, row_key, row_x, n, V);
@@ -1126,6 +1127,8 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
   const bool detect = flux_detect > 0;
   if (detect && !(flux_detect < 1)) Rcpp::stop("flux_detect must be in (0, 1)");
   std::vector<double> flux_p(T, NA_REAL);
+  std::vector<int> play_n(T, NA_INTEGER);
+  std::vector<double> flux_lbf(T, NA_REAL);  // the switch's mean log Bayes factor over the slice's draws  // with flux_in_play: the slice's number of tokens in play
 
   // Re-rescale every carried cluster to total `s` mid-slice, keeping this slice's counts on top.
   auto set_strength = [&](double s) {
@@ -1148,17 +1151,48 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
   // The log Bayes factor for the switch (flux_tight over tight): the sum over carried clusters with observations
   // in this slice of each one's log item marginal ratio. With flux_vote_cap finite, each cluster's term is
   // clipped to [-cap, cap] first (a capped vote; 0 or Inf: no cap), so a few big lineages cannot decide the slice on their own.
+  //
+  // With flux_in_play (not NA), each lineage's marginal is taken over the slice's cards in play only (in_play,
+  // set once per slice before its sweeps): tokens seen in the slice's fitted lists, plus tokens that some open
+  // carried cluster holds with carried weight >= flux_in_play (> 0 when it is 0). The Dirichlet is restricted to
+  // those tokens: its total is the rescaled carried mass on them plus beta for each, so cards the window has seen
+  // but nobody plays now (the beta x V prior mass that grows with the window) no longer weigh on the switch.
+  // The clustering itself still uses the full vocabulary. NA: the full vocabulary, as before.
+  const bool use_in_play = detect && !ISNAN(flux_in_play);
+  std::vector<char> in_play(use_in_play ? V : 0, 0);
+  double Vb_play = Vb;
+  auto set_in_play = [&](const std::vector<int>& E) {
+    std::fill(in_play.begin(), in_play.end(), 0);
+    for (int i : E) for (int v : obs[i].tok) in_play[v] = 1;
+    for (const Cluster& c : K) {
+      if (!c.open || c.sparse || c.carry_total <= 0) continue;
+      for (int v = 0; v < V; v++) {
+        const double x = c.carry_tok[v];
+        if (x > 0 && x >= flux_in_play) in_play[v] = 1;
+      }
+    }
+    int U = 0;
+    for (int v = 0; v < V; v++) U += in_play[v];
+    Vb_play = U * b;
+    return U;
+  };
   auto shock_lbf = [&]() {
     double out = 0;
     for (int k = 0; k < static_cast<int>(K.size()); k++) {
       const Cluster& c = K[k];
       if (!c.open || c.sparse || c.carry_total <= 0 || c.now_total <= 0) continue;
+      double C = c.carry_total;  // carried mass on the scored tokens
+      if (use_in_play) {
+        C = 0;
+        for (int v = 0; v < V; v++) if (in_play[v]) C += c.carry_tok[v];
+      }
+      const double VbS = use_in_play ? Vb_play : Vb;
       double d = 0;
       for (int side = 0; side < 2; side++) {
         const double st = side == 0 ? flux_tight : tight;
         const double f = st / c.carry_total + rho;
-        const double A = st + rho * c.carry_total;
-        double l = lgam(A + Vb) - lgam(A + c.now_total + Vb);
+        const double A = use_in_play ? f * C : st + rho * c.carry_total;
+        double l = lgam(A + VbS) - lgam(A + c.now_total + VbS);
         for (int v = 0; v < V; v++) {
           const double n = c.now_tok[v];
           if (n == 0) continue;
@@ -1404,9 +1438,10 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
     // Shock detection: the slice's switch starts on (weak carry), so a lineage that changed is not cut by
     // a strong prior before the evidence is weighed; each sweep then draws it from its conditional.
     bool shock = false;
-    double shock_psum = 0;
+    double shock_psum = 0, shock_lsum = 0;
     int shock_draws = 0;
     if (detect && t > 0 && !E.empty()) {
+      if (use_in_play) play_n[t] = set_in_play(E);
       shock = true;
       set_strength(flux_tight);
     }
@@ -1557,6 +1592,7 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
           // Gibbs step for the switch given the slice's assignments: only the carried clusters' item
           // marginals depend on it. Prior odds flux_detect : 1 - flux_detect.
           const double lbf = shock_lbf();
+          shock_lsum += lbf;
           const double lo = lbf + std::log(flux_detect) - std::log1p(-flux_detect);
           const double p = lo > 0 ? 1 / (1 + std::exp(-lo)) : std::exp(lo) / (1 + std::exp(lo));
           shock_psum += p;
@@ -1584,6 +1620,7 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
     if (detect) {
       flux[t] = shock ? 1 : 0;
       flux_p[t] = shock_draws > 0 ? shock_psum / shock_draws : (shock ? 1.0 : 0.0);
+      if (shock_draws > 0) flux_lbf[t] = shock_lsum / shock_draws;
     }
     for (int i : held_by_slice[t]) within[i] = predict(i);
     slice_n[t] = static_cast<int>(E.size());
@@ -1672,6 +1709,7 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
 
   return List::create(
       _["z"] = wrap(z), _["slice"] = wrap(slice), _["slice_n"] = slice_n, _["flux"] = flux_out, _["flux_p"] = flux_p_out,
+      _["flux_lbf"] = wrap(flux_lbf), _["flux_in_play"] = wrap(play_n),
       _["t0"] = t0, _["cl_slice"] = wrap(out_slice), _["cl_id"] = wrap(out_id),
       _["cl_n"] = wrap(out_n), _["cl_carried"] = wrap(out_carried), _["ahead"] = ahead,
       _["within"] = within, _["V"] = V, _["delta"] = delta,
