@@ -74,6 +74,12 @@ struct Data {
   std::vector<int> slice;             // per observation: slice index
   std::vector<double> w;              // per feature: weight
   std::vector<double> prior;          // per feature x level: s * m_f,l
+  // Optional names (as lineage_fit()'s label term): one categorical per named observation, Dirichlet
+  // smoothing lb on each of NK names, plus the cluster's own decayed name counts of earlier slices (temporal),
+  // log likelihood times lw. NK = 0: no name term.
+  std::vector<int> name;              // per observation: name 0..K-1, or -1
+  int NK = 0;
+  double lw = 0, lb = 0.5;
   double s = 1;
   double carry = 0, delta = 1;
   bool temporal = false;
@@ -110,6 +116,8 @@ struct Data {
 struct Stat {
   std::vector<long long> key;  // slice * (V * L) + feature * L + level  (level >= 1)
   std::vector<double> cnt;
+  std::vector<long long> nkey;  // names: slice * K + name, sorted
+  std::vector<double> ncnt;
   std::vector<std::pair<int, int>> slice_n;  // (slice, number of observations), sorted by slice
   std::vector<double> pre;                   // temporal: running log f after each slice (empty: not known)
   int n = 0;
@@ -141,6 +149,10 @@ Stat single(const Data& d, int i) {
     s.cnt.push_back(1);
   }
   // keys are sorted because tok is sorted and level < L
+  if (d.NK > 0 && d.name[i] >= 0) {
+    s.nkey.push_back(sl * d.NK + d.name[i]);
+    s.ncnt.push_back(1);
+  }
   s.slice_n.push_back({static_cast<int>(sl), 1});
   s.n = 1;
   return s;
@@ -161,6 +173,19 @@ Stat merge(const Stat& a, const Stat& b) {
     } else {
       s.key.push_back(a.key[i]);
       s.cnt.push_back(a.cnt[i++] + b.cnt[j++]);
+    }
+  }
+  i = j = 0;
+  while (i < a.nkey.size() || j < b.nkey.size()) {
+    if (j == b.nkey.size() || (i < a.nkey.size() && a.nkey[i] < b.nkey[j])) {
+      s.nkey.push_back(a.nkey[i]);
+      s.ncnt.push_back(a.ncnt[i++]);
+    } else if (i == a.nkey.size() || b.nkey[j] < a.nkey[i]) {
+      s.nkey.push_back(b.nkey[j]);
+      s.ncnt.push_back(b.ncnt[j++]);
+    } else {
+      s.nkey.push_back(a.nkey[i]);
+      s.ncnt.push_back(a.ncnt[i++] + b.ncnt[j++]);
     }
   }
   i = j = 0;
@@ -188,6 +213,15 @@ struct Work {
   std::vector<int> now_list;
   std::vector<char> in_now;
   std::vector<double> htot;     // V, fast terms: sum of hist over levels >= 1
+  std::vector<double> nhist, nnow;  // K: decayed name counts of earlier slices, this slice
+  std::vector<char> ntouched, nin_now;
+  std::vector<int> nlist, nnow_list;
+  void init_names(int K) {
+    nhist.assign(K, 0.0);
+    nnow.assign(K, 0.0);
+    ntouched.assign(K, 0);
+    nin_now.assign(K, 0);
+  }
   void init(int V, int L) {
     htot.assign(V, 0.0);
     hist.assign(static_cast<size_t>(V) * L, 0.0);
@@ -222,6 +256,8 @@ double logf_temporal(const Data& d, const Stat& x, const Stat* y, Work& wk, std:
   int last = -1;
   double a[8], c[8], a0[8];
   size_t i = 0, j = 0, si = 0, sj = 0, slice_idx = 0;
+  size_t ni = 0, nj = 0;
+  double NH = 0;  // decayed count of earlier named observations
   const std::vector<long long>& ka = A->key;
   const std::vector<long long>& kb = B->key;
   const size_t na = A->slice_n.size(), nb = B->slice_n.size();
@@ -245,6 +281,10 @@ double logf_temporal(const Data& d, const Stat& x, const Stat* y, Work& wk, std:
     if (last >= 0) {
       const double dec = d.decay[t - last];
       H *= dec;
+      if (d.NK > 0) {
+        NH *= dec;
+        for (int k : wk.nlist) wk.nhist[k] *= dec;
+      }
       if (fast) {
         S *= dec;
         if (S < 1e-150) {
@@ -334,6 +374,53 @@ double logf_temporal(const Data& d, const Stat& x, const Stat* y, Work& wk, std:
         }
       }
     }
+    // names of this slice, in merged key order
+    if (d.NK > 0) {
+      const long long nhi = static_cast<long long>(t + 1) * d.NK;
+      double nn = 0;
+      for (;;) {
+        const bool ta = ni < A->nkey.size() && A->nkey[ni] < nhi, tb = nj < B->nkey.size() && B->nkey[nj] < nhi;
+        if (!ta && !tb) break;
+        long long k;
+        double cn;
+        if (ta && (!tb || A->nkey[ni] < B->nkey[nj])) {
+          k = A->nkey[ni];
+          cn = A->ncnt[ni++];
+        } else if (!ta || B->nkey[nj] < A->nkey[ni]) {
+          k = B->nkey[nj];
+          cn = B->ncnt[nj++];
+        } else {
+          k = A->nkey[ni];
+          cn = A->ncnt[ni++] + B->ncnt[nj++];
+        }
+        const int nm = static_cast<int>(k % d.NK);
+        wk.nnow[nm] += cn;
+        nn += cn;
+        if (!wk.nin_now[nm]) {
+          wk.nin_now[nm] = 1;
+          wk.nnow_list.push_back(nm);
+        }
+      }
+      if (nn > 0) {
+        if (!replay) {
+          double term = 0;
+          for (int nm : wk.nnow_list) term += lgam_r(d.lb + wk.nhist[nm] + wk.nnow[nm]) - lgam_r(d.lb + wk.nhist[nm]);
+          term += lgam_r(d.NK * d.lb + NH) - lgam_r(d.NK * d.lb + NH + nn);
+          out += d.lw * term;
+        }
+        for (int nm : wk.nnow_list) {
+          wk.nhist[nm] += wk.nnow[nm];
+          wk.nnow[nm] = 0;
+          wk.nin_now[nm] = 0;
+          if (!wk.ntouched[nm]) {
+            wk.ntouched[nm] = 1;
+            wk.nlist.push_back(nm);
+          }
+        }
+        wk.nnow_list.clear();
+        NH += nn;
+      }
+    }
     // fold this slice into the history
     if (fast) {
       const double inv = 1 / S;
@@ -363,6 +450,11 @@ double logf_temporal(const Data& d, const Stat& x, const Stat* y, Work& wk, std:
     if (pre) pre->push_back(out);
     slice_idx++;
   }
+  for (int k : wk.nlist) {
+    wk.ntouched[k] = 0;
+    wk.nhist[k] = 0;
+  }
+  wk.nlist.clear();
   for (int f : wk.list) {
     wk.touched[f] = 0;
     wk.htot[f] = 0;
@@ -401,6 +493,27 @@ double logf_static(const Data& d, const Stat& s, Work& wk) {
     out += d.w[f] * (dir_cat(a, c, L) - absent_term(a, L, s.n));
   }
   wk.now_list.clear();
+  if (d.NK > 0 && !s.nkey.empty()) {
+    // names pooled over slices (keys of one name are not adjacent across slices)
+    double nn = 0;
+    for (size_t i = 0; i < s.nkey.size(); i++) {
+      const int nm = static_cast<int>(s.nkey[i] % d.NK);
+      wk.nnow[nm] += s.ncnt[i];
+      nn += s.ncnt[i];
+      if (!wk.nin_now[nm]) {
+        wk.nin_now[nm] = 1;
+        wk.nnow_list.push_back(nm);
+      }
+    }
+    double term = 0;
+    for (int nm : wk.nnow_list) {
+      term += lgam_r(d.lb + wk.nnow[nm]) - lgam_r(d.lb);
+      wk.nnow[nm] = 0;
+      wk.nin_now[nm] = 0;
+    }
+    wk.nnow_list.clear();
+    out += d.lw * (term + lgam_r(d.NK * d.lb) - lgam_r(d.NK * d.lb + nn));
+  }
   return out;
 }
 
@@ -425,7 +538,10 @@ struct Engine {
   const Data& d;
   std::vector<Work> wk;  // one per thread
   explicit Engine(const Data& d) : d(d), wk(std::max(1, d.threads)) {
-    for (auto& w : wk) w.init(d.V, d.L);
+    for (auto& w : wk) {
+      w.init(d.V, d.L);
+      w.init_names(d.NK);
+    }
   }
   // log f of one cluster; for the temporal likelihood also fills its prefix cache
   double logf(Stat& s) {
@@ -677,7 +793,8 @@ int option_threads() {
 // [[Rcpp::export]]
 List bhc_cpp(List obs_tok, List obs_lev, IntegerVector slice, NumericVector w, NumericVector prior, int L,
              List groups, double alpha, double carry, double delta, int m, double seed, bool fast = false,
-             int min_side = 1) {
+             int min_side = 1, IntegerVector name = IntegerVector(), int K = 0, double label_weight = 0,
+             double label_beta = 0.5) {
   Data d;
   d.n = obs_tok.size();
   d.V = w.size();
@@ -690,6 +807,13 @@ List bhc_cpp(List obs_tok, List obs_lev, IntegerVector slice, NumericVector w, N
   d.temporal = carry > 0;
   d.fast = fast && d.temporal;
   d.threads = option_threads();
+  if (K > 0) {
+    if (name.size() != d.n) stop("`name` must have one entry per observation");
+    d.NK = K;
+    d.name.assign(name.begin(), name.end());
+    d.lw = label_weight;
+    d.lb = label_beta;
+  }
   read_obs(d, obs_tok, obs_lev);
   d.prepare();
   // absent-feature tables up to the largest count needed

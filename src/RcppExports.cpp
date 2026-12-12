@@ -11,8 +11,8 @@ Rcpp::Rostream<false>& Rcpp::Rcerr = Rcpp::Rcpp_cerr_get();
 #endif
 
 // bhc_cpp
-List bhc_cpp(List obs_tok, List obs_lev, IntegerVector slice, NumericVector w, NumericVector prior, int L, List groups, double alpha, double carry, double delta, int m, double seed, bool fast, int min_side);
-RcppExport SEXP _lineagedp_bhc_cpp(SEXP obs_tokSEXP, SEXP obs_levSEXP, SEXP sliceSEXP, SEXP wSEXP, SEXP priorSEXP, SEXP LSEXP, SEXP groupsSEXP, SEXP alphaSEXP, SEXP carrySEXP, SEXP deltaSEXP, SEXP mSEXP, SEXP seedSEXP, SEXP fastSEXP, SEXP min_sideSEXP) {
+List bhc_cpp(List obs_tok, List obs_lev, IntegerVector slice, NumericVector w, NumericVector prior, int L, List groups, double alpha, double carry, double delta, int m, double seed, bool fast, int min_side, IntegerVector name, int K, double label_weight, double label_beta);
+RcppExport SEXP _lineagedp_bhc_cpp(SEXP obs_tokSEXP, SEXP obs_levSEXP, SEXP sliceSEXP, SEXP wSEXP, SEXP priorSEXP, SEXP LSEXP, SEXP groupsSEXP, SEXP alphaSEXP, SEXP carrySEXP, SEXP deltaSEXP, SEXP mSEXP, SEXP seedSEXP, SEXP fastSEXP, SEXP min_sideSEXP, SEXP nameSEXP, SEXP KSEXP, SEXP label_weightSEXP, SEXP label_betaSEXP) {
 BEGIN_RCPP
     Rcpp::RObject rcpp_result_gen;
     Rcpp::RNGScope rcpp_rngScope_gen;
@@ -30,7 +30,11 @@ BEGIN_RCPP
     Rcpp::traits::input_parameter< double >::type seed(seedSEXP);
     Rcpp::traits::input_parameter< bool >::type fast(fastSEXP);
     Rcpp::traits::input_parameter< int >::type min_side(min_sideSEXP);
-    rcpp_result_gen = Rcpp::wrap(bhc_cpp(obs_tok, obs_lev, slice, w, prior, L, groups, alpha, carry, delta, m, seed, fast, min_side));
+    Rcpp::traits::input_parameter< IntegerVector >::type name(nameSEXP);
+    Rcpp::traits::input_parameter< int >::type K(KSEXP);
+    Rcpp::traits::input_parameter< double >::type label_weight(label_weightSEXP);
+    Rcpp::traits::input_parameter< double >::type label_beta(label_betaSEXP);
+    rcpp_result_gen = Rcpp::wrap(bhc_cpp(obs_tok, obs_lev, slice, w, prior, L, groups, alpha, carry, delta, m, seed, fast, min_side, name, K, label_weight, label_beta));
     return rcpp_result_gen;
 END_RCPP
 }
@@ -185,7 +189,7 @@ END_RCPP
 }
 
 static const R_CallMethodDef CallEntries[] = {
-    {"_lineagedp_bhc_cpp", (DL_FUNC) &_lineagedp_bhc_cpp, 14},
+    {"_lineagedp_bhc_cpp", (DL_FUNC) &_lineagedp_bhc_cpp, 18},
     {"_lineagedp_bhc_predict_cpp", (DL_FUNC) &_lineagedp_bhc_predict_cpp, 7},
     {"_lineagedp_consensus_dist_cpp", (DL_FUNC) &_lineagedp_consensus_dist_cpp, 1},
     {"_lineagedp_dp_ncrp_cpp", (DL_FUNC) &_lineagedp_dp_ncrp_cpp, 30},

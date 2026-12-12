@@ -43,6 +43,14 @@
 #' time per thread. On 4,000 MTGO lists (randomized BHC, `exact_max = 1500`) the run went from 932 s to 185 s
 #' on 4 threads, and to 53 s with `lineagedp.bhc_fast`, with the same tree.
 #'
+#' @section Names:
+#' With `label`, an external name (such as a Goldfish deck name) enters the cluster likelihood as
+#' [lineage_fit()]'s label term does: each named observation's name is a categorical draw with a flat
+#' Dirichlet(`label_beta`) prior over the names kept, its log marginal multiplied by `label_weight`. Names held by
+#' fewer than `min_label` observations count as no name. With `carry > 0` a slice's name prior also holds the
+#' cluster's own name counts of earlier slices, halved every `half_life` days (as the DP carries a lineage's
+#' name counts). Unnamed observations add nothing to this term. `label = NULL` gives the cards-only likelihood.
+#'
 #' @param data Data frame with columns `obs`, `item`, `count` and optionally `part`.
 #' @param date Dates, named by observation (or in the order of `unique(data$obs)`). Needed with `carry > 0`.
 #' @param fit Optional [lineage_fit()] or data frame with `obs` and `lineage`: cluster inside each lineage,
@@ -58,6 +66,9 @@
 #' @param exact_max Largest group clustered exactly.
 #' @param holdout Optional logical vector by observation: left out of the tree, then placed and scored.
 #' @param seed Seed for randomized BHC.
+#' @param label Optional name of each observation, laid out like `date` (see the section on names).
+#' @param label_weight,label_beta,min_label Weight and Dirichlet smoothing of the name term, and the fewest
+#'   observations a name needs to count (defaults as in the DP fits: 1, 0.5, 5).
 #' @return An object of class `lineage_bhc`: `obs` (`obs`, `lineage`, `node`, `depth`, `path`, `cluster`,
 #'   `held_out`), `nodes` (`node`, `parent`, `group`, `depth`, `path`, `n`, `children`, `logr`, `strength`),
 #'   `heldout` (`obs`, `node`, `score`, the log predictive under the cluster it is placed in, per
@@ -66,7 +77,7 @@
 lineage_bhc <- function(data, date = NULL, fit = NULL, item_weights = NULL, part_weights = NULL,
                         alpha = 1, base = 2, beta = 0.5, levels = 5, carry = 0, half_life = 7,
                         slice_days = 7, rho = 0.5, min_size = 5, exact_max = 1500, holdout = NULL,
-                        seed = 1) {
+                        seed = 1, label = NULL, label_weight = 1, label_beta = 0.5, min_label = 5) {
   stopifnot(is.data.frame(data), all(c("obs", "item", "count") %in% names(data)))
   for (arg in c("alpha", "base", "beta", "half_life", "slice_days")) {
     v <- get(arg)
@@ -105,6 +116,17 @@ lineage_bhc <- function(data, date = NULL, fit = NULL, item_weights = NULL, part
   tok <- lapply(by_obs, function(r) agg$f[r])
   lev <- lapply(by_obs, function(r) agg$lev[r])
   V <- length(feats)
+  name_id <- integer(0); K <- 0L
+  if (!is.null(label)) {
+    lab <- as.character(per_obs(label, ids, "label"))
+    lab[is.na(lab) | lab == ""] <- NA
+    tab <- table(lab)
+    keep_names <- sort(names(tab)[tab >= min_label])
+    K <- length(keep_names)
+    name_id <- match(lab, keep_names) - 1L
+    name_id[is.na(name_id)] <- -1L
+    if (K == 0) name_id <- integer(0)
+  }
   delta <- if (carry > 0) 0.5^(slice_days / half_life) else 1
 
   prior_for <- function(members) {
@@ -132,7 +154,8 @@ lineage_bhc <- function(data, date = NULL, fit = NULL, item_weights = NULL, part
     pr <- prior_for(fitted)
     res <- bhc_cpp(tok, lev, slice, as.numeric(fw), pr, as.integer(levels), list(fitted - 1L), alpha, carry,
                    delta, if (length(fitted) > exact_max) as.integer(exact_max) else 0L, seed,
-                   isTRUE(getOption("lineagedp.bhc_fast", FALSE)), as.integer(max(1, min_size)))[[1]]
+                   isTRUE(getOption("lineagedp.bhc_fast", FALSE)), as.integer(max(1, min_size)),
+                   as.integer(name_id), as.integer(K), as.numeric(label_weight), as.numeric(label_beta))[[1]]
     tr <- bhc_shape(res, fitted, rho = rho, min_size = min_size, prefix = if (is.null(fit)) NULL else as.character(g))
     obs_node[fitted] <- tr$obs_path
     obs_cluster[fitted] <- tr$obs_cluster
@@ -152,7 +175,8 @@ lineage_bhc <- function(data, date = NULL, fit = NULL, item_weights = NULL, part
                      path = obs_node, cluster = obs_cluster, held_out = is_held, stringsAsFactors = FALSE),
     nodes = nodes, heldout = heldout,
     params = list(alpha = alpha, base = base, beta = beta, levels = levels, carry = carry, half_life = half_life,
-                  slice_days = slice_days, rho = rho, min_size = min_size, exact_max = exact_max, seed = seed,
+                  slice_days = slice_days, rho = rho, names = K, label_weight = if (K > 0) label_weight else 0,
+                  label_beta = label_beta, min_size = min_size, exact_max = exact_max, seed = seed,
                   within_lineage = !is.null(fit))),
     class = "lineage_bhc")
 }
