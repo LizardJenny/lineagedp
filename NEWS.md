@@ -1,5 +1,11 @@
 # lineagedp (development version)
 
+* `lineage_fit(flux_run = )`, a sticky shock switch: the slices' flux switches form a two-state Markov chain
+  (long-run share `flux_detect`, mean run length `flux_run` slices), so short slices pool evidence with their
+  neighbours. The fit uses the chain's forward prediction as each slice's prior; a backward pass after the fit
+  gives `slices$flux_p_smooth`. `flux_prior` enters as a likelihood ratio against `flux_detect`. Off by default,
+  and fits without it are bit for bit as before.
+
 * `lineage_variants(carry_items = "asked")`, the same option for the temporal variants pass. Without it, a
   change in the item set cuts a lineage into one variant per era: on the CES cross-sections both big
   lineages split into a 2006-13 and a 2014-25 variant at the 2014 change of questions.

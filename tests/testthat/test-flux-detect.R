@@ -39,3 +39,33 @@ test_that("flux_prior and flux_temper: defaults change nothing, a flat per-slice
   expect_error(f(flux_prior = setNames(1, starts[2])), "flux_prior")
   expect_error(lineage_fit(sim$data, sim$info$date, flux_prior = setNames(0.5, starts[2])), "flux_detect")
 })
+
+test_that("flux_run: a sticky switch on daily slices, smoothed by a backward pass", {
+  sim <- simulate_lineages(weeks = 12, flux_week = 6, flux_items = 6, seed = 1)
+  f <- function(...) lineage_fit(sim$data, sim$info$date, sim$info$label, part_weights = sim$part_weights, slice_days = 1,
+                                 carry = 500, flux_carry = 125, flux_detect = 0.05, seed = 1, ...)
+  a <- f()
+  expect_null(a$slices$flux_p_smooth)
+  s <- f(flux_run = 5)$slices
+  expect_true(all(s$flux_p_smooth[-1] >= 0 & s$flux_p_smooth[-1] <= 1))
+  expect_true(is.na(s$flux_p_smooth[1]))
+  # Smoothed runs are no more broken up than the independent switches' days.
+  runs <- function(x) sum(rle(x)$values)
+  expect_lte(runs(s$flux_p_smooth[-1] >= 0.5), max(1, runs(a$slices$flux_p[-1] >= 0.5)))
+  expect_error(f(flux_run = 1), "flux_run")
+  expect_error(lineage_fit(sim$data, sim$info$date, flux_run = 5), "flux_detect")
+})
+
+test_that("flux_smooth matches brute-force enumeration", {
+  ev <- c(NA, 1.2, -0.5, NA, 2, -3); lo <- c(0, 0.3, 0, 0, -0.2, 0); pi <- 0.1; run <- 3
+  stay <- 1 - 1 / run; on <- pi / (1 - pi) / run
+  paths <- as.matrix(expand.grid(rep(list(0:1), 5)))
+  e <- ifelse(is.na(ev), 0, ev) + lo
+  w <- apply(paths, 1, function(p) {
+    pr <- c(1 - pi, pi)[p[1] + 1]
+    for (j in 2:5) pr <- pr * (if (p[j - 1] == 1) c(1 - stay, stay) else c(1 - on, on))[p[j] + 1]
+    pr * exp(sum(p * e[2:6]))
+  })
+  brute <- colSums(paths * w) / sum(w)
+  expect_equal(lineagedp:::flux_smooth(ev, lo, pi, run)[-1], unname(brute))
+})
