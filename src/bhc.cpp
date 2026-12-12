@@ -570,7 +570,7 @@ void recompute(Engine& e, std::vector<Node>& nodes, std::vector<Stat>& stats, in
 }
 
 int bhc_random(Engine& e, Engine& es, const std::vector<int>& ids, std::vector<Node>& nodes,
-               std::vector<Stat>& stats, double log_alpha, int m, Mulberry& rng, int depth) {
+               std::vector<Stat>& stats, double log_alpha, int m, int min_side, Mulberry& rng, int depth) {
   if (static_cast<int>(ids.size()) <= m || depth > 60) return bhc_exact(e, ids, nodes, stats, log_alpha, false);
   // draw m at random
   std::vector<int> pool(ids);
@@ -583,12 +583,45 @@ int bhc_random(Engine& e, Engine& es, const std::vector<int>& ids, std::vector<N
   std::vector<Node> tn(nodes.begin(), nodes.begin() + e.d.n);
   std::vector<Stat> ts(stats.begin(), stats.begin() + e.d.n);
   const int r = bhc_exact(e, sub, tn, ts, log_alpha, true);
-  const int L = tn[r].left, R = tn[r].right;
-  // side membership by static predictive: log f(S + x) - log f(S)
+  // Outlier rule: the sample's top split often cuts off one or a few outlying observations. Splitting on
+  // that would peel them off one level at a time, so descend into the bigger side until both sides hold
+  // at least min_side sampled observations. With no such split anywhere in the sample tree (it only peels
+  // off outliers), the set is clustered exactly, as when every observation goes to one side.
+  int top = r;
+  while (tn[top].left >= 0) {
+    const int a = tn[top].left, b = tn[top].right;
+    if (tn[a].n >= min_side && tn[b].n >= min_side) break;
+    top = tn[a].n >= tn[b].n ? a : b;
+  }
+  if (tn[top].left < 0) return bhc_exact(e, ids, nodes, stats, log_alpha, false);
+  const int L = tn[top].left, R = tn[top].right;
+  // The sampled observations keep the side the sample's tree put them on (Heller and Ghahramani's
+  // filtering step only places the others). Scoring them like the rest would count each one twice on its
+  // own side: it is already in that side's statistics.
+  std::vector<char> side(e.d.n, 0);  // per leaf: 1 left, 2 right, 0 not sampled
+  for (int top : {L, R}) {
+    std::vector<int> st{top};
+    while (!st.empty()) {
+      const int x = st.back();
+      st.pop_back();
+      if (tn[x].left < 0) {
+        side[x] = top == L ? 1 : 2;
+      } else {
+        st.push_back(tn[x].left);
+        st.push_back(tn[x].right);
+      }
+    }
+  }
+  // Every other observation goes to the side whose cluster predicts it better (static predictive:
+  // log f(S + x) - log f(S)).
   const double fL = es.logf_c(ts[L], es.wk[0]), fR = es.logf_c(ts[R], es.wk[0]);
   std::vector<char> go_left(ids.size());
   parallel_for(static_cast<int>(ids.size()), es.d.threads, es.wk, [&](int q, Work& w) {
     const int x = ids[q];
+    if (side[x]) {
+      go_left[q] = side[x] == 1;
+      return;
+    }
     const double pl = es.logf_pair(ts[L], stats[x], w) - fL;
     const double pr = es.logf_pair(ts[R], stats[x], w) - fR;
     go_left[q] = pl >= pr;
@@ -599,8 +632,8 @@ int bhc_random(Engine& e, Engine& es, const std::vector<int>& ids, std::vector<N
   std::vector<Node>().swap(tn);
   std::vector<Stat>().swap(ts);
   if (left.empty() || right.empty()) return bhc_exact(e, ids, nodes, stats, log_alpha, false);
-  const int a = bhc_random(e, es, left, nodes, stats, log_alpha, m, rng, depth + 1);
-  const int b = bhc_random(e, es, right, nodes, stats, log_alpha, m, rng, depth + 1);
+  const int a = bhc_random(e, es, left, nodes, stats, log_alpha, m, min_side, rng, depth + 1);
+  const int b = bhc_random(e, es, right, nodes, stats, log_alpha, m, min_side, rng, depth + 1);
   Node k;
   k.left = a;
   k.right = b;
@@ -643,7 +676,8 @@ int option_threads() {
 // fast: use the rearranged temporal terms (equal in exact arithmetic, see the top of this file).
 // [[Rcpp::export]]
 List bhc_cpp(List obs_tok, List obs_lev, IntegerVector slice, NumericVector w, NumericVector prior, int L,
-             List groups, double alpha, double carry, double delta, int m, double seed, bool fast = false) {
+             List groups, double alpha, double carry, double delta, int m, double seed, bool fast = false,
+             int min_side = 1) {
   Data d;
   d.n = obs_tok.size();
   d.V = w.size();
@@ -703,7 +737,7 @@ List bhc_cpp(List obs_tok, List obs_lev, IntegerVector slice, NumericVector w, N
     }
     int root;
     if (m > 0 && static_cast<int>(ids.size()) > m) {
-      root = bhc_random(e, es, ids, nodes, stats, log_alpha, m, rng, 0);
+      root = bhc_random(e, es, ids, nodes, stats, log_alpha, m, min_side, rng, 0);
       recompute(e, nodes, stats, root, log_alpha);
     } else {
       root = bhc_exact(e, ids, nodes, stats, log_alpha, false);

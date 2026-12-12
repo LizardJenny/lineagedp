@@ -132,7 +132,7 @@ lineage_bhc <- function(data, date = NULL, fit = NULL, item_weights = NULL, part
     pr <- prior_for(fitted)
     res <- bhc_cpp(tok, lev, slice, as.numeric(fw), pr, as.integer(levels), list(fitted - 1L), alpha, carry,
                    delta, if (length(fitted) > exact_max) as.integer(exact_max) else 0L, seed,
-                   isTRUE(getOption("lineagedp.bhc_fast", FALSE)))[[1]]
+                   isTRUE(getOption("lineagedp.bhc_fast", FALSE)), as.integer(max(1, min_size)))[[1]]
     tr <- bhc_shape(res, fitted, rho = rho, min_size = min_size, prefix = if (is.null(fit)) NULL else as.character(g))
     obs_node[fitted] <- tr$obs_path
     obs_cluster[fitted] <- tr$obs_cluster
