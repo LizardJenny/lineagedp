@@ -141,6 +141,13 @@
 #' @param flux_vote_cap With `flux_detect`: each carried lineage's log Bayes factor for the switch is clipped
 #'   to plus or minus this before they are summed (a capped vote), so the evidence counts lineages that
 #'   shifted rather than lists. `Inf` (the default) is the plain sum.
+#' @param flux_prior With `flux_detect`: optional per-slice prior probabilities of a flux slice, a named numeric
+#'   vector whose names are slice start dates (`"YYYY-MM-DD"`, as in the result's `slices$from`) and whose values
+#'   are in (0, 1). Slices not named keep the flat prior `flux_detect`. Meant for a prior computed outside the
+#'   fit (for example from week-to-week change in the lists), so the fit still uses no dates of events.
+#' @param flux_temper With `flux_detect`: a positive weight on the switch's evidence (its log Bayes factor is
+#'   multiplied by this before the prior log-odds are added). 1 (the default) is the exact conditional; below 1
+#'   gives the prior more say.
 #' @param half_life Half-life, in days, of a cluster's carried mass.
 #' @param slice_days Length of a slice in days.
 #' @param origin Optional date that starts a slice: a `Date` or `"YYYY-MM-DD"`. Slices are lined up so
@@ -240,6 +247,8 @@ lineage_fit <- function(data,
                         flux_days = 21,
                         flux_detect = 0,
                         flux_vote_cap = Inf,
+                        flux_prior = NULL,
+                        flux_temper = 1,
                         half_life = 7,
                         slice_days = 7,
                         origin = NULL,
@@ -283,6 +292,8 @@ lineage_fit <- function(data,
                flux_days = flux_days,
                flux_detect = flux_detect,
                flux_vote_cap = flux_vote_cap,
+               flux_prior = flux_prior,
+               flux_temper = flux_temper,
                half_life = half_life,
                slice_days = slice_days,
                origin = origin,
@@ -331,6 +342,8 @@ fit_temporal <- function(data,
                          flux_days = 21,
                          flux_detect = 0,
                          flux_vote_cap = Inf,
+                         flux_prior = NULL,
+                         flux_temper = 1,
                          half_life = 7,
                          slice_days = 7,
                          origin = NULL,
@@ -400,6 +413,19 @@ fit_temporal <- function(data,
   }
   if (!(is.numeric(flux_vote_cap) && length(flux_vote_cap) == 1 && !is.na(flux_vote_cap) && flux_vote_cap > 0)) {
     stop("`flux_vote_cap` must be one positive number (Inf: no cap)", call. = FALSE)
+  }
+  if (!(is.numeric(flux_temper) && length(flux_temper) == 1 && is.finite(flux_temper) && flux_temper > 0)) {
+    stop("`flux_temper` must be one positive number", call. = FALSE)
+  }
+  if (!is.null(flux_prior)) {
+    if (!(flux_detect > 0)) stop("`flux_prior` needs `flux_detect` above 0", call. = FALSE)
+    if (!(is.numeric(flux_prior) && !is.null(names(flux_prior)) && all(is.finite(flux_prior)) &&
+          all(flux_prior > 0 & flux_prior < 1))) {
+      stop("`flux_prior` must be a named vector of probabilities in (0, 1), named by slice start date", call. = FALSE)
+    }
+    if (anyNA(tryCatch(as.Date(names(flux_prior)), error = function(e) NA))) {
+      stop("`flux_prior` names must be \"YYYY-MM-DD\" slice start dates", call. = FALSE)
+    }
   }
   if (flux_detect > 0 && length(flux_dates) > 0) {
     stop("Give `flux_dates` or `flux_detect`, not both", call. = FALSE)
@@ -519,6 +545,17 @@ fit_temporal <- function(data,
     origin <- as.Date(origin_day, origin = "1970-01-01")
     t0 <- origin_day + floor((t0 - origin_day) / slice_days) * slice_days
   }
+  flux_logodds <- numeric(0)
+  if (!is.null(flux_prior)) {
+    n_sl <- floor((max(as.numeric(dates)) - t0) / slice_days) + 1
+    starts <- as.character(as.Date(t0 + (seq_len(n_sl) - 1) * slice_days, origin = "1970-01-01"))
+    keys <- as.character(as.Date(names(flux_prior)))
+    bad <- setdiff(keys, starts)
+    if (length(bad)) stop("`flux_prior` names a date that starts no slice: ", bad[1], call. = FALSE)
+    p_sl <- rep(flux_detect, n_sl)
+    p_sl[match(keys, starts)] <- as.numeric(flux_prior)
+    flux_logodds <- stats::qlogis(p_sl)
+  }
 
   # ---- One value per row ---------------------------------------------------------------------------
   part <- row_parts(data)
@@ -610,7 +647,9 @@ fit_temporal <- function(data,
     acc_day = acc$day,
     rho = rho,
     flux_detect = flux_detect,
-    flux_vote_cap = flux_vote_cap
+    flux_vote_cap = flux_vote_cap,
+    flux_logodds = flux_logodds,
+    flux_temper = flux_temper
   )
 
   # ---- Tidy the output -----------------------------------------------------------------------------
@@ -660,7 +699,10 @@ fit_temporal <- function(data,
     n = out$slice_n,
     flux = out$flux
   )
-  if (flux_detect > 0) slice_table$flux_p <- out$flux_p
+  if (flux_detect > 0) {
+    slice_table$flux_p <- out$flux_p
+    slice_table$flux_lbf <- out$flux_lbf
+  }
   cluster_table <- data.frame(
     slice = out$cl_slice + 1L,
     lineage = cluster_id,
@@ -702,6 +744,8 @@ fit_temporal <- function(data,
     flux_days = flux_days,
     flux_detect = flux_detect,
     flux_vote_cap = flux_vote_cap,
+    flux_prior = flux_prior,
+    flux_temper = flux_temper,
     half_life = half_life,
     slice_days = slice_days,
     origin = origin,

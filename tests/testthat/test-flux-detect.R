@@ -33,3 +33,23 @@ test_that("flux_vote_cap = Inf is the plain sum, and a cap changes only the swit
   expect_true(any(cfit$slices$flux[fw + 0:2]))
   expect_error(f(flux_vote_cap = 0), "flux_vote_cap")
 })
+
+test_that("flux_prior and flux_temper: defaults change nothing, a flat per-slice prior matches the flat prior", {
+  sim <- simulate_lineages(weeks = 26, flux_week = 13, flux_items = 6, seed = 1)
+  f <- function(...) lineage_fit(sim$data, sim$info$date, sim$info$label, part_weights = sim$part_weights,
+                                 carry = 500, flux_carry = 125, flux_detect = 0.02, seed = 1, ...)
+  a <- f(); b <- f(flux_temper = 1, flux_prior = NULL)
+  expect_identical(a$obs, b$obs)
+  expect_identical(a$slices, b$slices)
+  expect_true(all(is.finite(a$slices$flux_lbf[-1])))
+  starts <- as.character(a$slices$from)
+  flat <- f(flux_prior = setNames(rep(0.02, length(starts)), starts))
+  expect_identical(a$slices$flux, flat$slices$flux)
+  # A prior near 1 on every slice and a tiny temper turn the switch on nearly everywhere.
+  hi <- f(flux_prior = setNames(rep(0.99, length(starts)), starts), flux_temper = 1e-6)
+  expect_gte(mean(hi$slices$flux[-1]), 0.8)
+  expect_error(f(flux_temper = 0), "flux_temper")
+  expect_error(f(flux_prior = c("2001-01-01" = 0.5)), "starts no slice")
+  expect_error(f(flux_prior = setNames(1, starts[2])), "flux_prior")
+  expect_error(lineage_fit(sim$data, sim$info$date, flux_prior = setNames(0.5, starts[2])), "flux_detect")
+})
