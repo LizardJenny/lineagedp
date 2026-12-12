@@ -196,7 +196,8 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
                      int group_start = 1,
                      IntegerVector lab_ptr = IntegerVector(), IntegerVector lab_idx = IntegerVector(),
                      NumericVector acc_p = NumericVector(), double acc_c = 0,
-                     double acc_half = 0, double acc_day = NA_REAL, double rho = 0) {
+                     double acc_half = 0, double acc_day = NA_REAL, double rho = 0,
+                     int carry_asked = 0) {
   // ---- Tokenise ------------------------------------------------------------------------------------
   int V = 0;
   std::vector<Obs> obs = tokenise(row_obs, row_key, row_x, n, V);
@@ -1328,6 +1329,11 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
   std::vector<double> group_count(V, 0.0);  // scratch: summed token counts of a label group
   std::vector<int> group_tok;               // scratch: tokens with group_count != 0
 
+  // carry_asked: this slice's pooled item mix, and the items seen in the fitted observations of earlier slices.
+  std::vector<double> slice_mix(carry_asked ? V : 0, 0.0);
+  std::vector<char> seen_tok(carry_asked ? V : 0, 0);
+  double mix_all = 0, mix_new = 0;
+
   for (int t = 0; t < T; t++) {
     if (t % 8 == 0) checkUserInterrupt();
     const std::vector<int>& E = by_slice[t];
@@ -1341,9 +1347,50 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
     // Rescale each open cluster's carried mix to total `strength`, so the prior is equally firm however
     // much mass the cluster has carried. In a flux slice it is weaker, to let lineages change faster.
     const double strength = flux[t] ? flux_tight : tight;
+    // carry_asked: the carried mix is rescaled over the items asked this slice (those in its fitted
+    // observations), and items asked for the first time get every lineage the same prior, this slice's
+    // pooled mix of them, with the weight they have in that mix. New items then favour no lineage, old
+    // or new, and items no longer asked hold no prior weight. (rho is 0 whenever carry_asked is set.)
+    if (carry_asked) {
+      std::fill(slice_mix.begin(), slice_mix.end(), 0.0);
+      for (int i : E) {
+        const Obs& o = obs[i];
+        for (size_t j = 0; j < o.tok.size(); j++) slice_mix[o.tok[j]] += o.val[j];
+      }
+      mix_all = 0;
+      mix_new = 0;
+      for (int v = 0; v < V; v++) {
+        mix_all += slice_mix[v];
+        if (!seen_tok[v]) mix_new += slice_mix[v];
+      }
+    }
     for (int k = 0; k < static_cast<int>(K.size()); k++) {
       Cluster& c = K[k];
       if (!c.open) continue;
+      if (carry_asked && c.carry_total > 0 && mix_all > 0) {
+        double cp = 0;
+        for (int v = 0; v < V; v++) {
+          if (slice_mix[v] > 0 && seen_tok[v]) cp += c.carry_tok[v];
+        }
+        const double w_new = cp > 0 ? mix_new / mix_all : 1.0;
+        for (int v = 0; v < V; v++) {
+          double x = 0;
+          if (slice_mix[v] > 0) {
+            if (cp > 0 && seen_tok[v]) {
+              x = strength * (1 - w_new) * c.carry_tok[v] / cp;
+            } else if (!seen_tok[v] || cp == 0) {
+              x = strength * slice_mix[v] / mix_all;
+            }
+          }
+          if (x != c.tot[v]) {
+            c.tot[v] = x;
+            c.lgt[v] = lgt_table.get(x + b);
+            sync(k, v);
+          }
+        }
+        c.lik_total = strength;
+        continue;
+      }
       const double f = c.carry_total > 0 ? strength / c.carry_total : 0;
       for (int v = 0; v < V; v++) {
         const double x = (f + rho) * c.carry_tok[v];
@@ -1569,6 +1616,12 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
           sp_from.push_back(K[z[i]].split_from);
           sp_into.push_back(z[i]);
         }
+      }
+    }
+
+    if (carry_asked) {
+      for (int v = 0; v < V; v++) {
+        if (slice_mix[v] > 0) seen_tok[v] = 1;
       }
     }
 

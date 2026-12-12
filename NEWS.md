@@ -1,5 +1,13 @@
 # lineagedp (development version)
 
+* `lineage_fit(carry_items = "asked")` for data whose item set changes over time, such as surveys that add
+  and drop questions. Each slice's carried mix is rescaled over the items present in that slice, and an
+  item seen for the first time gets the same prior in every lineage (its share of the slice's pooled mix).
+  With the default (`"all"`, fits unchanged bit for bit), a new item has no carried weight in any lineage,
+  so it counts as evidence for a new lineage: on the CES cross-sections 2006-2025 the left lineage was
+  replaced by a new one in 2019-21, when the question set changed, though its answers had not. With
+  `"asked"` the left and right lineages run unbroken through 2025 in every seed.
+
 * `lineage_tune(model = "variants")` and `model = "tree"` (with one lineage fit): the `"stability"` score
   leaves out pairs of seeds where neither fit splits anything, as the per-seed values in `by_seed` already
   did. Before, one such pair made the whole score `NA`, so with three or more seeds a configuration that
