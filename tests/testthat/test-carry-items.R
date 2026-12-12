@@ -40,3 +40,20 @@ test_that("carry_items = 'asked' is deterministic and checks its arguments", {
   expect_error(lineage_fit(s$data, d, carry_items = "some"))
   expect_error(lineagedp:::fit_temporal(s$data, d, carry = 0, rho = 1, carry_items = "asked"), "rho = 0")
 })
+
+test_that("lineage_variants(carry_items = 'asked') does not cut a lineage into eras at a change of item set", {
+  s <- survey(n = 200, slices = 8)
+  d <- stats::setNames(s$info$date, s$info$obs)
+  f <- lineage_fit(s$data, d, carry = 500, alpha = 1, half_life = 28, seed = 1, carry_items = "asked")
+  late <- stats::setNames(s$info$date >= as.Date("2020-01-29"), s$info$obs)
+  # a variant is an era variant if all its observations fall on one side of the change
+  era_variants <- function(v) {
+    big <- v$obs[v$obs$lineage %in% v$variants$lineage[v$variants$n >= 100], ]
+    sides <- tapply(late[big$obs], paste(big$lineage, big$variant), mean)
+    sum(sides %in% c(0, 1) & table(paste(big$lineage, big$variant))[names(sides)] >= 100)
+  }
+  all <- lineage_variants(f, s$data, half_life = 28, min_n = 40, min_size = 20, seed = 1)
+  asked <- lineage_variants(f, s$data, half_life = 28, min_n = 40, min_size = 20, seed = 1, carry_items = "asked")
+  expect_gt(era_variants(all), 0)
+  expect_equal(era_variants(asked), 0)
+})

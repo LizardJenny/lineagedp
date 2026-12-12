@@ -28,7 +28,8 @@ lineage_variants(
   sweeps = 30,
   min_size = 5,
   seed = 1,
-  cores = 1
+  cores = 1,
+  carry_items = c("all", "asked")
 )
 }
 \arguments{
@@ -77,6 +78,11 @@ uses one stream across lineages, biggest first.}
 
 \item{cores}{Temporal only: lineages fitted at once, in forked processes (Unix only; elsewhere one at a
 time). Each lineage is fitted alone with the same seed, so the answer does not depend on \code{cores}.}
+
+\item{carry_items}{Temporal only: which items each variant's carried mix covers, as for \code{\link[=lineage_fit]{lineage_fit()}}.
+\code{"asked"} rescales it over the items present in each slice and gives items seen for the first time
+the same prior in every variant, so a change in the item set (a survey's new questions) does not cut
+a lineage into variants by era. Ignored by the pooled pass.}
 }
 \value{
 An object of class \code{lineage_variants}, a list with:
