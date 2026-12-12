@@ -33,6 +33,16 @@
 #' split extended to the rest by predictive likelihood, and both sides handled the same way. BHC's quantities
 #' are then computed exactly on the resulting tree.
 #'
+#' @section Speed:
+#' Candidate merges are scored on `options(lineagedp.threads = k)` threads (default 1); the tree is the same
+#' for any `k`, bit for bit. With the temporal likelihood each cluster caches its running log f per slice,
+#' so a pair only recomputes the slices from the later cluster's first slice on (also bit for bit).
+#' `options(lineagedp.bhc_fast = TRUE)` also rearranges the temporal likelihood's terms (terms that cancel
+#' are dropped and lgamma differences of small counts are taken as log rising products). This is equal in
+#' exact arithmetic and changes log r only by rounding (about 1e-10 on MTGO Standard), at about 4x less
+#' time per thread. On 4,000 MTGO lists (randomized BHC, `exact_max = 1500`) the run went from 932 s to 185 s
+#' on 4 threads, and to 53 s with `lineagedp.bhc_fast`, with the same tree.
+#'
 #' @param data Data frame with columns `obs`, `item`, `count` and optionally `part`.
 #' @param date Dates, named by observation (or in the order of `unique(data$obs)`). Needed with `carry > 0`.
 #' @param fit Optional [lineage_fit()] or data frame with `obs` and `lineage`: cluster inside each lineage,
@@ -121,7 +131,8 @@ lineage_bhc <- function(data, date = NULL, fit = NULL, item_weights = NULL, part
     if (length(fitted) == 0) next
     pr <- prior_for(fitted)
     res <- bhc_cpp(tok, lev, slice, as.numeric(fw), pr, as.integer(levels), list(fitted - 1L), alpha, carry,
-                   delta, if (length(fitted) > exact_max) as.integer(exact_max) else 0L, seed)[[1]]
+                   delta, if (length(fitted) > exact_max) as.integer(exact_max) else 0L, seed,
+                   isTRUE(getOption("lineagedp.bhc_fast", FALSE)))[[1]]
     tr <- bhc_shape(res, fitted, rho = rho, min_size = min_size, prefix = if (is.null(fit)) NULL else as.character(g))
     obs_node[fitted] <- tr$obs_path
     obs_cluster[fitted] <- tr$obs_cluster

@@ -1,5 +1,43 @@
 # lineagedp (development version)
 
+* `lineage_bhc()` is faster with the same tree. Candidate merges are scored on `options(lineagedp.threads)`
+  threads, pairs are scored without building their merged statistics, and the temporal likelihood reuses
+  each cluster's cached running sum for the slices before the other cluster starts. All of this is bit for
+  bit the same as before. `options(lineagedp.bhc_fast = TRUE)` also rearranges the temporal terms (equal in
+  exact arithmetic, log r differs by about 1e-10). Temporal BHC on 4,000 MTGO Standard lists went from
+  932 s to 185 s on 4 threads, and to 53 s with `lineagedp.bhc_fast`, with an identical tree.
+
+* `tree_consensus()` clusters distinct path patterns (observations with the same node in every run) rather
+  than observations, weighting each by its count, and builds the distances in C++ without a full matrix. On
+  a 12,000-observation lineage with 20 runs, peak memory fell from 6.0 GB to 0.9-1.6 GB and time from
+  190-256 s to 10-15 s. Ties in the average-linkage clustering (common, as co-associations are multiples
+  of 1 / runs) are now broken in a fixed order, so the result no longer depends on the order of the
+  observations or of the runs. Before, shuffling the observations of the first tree could change the
+  consensus (ARI down to 0.28 with 2 runs, 0.66 with 20 on random tree sets); results can differ from
+  earlier versions where those ties decided a split.
+* Removed options that tests showed to be dead ends:
+  - `lineage_fit()` loses `anneal` and `anneal_temp`. Annealing added nothing to guarded split-merge in the
+    paper's simulation (lineage ARI 0.992 with or without it).
+  - `lineage_ncrp()` loses `anneal`, `anneal_temp` and `split_far`. Neither raised the clade score on
+    SARS-CoV-2 over 3 seeds. Fits at the old defaults are unchanged bit for bit.
+  - `tree_consensus()` loses `gate` and the arguments only the gate used (`data`, `signature`, `hi`, `lo`,
+    `item_weights`, `part_weights`). It is now always the plain consensus, which on MTGO scored the same as
+    the gated one and was more stable. `tree_consensus(trees, data)` must become `tree_consensus(trees)`.
+* `options(lineagedp.threads = k)` builds the split-merge nearest-neighbour table on `k` threads (default 1).
+  Each observation's neighbours are computed as with one thread, so fits are identical for any `k`. A
+  12,000-observation one-slice fit with split-merge went from 22.9 s to 15.7 s with 4 threads.
+* `lineage_ncrp()` refuses an `NA` in `holdout`, as `lineage_fit()` does. Before, the sampler held the
+  observation out but `heldout` listed it with `obs` `NA`.
+* `parse_paths()` expands an alias whose expansion starts with the alias itself (`X` to `X.9`) once, rather
+  than on each of its 20 passes.
+* Faster sampler, with the same lineages for a fixed seed (checked bit for bit against the previous
+  version). The split-merge nearest-neighbour table keeps only each observation's 10 best matches while it
+  scans instead of sorting every pair, and reads the slice's observations from one packed array: 3.3x faster,
+  and it was the largest cost of a one-slice (static) fit with split-merge. The first sweep of a slice,
+  which starts from one cluster per unlabelled observation, reuses `lgam` values whose argument repeats:
+  about 1.6x faster. Clusters opened in a slice switch from a hash map to arrays once they hold a quarter of
+  the vocabulary. One-slice fits with split-merge on SARS-like data (69 items per observation): 4,000
+  observations in 3.5 s instead of 7.2 s, 12,000 in 21.8 s instead of 47.2 s.
 * `lineage_tune(model = "tree")` and `model = "variants"` take a list of lineage fits in `fit`, one per seed.
   Seed `k` splits fit `k`, and `"stability"` then compares whole paths across the fits, so it counts the
   noise from refitting the lineages as well as the tree's own. With a single fit, stability only compares

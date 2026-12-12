@@ -9,7 +9,7 @@
 // plain recurrent CRP. At rho = 0 every sum below is exactly what it was before rho was ported. `base_strength` is off for lineage_fit()
 // and on for lineage_variants() (the JavaScript's rcrpBuilds), which runs this same sampler inside each lineage.
 // Split-merge moves are on for lineage_variants() and an option of lineage_fit() (off by default), with the
-// split guard and annealing of the JavaScript's guarded split-merge sampler.
+// split guard of the JavaScript's guarded split-merge sampler.
 //
 // Vocabulary used below:
 //   observation  one dated set of counted items (a decklist, a bill, a malware sample)
@@ -47,14 +47,11 @@
 // observation's signature items are given by (sig_obs, sig_item), distinct per observation (in a card game,
 // the non-land main-deck cards). A split that fails would be two builds of one lineage, which is the variants'
 // job, not a new lineage. The guard draws no random number.
-//
-// Annealing (the JavaScript's anneal and temp0; off unless anneal > 0). The first `anneal` sweeps of each slice
-// run at a temperature falling geometrically from temp0 to 1: the Gibbs conditionals and the split-merge
-// acceptance use the log target divided by it.
 
 #include "common.h"
 
 #include <algorithm>
+#include <thread>
 #include <unordered_map>
 
 namespace {
@@ -155,6 +152,21 @@ struct Cluster {
     std::unordered_map<int, Tok>().swap(sp);
   }
 
+  // log(n_now + mass) and lgam(lik_total + Vb), cached against the argument they were computed at, so a
+  // value is reused only when the argument is the same double (draw scores every live cluster for every
+  // observation, and most clusters don't change between two draws).
+  double lw_at = R_NaN, lw = 0, ll_at = R_NaN, ll = 0;
+  double log_w() {
+    const double w = n_now + mass;
+    if (w != lw_at) { lw_at = w; lw = std::log(w); }
+    return lw;
+  }
+  double lgam_lik(double Vb) {
+    const double x = lik_total + Vb;
+    if (x != ll_at) { ll_at = x; ll = lgam(x); }
+    return ll;
+  }
+
   // Opened in this slice: nothing carried in.
   bool fresh() const { return mass == 0 && carry_total == 0; }
 };
@@ -181,7 +193,6 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
                      double merge_names = NA_REAL, int merge_names_min_lists = 10,
                      IntegerVector sig_obs = IntegerVector(), IntegerVector sig_item = IntegerVector(),
                      int guard = 0, int guard_sig = 5, double guard_hi = 0.75, double guard_lo = 0.15,
-                     int anneal = 0, double temp0 = 1,
                      int group_start = 1,
                      IntegerVector lab_ptr = IntegerVector(), IntegerVector lab_idx = IntegerVector(),
                      NumericVector acc_p = NumericVector(), double acc_c = 0,
@@ -192,6 +203,16 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
 
   const double b = beta;
   const double Vb = V * b;
+  // Threads for the split-merge nearest-neighbour table: options(lineagedp.threads = ), default 1. Read
+  // here, on R's thread; the worker threads never touch R.
+  int n_threads = 1;
+  {
+    SEXP opt = Rf_GetOption1(Rf_install("lineagedp.threads"));
+    if (opt != R_NilValue && Rf_length(opt) == 1 && (Rf_isReal(opt) || Rf_isInteger(opt))) {
+      const double v = Rf_asReal(opt);
+      if (R_FINITE(v) && v >= 1) n_threads = static_cast<int>(std::min(v, 256.0));
+    }
+  }
   const double lb = label_beta;
   const double lam = label_weight;
   const double delta = std::pow(0.5, slice_days / half_life);  // per-slice decay of carried mass
@@ -643,6 +664,10 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
       }
       memo[0].i = memo[1].i = memo[2].i = -1;
     }
+    // A sparse cluster that has touched a quarter of the vocabulary is made dense: from there its hash
+    // map costs about as much memory as the arrays, and every lookup is slower. Values are unchanged
+    // (see "Memory" above), so the fit is the same.
+    if (c.sparse && s > 0 && 4 * c.sp.size() >= static_cast<size_t>(V)) c.make_dense(V);
     c.now_total += s * o.total;
     c.lik_total += s * o.total;
     c.n_now += s;
@@ -742,7 +767,11 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
     return mx + std::log(a) - std::log(W);
   };
 
-  double temp = 1;  // annealing temperature of the current sweep
+  // lgam by argument, for the arguments that repeat across the clusters of one draw (clusters with the
+  // same total, such as the one-observation clusters of a first slice). Exact: a stored value is used only
+  // for the same double argument.
+  LgamCache lgam_cache, hold_cache;
+  auto lgam_with = [&](double x) { return lgam_cache.get(x); };
 
   // Draw a cluster for observation i (already removed from its old one). Returns a new cluster's index
   // if the draw is "new".
@@ -768,14 +797,25 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
       const double q = b + o.val[j];
       const double czj = cz[j];
       const size_t m = h.k.size();
-      for (size_t e = 0; e < m; e++) acc[h.k[e]] += lgam(h.tot[e] + q) - h.lgt[e] - czj;
+      // Many holders hold the same count (one copy, two copies, ...), so lgam(tot + q) is looked up by
+      // its argument. Same argument, same double: the sums are unchanged.
+      double last_t = R_NaN, last_g = 0;
+      hold_cache.clear();
+      for (size_t e = 0; e < m; e++) {
+        const double t = h.tot[e];
+        if (t != last_t) {
+          last_t = t;
+          last_g = hold_cache.get(t + q);
+        }
+        acc[h.k[e]] += last_g - h.lgt[e] - czj;
+      }
     }
 
+    lgam_cache.clear();
     int c = 0;
     for (int k : ks) {
-      const Cluster& cl = K[k];
-      double s = std::log(cl.n_now + cl.mass) + lgam(cl.lik_total + Vb) -
-                 lgam(cl.lik_total + o.total + Vb) + acc[k];
+      Cluster& cl = K[k];
+      double s = cl.log_w() + cl.lgam_lik(Vb) - lgam_with(cl.lik_total + o.total + Vb) + acc[k];
       // The label, if any, is a second observation of the cluster, tempered by label_weight.
       if (!bag[i].empty() && lam > 0) {
         s += lam * (use_acc ? acc_pred(k, i) : lab_pred(i, cl.carry_lab, cl.now_lab, cl.carry_lab_total + cl.now_lab_total));
@@ -785,9 +825,6 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
     }
     lp[c] = std::log(alpha) + new_ll[i] + (!bag[i].empty() ? lam * (use_acc ? acc_new(i) : bag_new[i]) : 0);
     cand[c++] = -1;
-    if (temp != 1) {
-      for (int q = 0; q < c; q++) lp[q] /= temp;
-    }
 
     const int k = cand[sample_log(lp, c, rng)];
     return k < 0 ? make() : k;
@@ -914,26 +951,58 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
       norm[a] = std::sqrt(s);
       if (norm[a] == 0) norm[a] = 1;
     }
-    std::vector<double> dense(V, 0.0);
-    std::vector<std::pair<double, int>> sims;
+    // The slice's observations packed end to end (token ids and values), so the scan below reads memory
+    // in order. Each similarity is still summed over e's tokens in e's order, as before.
+    std::vector<size_t> start(nE + 1, 0);
+    for (int c = 0; c < nE; c++) start[c + 1] = start[c] + obs[E[c]].tok.size();
+    std::vector<int> ptok(start[nE]);
+    std::vector<double> pval(start[nE]);
+    for (int c = 0; c < nE; c++) {
+      const Obs& e = obs[E[c]];
+      std::copy(e.tok.begin(), e.tok.end(), ptok.begin() + start[c]);
+      std::copy(e.val.begin(), e.val.end(), pval.begin() + start[c]);
+    }
+    // The nn best so far, best first, ordered as a stable sort by similarity would order them (ties in
+    // index order). Scanning c upwards, a newcomer enters only if strictly better than the last kept, so
+    // the list is the first nn of the full stable sort, without storing or sorting all nE similarities.
+    // Rows are independent, so with n_threads > 1 they are shared out among threads (row a to thread
+    // a % n_threads). Each row is computed exactly as with one thread, so the table is the same.
     near.assign(nE, std::vector<int>());
-    for (int a = 0; a < nE; a++) {
-      const Obs& o = obs[E[a]];
-      for (size_t j = 0; j < o.tok.size(); j++) dense[o.tok[j]] = o.val[j];
-      sims.clear();
-      for (int c = 0; c < nE; c++) {
-        if (c == a) continue;
-        const Obs& e = obs[E[c]];
-        double s = 0;
-        for (size_t j = 0; j < e.tok.size(); j++) s += dense[e.tok[j]] * e.val[j];
-        sims.emplace_back(s / norm[a] / norm[c], c);
+    auto rows = [&](int first, int step) {
+      std::vector<double> dense(V, 0.0);
+      std::vector<double> best_v(nn + 1);
+      std::vector<int> best_c(nn + 1);
+      for (int a = first; a < nE; a += step) {
+        const Obs& o = obs[E[a]];
+        for (size_t j = 0; j < o.tok.size(); j++) dense[o.tok[j]] = o.val[j];
+        int kept = 0;
+        for (int c = 0; c < nE; c++) {
+          if (c == a) continue;
+          double s = 0;
+          for (size_t j = start[c]; j < start[c + 1]; j++) s += dense[ptok[j]] * pval[j];
+          const double sim = s / norm[a] / norm[c];
+          if (kept == nn && !(sim > best_v[nn - 1])) continue;
+          int r = kept < nn ? kept++ : nn - 1;
+          while (r > 0 && sim > best_v[r - 1]) {
+            best_v[r] = best_v[r - 1];
+            best_c[r] = best_c[r - 1];
+            r--;
+          }
+          best_v[r] = sim;
+          best_c[r] = c;
+        }
+        for (size_t j = 0; j < o.tok.size(); j++) dense[o.tok[j]] = 0;
+        near[a].assign(best_c.begin(), best_c.begin() + kept);
       }
-      for (size_t j = 0; j < o.tok.size(); j++) dense[o.tok[j]] = 0;
-      std::stable_sort(sims.begin(), sims.end(),
-                       [](const std::pair<double, int>& p, const std::pair<double, int>& q) {
-                         return p.first > q.first;
-                       });
-      for (int r = 0; r < nn; r++) near[a].push_back(sims[r].second);
+    };
+    const int nt = std::max(1, std::min(n_threads, nE / 64));
+    if (nt == 1) {
+      rows(0, 1);
+    } else {
+      std::vector<std::thread> pool;
+      for (int t = 1; t < nt; t++) pool.emplace_back(rows, t, nt);
+      rows(0, nt);
+      for (std::thread& th : pool) th.join();
     }
   };
 
@@ -1011,7 +1080,7 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
       lq_fwd = scan(nullptr);
     }
     const double after = log_slice(A) + log_slice(B);
-    const double accept = (after - before) / temp + lq_rev - lq_fwd;
+    const double accept = (after - before) + lq_rev - lq_fwd;
 
     sm_tried[type]++;
     bool ok = std::log(rng()) < accept;
@@ -1400,7 +1469,6 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
       if (stop_after > 0) for (int i : E) snap.push_back(z[i]);
       int still = 0;
       for (int sw = 0; sw < sweeps; sw++) {
-        temp = anneal > 0 && sw < anneal ? std::pow(temp0, 1 - static_cast<double>(sw) / anneal) : 1;
         for (int q = static_cast<int>(order.size()) - 1; q > 0; q--) {
           const int j = static_cast<int>(std::floor(rng() * (q + 1)));
           std::swap(order[q], order[j]);
@@ -1425,7 +1493,6 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
           if (still >= stop_after) break;
         }
       }
-      temp = 1;
     }
 
     for (int i : held_by_slice[t]) within[i] = predict(i);
