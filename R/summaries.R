@@ -198,6 +198,7 @@ item_mix <- function(data, group = NULL, item_weights = NULL, part_weights = NUL
 #' @export
 hellinger <- function(p, q) {
   stopifnot(length(p) == length(q))
-  # max() guards against a tiny negative from rounding when p and q are the same.
-  sqrt(max(0, 1 - sum(sqrt(p * q))))
+  # Equal to sqrt(1 - sum(sqrt(p * q))) for mixes that each sum to 1, but exactly 0 when p and q are the
+  # same: that form can leave a rounding residue of about 1e-16 under the square root (1.5e-8 after it).
+  sqrt(0.5 * sum((sqrt(p) - sqrt(q))^2))
 }

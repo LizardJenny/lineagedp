@@ -8,6 +8,8 @@
 
 * Builds on macOS and Windows: BHC used `lgamma_r`, which only glibc declares.
 
+* `hellinger()` of a mix with itself is exactly 0 on every platform (it was 1.5e-8 on macOS).
+
 * `lineage_fit(restarts = )`: run the sampler from that many seeds (restart `r` from
   `seed + 100000 (r - 1)`) and keep the run with the highest log joint, as an EM fit of a latent class model
   keeps its best start. Every fit now reports each slice's log joint at the end of its sweeps in
