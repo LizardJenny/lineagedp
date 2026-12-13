@@ -42,3 +42,20 @@ test_that("lineage_bhc gives the same tree on any thread count, and with fast te
     expect_equal(f$nodes$logr, a$nodes$logr, tolerance = 1e-8)
   }
 })
+
+test_that("lineage_bhc() stops on a missing date with carry > 0 instead of crashing", {
+  sim <- simulate_lineages(weeks = 4, obs_per_week = 10, seed = 1)
+  dt <- sim$info$date
+  dt[3] <- NA
+  expect_error(lineage_bhc(sim$data, dt, carry = 5), "needs a date")
+})
+
+test_that("lineage_bhc() checks exact_max and handles a large set with no balanced split", {
+  sim <- simulate_lineages(weeks = 4, obs_per_week = 30, seed = 1)
+  expect_error(lineage_bhc(sim$data, exact_max = 4, min_size = 5), "exact_max")
+  expect_error(lineage_bhc(sim$data, exact_max = 20.5), "exact_max")
+  # min_size so large that no sample split qualifies: the set is cut in halves, not clustered exactly
+  b <- lineage_bhc(sim$data, exact_max = 20, min_size = 10, seed = 2)
+  expect_s3_class(b, "lineage_bhc")
+  expect_false(anyNA(b$obs$node))
+})
