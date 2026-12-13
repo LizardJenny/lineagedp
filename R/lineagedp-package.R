@@ -4,5 +4,6 @@
 #'
 #' @useDynLib lineagedp, .registration = TRUE
 #' @importFrom Rcpp sourceCpp
+#' @importFrom stats setNames
 #' @keywords internal
 "_PACKAGE"
