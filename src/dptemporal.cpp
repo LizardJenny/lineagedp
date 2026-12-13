@@ -202,7 +202,7 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
                      NumericVector flux_logodds = NumericVector(), double flux_temper = 1,
                      int carry_asked = 0, int verbose = 0,
                      IntegerVector pool_ptr = IntegerVector(), IntegerVector pool_idx = IntegerVector(),
-                     double pool_mass = NA_REAL) {
+                     double pool_mass = NA_REAL, int greedy = 0) {
   // ---- Tokenise ------------------------------------------------------------------------------------
   int V = 0;
   std::vector<Obs> obs = tokenise(row_obs, row_key, row_x, n, V);
@@ -792,6 +792,7 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
   // Draw a cluster for observation i (already removed from its old one). Returns a new cluster's index
   // if the draw is "new".
   std::vector<int> z(n, -1);
+  bool greedy_now = false;  // true in the greedy sweeps that end a slice
   std::vector<double> lp, acc;
   std::vector<int> cand;
   auto draw = [&](int i) {
@@ -841,7 +842,15 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
     lp[c] = std::log(alpha) + new_ll[i] + (!bag[i].empty() ? lam * (use_acc ? acc_new(i) : bag_new[i]) : 0);
     cand[c++] = -1;
 
-    const int k = cand[sample_log(lp, c, rng)];
+    // Greedy sweeps (see the sweeps below) take the most probable choice instead of a draw; the first of
+    // equal scores wins.
+    int pick = 0;
+    if (greedy_now) {
+      for (int q = 1; q < c; q++) if (lp[q] > lp[pick]) pick = q;
+    } else {
+      pick = sample_log(lp, c, rng);
+    }
+    const int k = cand[pick];
     return k < 0 ? make() : k;
   };
 
@@ -1696,7 +1705,13 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
       std::vector<int> snap;
       if (stop_after > 0) for (int i : E) snap.push_back(z[i]);
       int still = 0;
-      for (int sw = 0; sw < sweeps; sw++) {
+      // greedy > 0: that many more sweeps after the sampled ones, each moving every observation to its most
+      // probable cluster (iterated conditional modes), without split-merge proposals. They end the slice at a
+      // local mode of its log joint, so that observations between two lineages are not placed by a coin toss
+      // (as a latent class model reports each person's most probable class). Off (0), no extra sweep runs
+      // and fits are bit for bit as before.
+      for (int sw = 0; sw < sweeps + greedy; sw++) {
+        greedy_now = sw >= sweeps;
         for (int q = static_cast<int>(order.size()) - 1; q > 0; q--) {
           const int j = static_cast<int>(std::floor(rng() * (q + 1)));
           std::swap(order[q], order[j]);
@@ -1707,7 +1722,7 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
           z[i] = k;
           add(k, i, 1);
         }
-        for (int r = 0; r < split_merge; r++) sm_move(E);
+        if (!greedy_now) for (int r = 0; r < split_merge; r++) sm_move(E);
         compact();
         if (detect && t > 0) {
           // Gibbs step for the switch given the slice's assignments: only the carried clusters' item
@@ -1739,6 +1754,8 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
         }
       }
     }
+
+    greedy_now = false;
 
     // The slice's log joint, log p(items, assignments | earlier slices), at the end of its sweeps: the sum of
     // log_slice over its clusters (the CRP numerators and the item marginals) less the CRP normaliser,

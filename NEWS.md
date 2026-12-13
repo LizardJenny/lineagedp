@@ -6,6 +6,11 @@
   `slices$log_joint`; computing it draws no random number, so fits are bit for bit as before. `restarts`
   can be tuned with `lineage_tune()` like any other argument.
 
+* `lineage_fit(greedy = )`: that many greedy sweeps (iterated conditional modes) after the sampled sweeps of
+  each slice, so each slice ends at a local mode of its log joint and an observation between two lineages
+  goes to the more probable one instead of being placed by a draw. Off (0) by default, bit for bit as
+  before.
+
 * `lineage_bhc()`: Bayesian hierarchical clustering (Heller and Ghahramani 2005), inside each lineage of a
   fit or over all observations, with an optional temporal likelihood (`carry`, `half_life`) and a label-free
   cut where a merge's posterior falls below 0.5. Groups larger than `exact_max` use randomized BHC; there the

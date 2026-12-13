@@ -45,3 +45,20 @@ test_that("restarts is checked", {
   expect_error(lineage_fit(sim$data, sim$info$date, restarts = 0), "restarts")
   expect_error(lineage_fit(sim$data, sim$info$date, restarts = 1.5), "restarts")
 })
+
+test_that("greedy sweeps end each slice at a local mode of its log joint", {
+  sim <- simulate_lineages(weeks = 4, obs_per_week = 40, seed = 6)
+  base <- lineage_fit(sim$data, sim$info$date, seed = 2, beta = 0.5)
+  expect_identical(lineage_fit(sim$data, sim$info$date, seed = 2, beta = 0.5, greedy = 0)$obs, base$obs)
+  g1 <- lineage_fit(sim$data, sim$info$date, seed = 2, beta = 0.5, greedy = 1)
+  g2 <- lineage_fit(sim$data, sim$info$date, seed = 2, beta = 0.5, greedy = 20)
+  # Greedy moves never lower a slice's log joint, given the slices before it; on the first slice, which
+  # has none, the greedy fit is at least as good as the sampled one it starts from.
+  expect_gte(g1$slices$log_joint[1], base$slices$log_joint[1])
+  expect_gte(g2$slices$log_joint[1], g1$slices$log_joint[1])
+  # At a mode, one more greedy sweep moves nothing.
+  g3 <- lineage_fit(sim$data, sim$info$date, seed = 2, beta = 0.5, greedy = 21)
+  expect_identical(g3$obs$lineage, g2$obs$lineage)
+  expect_identical(g2$params$greedy, 20)
+  expect_error(lineage_fit(sim$data, sim$info$date, greedy = -1), "greedy")
+})
