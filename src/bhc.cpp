@@ -676,8 +676,12 @@ int bhc_random(Engine& e, Engine& es, const std::vector<int>& ids, std::vector<N
   return join(left, right);
 }
 
-void read_obs(Data& d, List obs_tok, List obs_lev) {
+// need (optional): read only these observations; the others are left empty (bhc_predict_cpp reads a few).
+void read_obs(Data& d, List obs_tok, List obs_lev, const std::vector<char>* need = nullptr) {
+  d.tok.resize(d.n);
+  d.lev.resize(d.n);
   for (int i = 0; i < d.n; i++) {
+    if (need && !(*need)[i]) continue;
     IntegerVector t = obs_tok[i], l = obs_lev[i];
     std::vector<std::pair<int, int>> p;
     for (R_xlen_t j = 0; j < t.size(); j++) p.push_back({t[j], l[j]});
@@ -687,8 +691,8 @@ void read_obs(Data& d, List obs_tok, List obs_lev) {
       tt.push_back(q.first);
       ll.push_back(q.second);
     }
-    d.tok.push_back(tt);
-    d.lev.push_back(ll);
+    d.tok[i].swap(tt);
+    d.lev[i].swap(ll);
   }
 }
 
@@ -810,6 +814,11 @@ List bhc_cpp(List obs_tok, List obs_lev, IntegerVector slice, NumericVector w, N
 // [[Rcpp::export]]
 NumericMatrix bhc_predict_cpp(List obs_tok, List obs_lev, NumericVector w, NumericVector prior, int L,
                               List clusters, IntegerVector x) {
+  // Speed (bit for bit; bhc_place calls this once per tree node and level). Only the observations named are
+  // read; the absent-feature sums are taken only at the counts used (each cluster's size and size + 1), each
+  // summed over features in the same order as the full table; and a cluster's statistics are built by one
+  // sort of its keys rather than by merging its observations one at a time (counts are whole numbers, so
+  // their sums are exact in any order).
   Data d;
   d.n = obs_tok.size();
   d.V = w.size();
@@ -817,29 +826,65 @@ NumericMatrix bhc_predict_cpp(List obs_tok, List obs_lev, NumericVector w, Numer
   d.w.assign(w.begin(), w.end());
   d.prior.assign(prior.begin(), prior.end());
   d.slice.assign(d.n, 0);
-  read_obs(d, obs_tok, obs_lev);
+  std::vector<IntegerVector> cls;
+  std::vector<char> need(d.n, 0);
+  for (R_xlen_t g = 0; g < clusters.size(); g++) {
+    cls.push_back(clusters[g]);
+    for (int i : cls.back()) need[i] = 1;
+  }
+  for (int i : x) need[i] = 1;
+  read_obs(d, obs_tok, obs_lev, &need);
   int maxn = 1;
-  for (R_xlen_t g = 0; g < clusters.size(); g++) maxn = std::max(maxn, static_cast<int>(as<IntegerVector>(clusters[g]).size()) + 1);
+  std::vector<int> counts{1};
+  for (const IntegerVector& cl : cls) {
+    const int c = static_cast<int>(cl.size());
+    maxn = std::max(maxn, c + 1);
+    counts.push_back(c + 1);
+    if (c > 0) counts.push_back(c);
+  }
   d.A0.assign(maxn + 1, 0.0);
-  std::vector<double> a0(L);
-  for (int f = 0; f < d.V; f++) {
-    for (int l = 0; l < L; l++) a0[l] = d.prior[static_cast<size_t>(f) * L + l];
-    for (int c = 1; c <= maxn; c++) d.A0[c] += d.w[f] * absent_term(a0.data(), L, c);
+  {
+    std::vector<char> done(maxn + 1, 0);
+    std::vector<double> a0(L);
+    for (int c : counts) {
+      if (done[c]) continue;
+      done[c] = 1;
+      double sum = 0;
+      for (int f = 0; f < d.V; f++) {
+        for (int l = 0; l < L; l++) a0[l] = d.prior[static_cast<size_t>(f) * L + l];
+        sum += d.w[f] * absent_term(a0.data(), L, c);
+      }
+      d.A0[c] = sum;
+    }
   }
   Engine e(d);
+  std::vector<Stat> xs;
+  for (int i : x) xs.push_back(single(d, i));
   NumericMatrix out(x.size(), clusters.size());
-  for (R_xlen_t g = 0; g < clusters.size(); g++) {
-    IntegerVector cl = clusters[g];
+  std::vector<long long> keys;
+  for (size_t g = 0; g < cls.size(); g++) {
+    const IntegerVector& cl = cls[g];
     Stat s;
-    bool first = true;
-    for (int i : cl) {
-      s = first ? single(d, i) : merge(s, single(d, i));
-      first = false;
+    if (cl.size()) {
+      // the keys of single() (slice 0), sorted, with their counts: what merging the singles one by one gives
+      keys.clear();
+      for (int i : cl)
+        for (size_t j = 0; j < d.tok[i].size(); j++) keys.push_back(static_cast<long long>(d.tok[i][j]) * d.L + d.lev[i][j]);
+      std::sort(keys.begin(), keys.end());
+      for (size_t q = 0; q < keys.size(); q++) {
+        if (q > 0 && keys[q] == keys[q - 1]) {
+          s.cnt.back() += 1;
+        } else {
+          s.key.push_back(keys[q]);
+          s.cnt.push_back(1);
+        }
+      }
+      s.slice_n.push_back({0, static_cast<int>(cl.size())});
+      s.n = static_cast<int>(cl.size());
     }
     const double base = cl.size() ? e.logf(s) : 0;
     for (R_xlen_t i = 0; i < x.size(); i++) {
-      Stat xi = single(d, x[i]);
-      out(i, g) = (cl.size() ? e.logf_pair(s, xi, e.wk[0]) : e.logf(xi)) - base;
+      out(i, g) = (cl.size() ? e.logf_pair(s, xs[i], e.wk[0]) : e.logf(xs[i])) - base;
     }
   }
   return out;

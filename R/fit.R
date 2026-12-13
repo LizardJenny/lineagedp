@@ -341,6 +341,12 @@ lineage_fit <- function(data,
     stop("`restarts` must be a whole number, 1 or more", call. = FALSE)
   }
   warn_unknown_weights(data, item_weights, part_weights)
+  # Restart r runs from seed + 100000 (r - 1); check the last one up front, rather than fail after the
+  # earlier runs have taken their time.
+  if (restarts > 1 && is.numeric(seed) && length(seed) == 1 && is.finite(seed) &&
+      seed + 100000 * (restarts - 1) >= 2^32) {
+    stop("`seed + 100000 * (restarts - 1)` must stay below 2^32", call. = FALSE)
+  }
   run <- function(s) fit_temporal(data = data,
                date = date,
                label = label,
@@ -497,7 +503,7 @@ fit_temporal <- function(data,
       stop("`", arg, "` must be one positive number", call. = FALSE)
     }
   }
-  if (!(is.numeric(sweeps) && length(sweeps) == 1 && sweeps >= 0)) {
+  if (!(is.numeric(sweeps) && length(sweeps) == 1 && is.finite(sweeps) && sweeps >= 0 && sweeps == floor(sweeps))) {
     stop("`sweeps` must be a count", call. = FALSE)
   }
   if (!(is.numeric(flux_detect) && length(flux_detect) == 1 && is.finite(flux_detect) &&

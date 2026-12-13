@@ -1170,13 +1170,15 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
   };
 
   // ---- Flux slices ---------------------------------------------------------------------------------
-  // A slice is in flux if it starts within flux_days after a flux date (or contains the date itself).
+  // A slice is in flux if it starts within flux_days after a flux date (or contains the date itself:
+  // start <= a < start + slice_days). For whole-day dates and slices this is the earlier
+  // start >= a - (slice_days - 1); written this way it also holds for a fractional slice_days.
   std::vector<char> flux(T, 0);
   for (R_xlen_t f = 0; f < flux_day.size(); f++) {
     const double a = flux_day[f];
     for (int t = 0; t < T; t++) {
       const double start = t0 + t * slice_days;
-      if (start >= a - (slice_days - 1) && start < a + flux_days) flux[t] = 1;
+      if (start > a - slice_days && start < a + flux_days) flux[t] = 1;
     }
   }
 
