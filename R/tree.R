@@ -429,6 +429,14 @@ tree_heldout <- function(nodes, node_members, held_index, lineage, obs_rows, tok
 #' @param tree A `lineage_tree` from [lineage_tree()], or a `tree_consensus` from [tree_consensus()].
 #' @param depth The depth to cut at (0 or more); `Inf` gives the node each observation ends in.
 #' @return A data frame with `obs` and `group` (a path such as `"12.2"`).
+#' @examples
+#' sim <- simulate_lineages(weeks = 16, obs_per_week = 40, seed = 1)
+#' fit <- lineage_fit(sim$data, sim$info$date, sim$info$label,
+#'                    item_weights = sim$item_weights, part_weights = sim$part_weights)
+#' tree <- lineage_tree(fit, sim$data, sim$item_weights, sim$part_weights)
+#' # Depth 0 is the lineages, depth 1 the first split inside each.
+#' table(tree_cut(tree, 0)$group)
+#' table(tree_cut(tree, 1)$group)
 #' @export
 tree_cut <- function(tree, depth) {
   stopifnot(inherits(tree, c("lineage_tree", "tree_consensus")), is.numeric(depth), length(depth) == 1, depth >= 0)

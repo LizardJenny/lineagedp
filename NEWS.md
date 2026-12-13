@@ -1,5 +1,15 @@
 # lineagedp (development version)
 
+* `lineage_fit()` checks its input more closely: `data` that is not a data frame, an infinite `count`, or
+  data where every row has weight 0 is now an error with a clear message. A `part_weights` entry for a
+  part not in the data warns (it is most likely a typo, such as `sideboard` for `side`), and so do
+  `item_weights` that name none of the data's items. Item weights that name more items than the data
+  holds, such as every land in the game, are still fine.
+
+* Builds on macOS and Windows: BHC used `lgamma_r`, which only glibc declares.
+
+* `hellinger()` of a mix with itself is exactly 0 on every platform (it was 1.5e-8 on macOS).
+
 * `lineage_bhc()` no longer crashes R when `carry > 0` and a date is missing: it stops with an error.
 
 * `lineage_bhc()`: `exact_max` must now be a whole number of at least 2 x `min_size`. Randomized BHC no longer

@@ -3,11 +3,11 @@
 Track lineages through time in dated, itemised data.
 
 You have observations with dates, and each observation is a set of counted items: decklists and their
-cards, bills and the provisions they contain, malware samples and their features, software projects and
-their dependencies. lineagedp groups the observations into clusters and follows each cluster from week to
-week. A cluster followed through time is a *lineage*. Lineages can drift, split off from one another,
-appear, and die out, and the model tracks all of that directly, with no separate step to link one week's
-clusters to the next.
+cards, survey respondents and the issues they name or take a position on, malware samples and their
+features, software projects and their dependencies. lineagedp groups the observations into clusters
+and follows each cluster from week to week. A cluster followed through time is a *lineage*. Lineages
+can drift, split off from one another, appear, and die out, and the model tracks all of that
+directly, with no separate step to link one week's clusters to the next.
 
 The model is a temporal Dirichlet process mixture, fitted by Gibbs sampling, with the sampler in C++. It
 is the model from the accompanying paper on trading card game metagames.
@@ -82,7 +82,7 @@ Anything you don't name gets weight 1.
 | domain       | observation   | items                     | parts                | flux dates                      |
 |--------------|---------------|---------------------------|----------------------|---------------------------------|
 | card game    | decklist      | cards (lands at 0.3)      | main, side (0.55)    | set releases, bans              |
-| legislation  | bill          | provisions or acts cited  |                      | new parliament, major rulings   |
+| surveys      | respondent    | issues taken a stance on  |                      | elections, major events         |
 | malware      | sample        | imports, strings, packers |                      | toolkit releases                |
 | software     | project       | dependencies              | runtime, dev         | major framework releases        |
 

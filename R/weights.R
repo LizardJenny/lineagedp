@@ -13,6 +13,30 @@ check_weights <- function(w, what) {
   w
 }
 
+# A part weight named for a part that is not in the data is most likely a typo ("sideboard" for "side"),
+# and would otherwise be dropped without a word. Item weights often come from a list longer than the data
+# (every land in the game), so they only warn when none of their items is in the data.
+warn_unknown_weights <- function(data, item_weights = NULL, part_weights = NULL) {
+  if (!is.data.frame(data) || !("item" %in% names(data))) return(invisible())
+  quoted <- function(x) {
+    shown <- paste0("\"", utils::head(x, 5), "\"", collapse = ", ")
+    if (length(x) > 5) paste0(shown, ", ...") else shown
+  }
+  if (!is.null(names(item_weights)) && length(item_weights) > 0 &&
+      !any(names(item_weights) %in% as.character(data$item))) {
+    warning("none of the items named in `item_weights` is in `data`: ", quoted(names(item_weights)),
+            call. = FALSE)
+  }
+  if (!is.null(names(part_weights))) {
+    bad <- setdiff(names(part_weights), unique(row_parts(data)))
+    if (length(bad) > 0) {
+      warning("`part_weights` names ", length(bad), if (length(bad) > 1) " parts" else " part",
+              " not in `data`: ", quoted(bad), call. = FALSE)
+    }
+  }
+  invisible()
+}
+
 # Weighted copies on each row: count x part weight x item weight.
 #
 # The multiplication order matters for reproducing older fits to the last bit, so leave it as is.

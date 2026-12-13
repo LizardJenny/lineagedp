@@ -6,11 +6,19 @@ Description: Fits a temporal Dirichlet process mixture (a recurrent Chinese rest
     process with a carried item mix of fixed strength) to dated observations, each a
     set of counted items, slice by slice. Clusters keep their identity across slices,
     so lineages come out of the model without a separate linking step. Observations
-    can be decklists of a trading card game, bills (their provisions), malware samples
-    (their features) or software stacks (their dependencies). Supports per-item and
-    per-part weights, a weaker carry after known dates of sudden change, label-guided
-    placement of observations that share an external label, and held-out predictive
-    scores.
+    can be decklists of a trading card game, survey respondents (their issue sets: the
+    issues each one names or takes a position on), malware samples (their features)
+    or software stacks (their dependencies). Supports per-item and per-part weights,
+    a weaker carry after known or detected dates of sudden change, an item set that
+    changes over time (a survey that adds and drops questions), label-guided
+    placement of observations that share an external label, restarts, and held-out
+    predictive scores. Below the lineage level, it splits lineages into
+    variants, promotes distinct variants to lineages of their own, and grows trees of
+    variants, with a consensus over seeds; a temporal nested Chinese restaurant
+    process and Bayesian hierarchical clustering (Heller and Ghahramani 2005) give
+    lineage trees of unknown depth. Also included: lineage events (births, splits,
+    merges, deaths), signature items, tuning on held-out data, seed agreement,
+    baseline models to compare against, simulators with known truth, and plots.
 License: MIT + file LICENSE
 URL: https://github.com/LizardJenny/lineagedp
 BugReports: https://github.com/LizardJenny/lineagedp/issues

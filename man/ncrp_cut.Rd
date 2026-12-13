@@ -20,3 +20,10 @@ Gives each observation the node it passes through at \code{depth} (or its own no
 as a flat partition. The result has an \code{obs} table with a \code{lineage} column, so \code{\link[=adjusted_rand]{adjusted_rand()}} and
 the other summaries of a partition work on it.
 }
+\examples{
+sim <- simulate_tree(weeks = 16, per_week = 100, seed = 2)
+fit <- lineage_ncrp(sim$data, setNames(sim$info$date, sim$info$obs),
+                    split_merge = 10, sweeps = 15, seed = 1)
+table(ncrp_cut(fit, 1)$obs$cut)
+table(ncrp_cut(fit, 2)$obs$cut)
+}

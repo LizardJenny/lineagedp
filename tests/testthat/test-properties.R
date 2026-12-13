@@ -153,7 +153,8 @@ test_that("summaries agree with the fit", {
   truth <- sim$info$lineage[match(sim$data$obs, sim$info$obs)]
   m <- item_mix(sim$data, truth, sim$item_weights, sim$part_weights)
   expect_equal(unname(rowSums(m)), rep(1, nrow(m)))
-  expect_equal(hellinger(m[1, ], m[1, ]), 0)
+  expect_identical(hellinger(m[1, ], m[1, ]), 0)
+  expect_equal(hellinger(m[1, ], m[2, ]), sqrt(max(0, 1 - sum(sqrt(m[1, ] * m[2, ])))))
   expect_gt(hellinger(m[1, ], m[2, ]), 0.5)
 
   a <- lineage_seeds(sim$data, sim$info$date, sim$info$label, seeds = 1:2)$agreement
@@ -177,8 +178,9 @@ test_that("item and part weights are the only domain setup, and names do not mat
   # isn't there) changes nothing.
   one <- sim$data[sim$data$part == "primary", c("obs", "item", "count")]
   plain <- lineage_fit(one, sim$info$date, sim$info$label)
-  weighted <- lineage_fit(one, sim$info$date, sim$info$label,
-                          item_weights = c("Item 001" = 1), part_weights = c(x = 2))
+  # Both weights name things not in `one`, which warns (see test-input-checks.R).
+  weighted <- suppressWarnings(lineage_fit(one, sim$info$date, sim$info$label,
+                                           item_weights = c("Item 001" = 1), part_weights = c(x = 2)))
   expect_identical(plain$obs$lineage, weighted$obs$lineage)
 
   expect_error(lineage_fit(sim$data, sim$info$date, item_weights = 0.3), "item_weights")

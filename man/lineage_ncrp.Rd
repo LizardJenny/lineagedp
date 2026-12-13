@@ -180,6 +180,15 @@ tree: split part of a node's observations into a new child ("split down"), or fo
 this slice back into its parent ("merge up").
 }
 
+\examples{
+sim <- simulate_tree(weeks = 16, per_week = 100, seed = 2)
+fit <- lineage_ncrp(sim$data, setNames(sim$info$date, sim$info$obs),
+                    split_merge = 10, sweeps = 15, seed = 1)
+fit
+# Agreement with the true top-level lineages.
+top <- ncrp_cut(fit, 1)
+adjusted_rand(top$obs$lineage, vapply(sim$info$path, `[`, character(1), 1))
+}
 \seealso{
 \code{\link[=ncrp_cut]{ncrp_cut()}} to cut the tree at a depth, \code{\link[=simulate_tree]{simulate_tree()}} for data with a known tree.
 }

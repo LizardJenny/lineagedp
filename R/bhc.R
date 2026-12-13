@@ -64,6 +64,16 @@
 #'   `held_out`), `nodes` (`node`, `parent`, `group`, `depth`, `path`, `n`, `children`, `logr`, `strength`),
 #'   `heldout` (`obs`, `node`, `score`, the log predictive under the cluster it is placed in, per
 #'   observation), and `params`.
+#' @examples
+#' sim <- simulate_lineages(weeks = 6, obs_per_week = 30, seed = 2)
+#' fit <- lineage_fit(sim$data, sim$info$date, item_weights = sim$item_weights,
+#'                    part_weights = sim$part_weights)
+#' # Cluster inside each lineage of the fit, with the temporal likelihood.
+#' b <- lineage_bhc(sim$data, date = setNames(sim$info$date, sim$info$obs), fit = fit,
+#'                  item_weights = sim$item_weights, part_weights = sim$part_weights,
+#'                  carry = 5, min_size = 5)
+#' b
+#' head(b$obs)
 #' @export
 lineage_bhc <- function(data, date = NULL, fit = NULL, item_weights = NULL, part_weights = NULL,
                         alpha = 1, base = 2, beta = 0.5, levels = 5, carry = 0, half_life = 7,
