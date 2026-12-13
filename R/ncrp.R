@@ -75,6 +75,14 @@
 #'   \item{`split_merge`}{Tried and accepted split-down and merge-up moves.}
 #'   \item{`params`}{The settings.}
 #' @seealso [ncrp_cut()] to cut the tree at a depth, [simulate_tree()] for data with a known tree.
+#' @examples
+#' sim <- simulate_tree(weeks = 16, per_week = 100, seed = 2)
+#' fit <- lineage_ncrp(sim$data, setNames(sim$info$date, sim$info$obs),
+#'                     split_merge = 10, sweeps = 15, seed = 1)
+#' fit
+#' # Agreement with the true top-level lineages.
+#' top <- ncrp_cut(fit, 1)
+#' adjusted_rand(top$obs$lineage, vapply(sim$info$path, `[`, character(1), 1))
 #' @export
 lineage_ncrp <- function(data,
                          date,
@@ -251,6 +259,12 @@ print.lineage_ncrp <- function(x, ...) {
 #' @param depth The depth to cut at.
 #' @return `fit` with `obs$lineage` set to the path prefix at `depth`, as an integer id, and `obs$cut`
 #'   the prefix itself.
+#' @examples
+#' sim <- simulate_tree(weeks = 16, per_week = 100, seed = 2)
+#' fit <- lineage_ncrp(sim$data, setNames(sim$info$date, sim$info$obs),
+#'                     split_merge = 10, sweeps = 15, seed = 1)
+#' table(ncrp_cut(fit, 1)$obs$cut)
+#' table(ncrp_cut(fit, 2)$obs$cut)
 #' @export
 ncrp_cut <- function(fit, depth) {
   stopifnot(inherits(fit, "lineage_ncrp"))
@@ -275,6 +289,10 @@ ncrp_cut <- function(fit, depth) {
 #' @param alias Optional named character vector (or list): the expansion of each first level. Entries
 #'   that are empty or not a single string (recombinants in the Pango key) are not expanded.
 #' @return A list of character vectors.
+#' @examples
+#' parse_paths(c("A.1.2", "A.1", "B.3", NA))
+#' # Expand the first level with an alias key, as for Pango lineage names.
+#' parse_paths(c("BA.2.12.1", "B.1.1.7"), alias = c(BA = "B.1.1.529"))
 #' @export
 parse_paths <- function(x, sep = ".", alias = NULL) {
   x <- as.character(x)
@@ -316,6 +334,11 @@ parse_paths <- function(x, sep = ".", alias = NULL) {
 #' @param seed Seed.
 #' @return A list: `data` (obs, item, count), `info` (obs, date, node, path, depth), `tree` (node, parent,
 #'   depth, born, dies).
+#' @examples
+#' sim <- simulate_tree(weeks = 10, per_week = 40, seed = 1)
+#' head(sim$data)
+#' head(sim$info)
+#' sim$tree
 #' @export
 simulate_tree <- function(weeks = 30, per_week = 150, roots = 3, branch = 0.12, new_items = 6, core = 30,
                           keep = 0.95, noise = 2, life = 14, max_depth = 6, seed = 1) {

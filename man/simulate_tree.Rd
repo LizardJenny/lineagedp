@@ -50,3 +50,9 @@ Made-up weekly observations from a tree of lineages that branch, grow and die ou
 its parent's items and a few of its own, as mutations accumulate in a virus. For testing
 \code{\link[=lineage_ncrp]{lineage_ncrp()}} against a known tree.
 }
+\examples{
+sim <- simulate_tree(weeks = 10, per_week = 40, seed = 1)
+head(sim$data)
+head(sim$info)
+sim$tree
+}

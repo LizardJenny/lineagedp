@@ -23,3 +23,8 @@ paths of levels. With \code{alias}, the first level is expanded first, repeatedl
 alias key \code{"BA.2.12.1"} becomes \verb{B > 1 > 1 > 529 > 2 > 12 > 1}. A level is named by its whole prefix
 when the model counts it, so two \code{"1"}s at the same depth under different parents are different names.
 }
+\examples{
+parse_paths(c("A.1.2", "A.1", "B.3", NA))
+# Expand the first level with an alias key, as for Pango lineage names.
+parse_paths(c("BA.2.12.1", "B.1.1.7"), alias = c(BA = "B.1.1.529"))
+}
