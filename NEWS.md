@@ -1,5 +1,13 @@
 # lineagedp (development version)
 
+* `lineage_fit()` checks its input more closely: `data` that is not a data frame, an infinite `count`, or
+  data where every row has weight 0 is now an error with a clear message. A `part_weights` entry for a
+  part not in the data warns (it is most likely a typo, such as `sideboard` for `side`), and so do
+  `item_weights` that name none of the data's items. Item weights that name more items than the data
+  holds, such as every land in the game, are still fine.
+
+* Builds on macOS and Windows: BHC used `lgamma_r`, which only glibc declares.
+
 * `lineage_fit(restarts = )`: run the sampler from that many seeds (restart `r` from
   `seed + 100000 (r - 1)`) and keep the run with the highest log joint, as an EM fit of a latent class model
   keeps its best start. Every fit now reports each slice's log joint at the end of its sweeps in

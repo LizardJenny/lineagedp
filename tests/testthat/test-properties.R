@@ -177,8 +177,9 @@ test_that("item and part weights are the only domain setup, and names do not mat
   # isn't there) changes nothing.
   one <- sim$data[sim$data$part == "primary", c("obs", "item", "count")]
   plain <- lineage_fit(one, sim$info$date, sim$info$label)
-  weighted <- lineage_fit(one, sim$info$date, sim$info$label,
-                          item_weights = c("Item 001" = 1), part_weights = c(x = 2))
+  # Both weights name things not in `one`, which warns (see test-input-checks.R).
+  weighted <- suppressWarnings(lineage_fit(one, sim$info$date, sim$info$label,
+                                           item_weights = c("Item 001" = 1), part_weights = c(x = 2)))
   expect_identical(plain$obs$lineage, weighted$obs$lineage)
 
   expect_error(lineage_fit(sim$data, sim$info$date, item_weights = 0.3), "item_weights")

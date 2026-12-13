@@ -340,6 +340,7 @@ lineage_fit <- function(data,
         restarts == round(restarts))) {
     stop("`restarts` must be a whole number, 1 or more", call. = FALSE)
   }
+  warn_unknown_weights(data, item_weights, part_weights)
   run <- function(s) fit_temporal(data = data,
                date = date,
                label = label,
@@ -463,7 +464,7 @@ fit_temporal <- function(data,
                          carry_items = c("all", "asked"),
                          verbose = FALSE) {
   # ---- Check the arguments -------------------------------------------------------------------------
-  stopifnot(is.data.frame(data))
+  if (!is.data.frame(data)) stop("`data` must be a data frame", call. = FALSE)
   missing_cols <- setdiff(c("obs", "item", "count"), names(data))
   if (length(missing_cols) > 0) {
     stop("`data` needs the columns ", paste(missing_cols, collapse = ", "), call. = FALSE)
@@ -669,7 +670,11 @@ fit_temporal <- function(data,
   if (anyNA(item) || anyNA(count) || any(count < 0)) {
     stop("`item` and `count` must not be missing or negative", call. = FALSE)
   }
+  if (any(is.infinite(count))) stop("`count` must be finite", call. = FALSE)
   x <- row_weights(data, item_weights, part_weights)
+  if (!any(x > 0)) {
+    stop("every row of `data` has weight 0: check `count`, `item_weights` and `part_weights`", call. = FALSE)
+  }
 
   # The sampler only needs to know which rows are the same token, so part and item are pasted with a
   # separator that will not occur in either.
