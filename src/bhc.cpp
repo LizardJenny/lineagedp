@@ -49,9 +49,16 @@
 
 namespace {
 
+// lgamma without the write to the global signgam that std::lgamma makes, since this runs on several
+// threads. Windows (MinGW / UCRT) has no lgamma_r; there std::lgamma is used. It gives the same value,
+// and the only shared write is to signgam, which nothing here reads.
 inline double lgam_r(double x) {
+#if defined(_WIN32)
+  return std::lgamma(x);
+#else
   int sg;
   return ::lgamma_r(x, &sg);
+#endif
 }
 
 const int RISE_CAP = 48;  // rising products up to this many factors
