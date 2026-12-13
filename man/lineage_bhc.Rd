@@ -48,7 +48,7 @@ whose path then starts with the lineage. \code{NULL} clusters all observations t
 
 \item{min_size}{Clusters smaller than this stay with their parent node.}
 
-\item{exact_max}{Largest group clustered exactly.}
+\item{exact_max}{Largest group clustered exactly; a whole number of at least 2 x \code{min_size}.}
 
 \item{holdout}{Optional logical vector by observation: left out of the tree, then placed and scored.}
 
@@ -99,6 +99,8 @@ Exact BHC costs about n^2 likelihood evaluations. For a group larger than \code{
 (Heller and Ghahramani 2005b) is used: exact BHC on \code{exact_max} observations drawn at random, its top
 split extended to the rest by predictive likelihood, and both sides handled the same way. BHC's quantities
 are then computed exactly on the resulting tree.
+A set whose sample has no split with \code{min_size} observations on each side is clustered exactly if it holds
+at most 2 x \code{exact_max} observations, and is otherwise cut into two random halves, each handled the same way.
 }
 
 \section{Speed}{

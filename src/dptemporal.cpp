@@ -152,6 +152,12 @@ struct Cluster {
     std::vector<int>().swap(pos);
     std::unordered_map<int, Tok>().swap(sp);
   }
+  // A closed cluster's label counts are never read again. Without this, every cluster ever opened (one per
+  // unlabelled observation of the first slice, plus each new cluster a draw opens) kept 2 x L doubles to the end.
+  void free_labels() {
+    std::vector<double>().swap(carry_lab);
+    std::vector<double>().swap(now_lab);
+  }
 
   // log(n_now + mass) and lgam(lik_total + Vb), cached against the argument they were computed at, so a
   // value is reused only when the argument is the same double (draw scores every live cluster for every
@@ -1234,14 +1240,29 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
     pool_b = U > 0 ? pool_mass / U : b;
     return U;
   };
+  // Speed (bit for bit): within a slice only the tokens of its observations (slice_tok, in token order) can
+  // have now_tok != 0, so the sums over now_tok run over those, in the same order, skipping the same zeros.
+  // The pool's carried total C does not change within a slice, so it is summed once per slice (pool_C).
+  std::vector<double> pool_C;
+  auto set_pool_C = [&]() {
+    pool_C.assign(K.size(), 0.0);
+    for (int k = 0; k < static_cast<int>(K.size()); k++) {
+      const Cluster& c = K[k];
+      if (!c.open || c.sparse || c.carry_total <= 0) continue;
+      double C = 0;
+      for (int v = 0; v < V; v++) if (in_pool[v]) C += c.carry_tok[v];
+      pool_C[k] = C;
+    }
+  };
   auto shock_lbf = [&]() {
     double out = 0;
     for (int k = 0; k < static_cast<int>(K.size()); k++) {
       const Cluster& c = K[k];
       if (!c.open || c.sparse || c.carry_total <= 0 || c.now_total <= 0) continue;
       if (use_pool) {
-        double C = 0, N = 0;
-        for (int v = 0; v < V; v++) if (in_pool[v]) { C += c.carry_tok[v]; N += c.now_tok[v]; }
+        const double C = pool_C[k];
+        double N = 0;
+        for (int v : slice_tok) if (in_pool[v]) N += c.now_tok[v];
         if (C <= 0 || N <= 0) continue;
         double d = 0;
         for (int side = 0; side < 2; side++) {
@@ -1249,7 +1270,7 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
           const double f = st / C + rho;
           const double A = st + rho * C;
           double l = lgam(A + pool_mass) - lgam(A + N + pool_mass);
-          for (int v = 0; v < V; v++) {
+          for (int v : slice_tok) {
             const double n = c.now_tok[v];
             if (n == 0 || !in_pool[v]) continue;
             const double a = f * c.carry_tok[v] + pool_b;
@@ -1266,7 +1287,7 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
         const double f = st / c.carry_total + rho;
         const double A = st + rho * c.carry_total;
         double l = lgam(A + Vb) - lgam(A + c.now_total + Vb);
-        for (int v = 0; v < V; v++) {
+        for (int v : slice_tok) {
           const double n = c.now_tok[v];
           if (n == 0) continue;
           const double a = f * c.carry_tok[v] + b;
@@ -1428,6 +1449,8 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
         }
       }
       cb.open = false;
+      cb.free_labels();
+      if (use_acc) ac[B] = AccCache();
       std::vector<double>().swap(cb.carry_tok);
       std::vector<double>().swap(cb.now_tok);
       std::vector<double>().swap(cb.tot);
@@ -1558,7 +1581,10 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
     double shock_lsum = 0;
     int shock_draws = 0;
     if (detect && t > 0 && !E.empty()) {
-      if (use_pool) pool_n[t] = set_pool(t);
+      if (use_pool) {
+        pool_n[t] = set_pool(t);
+        set_pool_C();
+      }
       shock = true;
       set_strength(flux_tight);
     }
@@ -1688,7 +1714,7 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
       // split-merge proposals, if any.
       use_near = split_merge > 0 && sm_near > 0 && E.size() > 1;
       if (use_near) nearest(E);
-      if (split_merge > 0) {
+      if (split_merge > 0 || (detect && t > 0)) {  // split-merge's log_slice and the shock switch read it
         std::vector<char> in_slice(V, 0);
         slice_tok.clear();
         for (int i : E) {
@@ -1849,6 +1875,8 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
         }
         c.open = false;
         c.free_tokens();
+        c.free_labels();
+        if (use_acc) ac[k] = AccCache();
         continue;
       }
       c.make_dense(V);
@@ -1878,6 +1906,8 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
           }
         }
         c.open = false;
+        c.free_labels();
+        if (use_acc) ac[k] = AccCache();
         std::vector<double>().swap(c.carry_tok);
         std::vector<double>().swap(c.now_tok);
         std::vector<double>().swap(c.tot);
