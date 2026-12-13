@@ -1,5 +1,13 @@
 # lineagedp (development version)
 
+* `lineage_fit()`: a flux date now marks the slice that holds it when `slice_days` is not a whole number
+  (whole-day slices are unchanged). `sweeps` must be a finite whole number (`Inf` used to run no sweeps), and
+  `restarts` whose seeds would pass 2^32 stop before the first run instead of partway through.
+
+* `lineage_bhc()` places held-out observations faster with the same scores: each placement step reads only
+  the observations it needs, takes the absent-feature sums only at the cluster sizes used, and builds each
+  cluster's statistics with one sort.
+
 * `lineage_fit()` checks its input more closely: `data` that is not a data frame, an infinite `count`, or
   data where every row has weight 0 is now an error with a clear message. A `part_weights` entry for a
   part not in the data warns (it is most likely a typo, such as `sideboard` for `side`), and so do

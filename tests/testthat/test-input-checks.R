@@ -36,3 +36,22 @@ test_that("the unknown-weights warning comes once, however many restarts", {
                       warning = function(cnd) { w <<- w + 1; invokeRestart("muffleWarning") })
   expect_equal(w, 1)
 })
+
+test_that("sweeps must be a finite whole number", {
+  sim <- simulate_lineages(weeks = 3, obs_per_week = 10, seed = 1)
+  expect_error(lineage_fit(sim$data, sim$info$date, sweeps = Inf), "sweeps")
+  expect_error(lineage_fit(sim$data, sim$info$date, sweeps = 2.5), "sweeps")
+})
+
+test_that("restarts whose seeds would pass 2^32 stop before any run", {
+  sim <- simulate_lineages(weeks = 3, obs_per_week = 10, seed = 1)
+  expect_error(lineage_fit(sim$data, sim$info$date, seed = 2^32 - 10, restarts = 2), "2\\^32")
+})
+
+test_that("a flux date marks the slice that holds it, with a fractional slice_days too", {
+  sim <- simulate_lineages(weeks = 6, obs_per_week = 10, seed = 1)
+  t0 <- min(as.Date(sim$info$date))
+  # slices of 3.5 days start at t0, t0 + 3.5, t0 + 7, ...; t0 + 10 is in the slice starting at t0 + 7
+  fit <- lineage_fit(sim$data, sim$info$date, slice_days = 3.5, flux_dates = t0 + 10, flux_days = 0.5)
+  expect_equal(which(fit$slices$flux), 3L)
+})
