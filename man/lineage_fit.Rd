@@ -34,7 +34,9 @@ lineage_fit(
   group_start = TRUE,
   min_mass = 0.05,
   sweeps = 30,
+  greedy = 0,
   seed = 1,
+  restarts = 1,
   holdout = NULL,
   merge = FALSE,
   merge_window = 3,
@@ -153,7 +155,13 @@ sweeps (the default). \code{FALSE} places them one at a time after the first sli
 
 \item{sweeps}{Gibbs sweeps per slice.}
 
+\item{greedy}{Greedy sweeps after the \code{sweeps} sampled ones in each slice (see the Restarts section). 0,
+the default, turns them off.}
+
 \item{seed}{Seed for the sampler. The same data and seed always give the same fit.}
+
+\item{restarts}{Independent runs of the sampler; the one with the highest log joint is kept (see the
+Restarts section). 1, the default, is the single run at \code{seed}.}
 
 \item{holdout}{Optional logical vector, laid out like \code{date}: observations to leave out of the fit
 and score by their log predictive probability (\code{heldout} in the value). Comparing these scores
@@ -201,7 +209,8 @@ An object of class \code{lineage_fit}, a list with:
 id, numbered in order of first appearance; \code{NA} for held-out observations).}
 \item{\code{slices}}{One row per slice: \code{slice}, \code{from} (its first day), \code{n} (observations fitted) and
 \code{flux} (whether the weaker carry applied); with \code{flux_detect}, also \code{flux_p} (the switch's mean
-conditional probability of flux over the slice's sweeps).}
+conditional probability of flux over the slice's sweeps); and \code{log_joint}, the slice's log joint at
+the end of its sweeps (see the Restarts section).}
 \item{\code{clusters}}{One row per lineage and slice it has observations in: \code{slice}, \code{lineage}, \code{n}
 and \code{carried} (its decayed mass coming into the slice).}
 \item{\code{merges}}{With \code{merge = TRUE}, one row per merge: \code{slice} (the first slice the two go on as
@@ -213,6 +222,8 @@ observations at the end of the slice: \code{slice}, \code{lineage} (the new line
 with merges, \code{obs$lineage} without) and \code{parent} (the lineage it was split from; \code{NA} if that
 cluster kept no observations). \code{NULL} otherwise. Without split-merge the sampler never splits a
 lineage: every new lineage is opened from the base measure, with no parent.}
+\item{\code{restarts}}{With \code{restarts} above 1, one row per run: \code{restart}, \code{seed}, \code{log_joint} (summed
+over slices) and \code{chosen}. \code{NULL} otherwise.}
 \item{\code{heldout}}{With \code{holdout}, one row per held-out observation: \code{obs}, and its log predictive
 probability \code{ahead} (before its slice is fitted, as a forecast) and \code{within} (after).}
 \item{\code{params}}{The settings, the labels used, the vocabulary size and the per-slice decay.}
@@ -357,6 +368,27 @@ observation's signature items are its distinct items with a positive count, leav
 \code{split_guard_drop} and items in parts other than \code{split_guard_parts}; by default the items and parts
 given a weight below 1 (lands and the sideboard in the card-game setup). \code{split_guard = NULL} turns the
 guard off.
+}
+
+\section{Restarts and greedy sweeps}{
+
+A Gibbs sampler that starts from different seeds can settle in different lineages, and split-merge moves
+rarely undo it once a slice's big clusters have formed. With \code{restarts} above 1, the whole fit is run
+that many times, restart \code{r} from seed \code{seed + 100000 (r - 1)} (so restart 1 is the fit at \code{seed}), and
+the run with the highest log joint, summed over slices, is kept, as an EM fit of a latent class model
+keeps its best of several random starts. Each slice's log joint is
+log p(items, lineages | earlier slices) at the end of its sweeps: the CRP prior given the carried masses
+and the Dirichlet-multinomial marginal of each lineage's items given its carried mix (with labels, their
+tempered marginal too), as in the split-merge acceptance ratio. It is in \code{slices$log_joint} of every fit.
+A fit with restarts costs \code{restarts} fits; \code{restarts} lists every run and the one kept.
+
+A Gibbs sweep places every observation by a draw, so an observation that fits two lineages about
+equally well lands in either, and two seeds disagree on it even when they found the same lineages.
+With \code{greedy} above 0, each slice's sampled sweeps are followed by that many greedy sweeps (iterated
+conditional modes), which move every observation to its most probable cluster, a new one included, and
+make no split-merge proposals. The slice then ends at a local mode of its log joint, the way a latent
+class model reports each observation's most probable class, and the next slice carries that mode.
+With restarts, the log joints compared are then those of modes rather than of single draws.
 }
 
 \examples{

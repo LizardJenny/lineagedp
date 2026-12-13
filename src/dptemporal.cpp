@@ -202,7 +202,7 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
                      NumericVector flux_logodds = NumericVector(), double flux_temper = 1,
                      int carry_asked = 0, int verbose = 0,
                      IntegerVector pool_ptr = IntegerVector(), IntegerVector pool_idx = IntegerVector(),
-                     double pool_mass = NA_REAL) {
+                     double pool_mass = NA_REAL, int greedy = 0) {
   // ---- Tokenise ------------------------------------------------------------------------------------
   int V = 0;
   std::vector<Obs> obs = tokenise(row_obs, row_key, row_x, n, V);
@@ -792,6 +792,7 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
   // Draw a cluster for observation i (already removed from its old one). Returns a new cluster's index
   // if the draw is "new".
   std::vector<int> z(n, -1);
+  bool greedy_now = false;  // true in the greedy sweeps that end a slice
   std::vector<double> lp, acc;
   std::vector<int> cand;
   auto draw = [&](int i) {
@@ -841,7 +842,15 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
     lp[c] = std::log(alpha) + new_ll[i] + (!bag[i].empty() ? lam * (use_acc ? acc_new(i) : bag_new[i]) : 0);
     cand[c++] = -1;
 
-    const int k = cand[sample_log(lp, c, rng)];
+    // Greedy sweeps (see the sweeps below) take the most probable choice instead of a draw; the first of
+    // equal scores wins.
+    int pick = 0;
+    if (greedy_now) {
+      for (int q = 1; q < c; q++) if (lp[q] > lp[pick]) pick = q;
+    } else {
+      pick = sample_log(lp, c, rng);
+    }
+    const int k = cand[pick];
     return k < 0 ? make() : k;
   };
 
@@ -1175,6 +1184,7 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
   if (detect && !(flux_detect < 1)) Rcpp::stop("flux_detect must be in (0, 1)");
   std::vector<double> flux_p(T, NA_REAL);
   std::vector<double> flux_lbf(T, NA_REAL);  // the switch's mean log Bayes factor over the slice's draws (untempered)
+  std::vector<double> log_joint(T, 0.0);  // each slice's log joint at the end of its sweeps (see below)
   // Per-slice prior log-odds (flux_logodds, one per slice; 12 Dec 2026) replace the flat flux_detect when
   // given, and flux_temper scales the evidence. Defaults: flat prior, temper 1 (the exact conditional).
   const bool per_slice = flux_logodds.size() > 0;
@@ -1695,7 +1705,13 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
       std::vector<int> snap;
       if (stop_after > 0) for (int i : E) snap.push_back(z[i]);
       int still = 0;
-      for (int sw = 0; sw < sweeps; sw++) {
+      // greedy > 0: that many more sweeps after the sampled ones, each moving every observation to its most
+      // probable cluster (iterated conditional modes), without split-merge proposals. They end the slice at a
+      // local mode of its log joint, so that observations between two lineages are not placed by a coin toss
+      // (as a latent class model reports each person's most probable class). Off (0), no extra sweep runs
+      // and fits are bit for bit as before.
+      for (int sw = 0; sw < sweeps + greedy; sw++) {
+        greedy_now = sw >= sweeps;
         for (int q = static_cast<int>(order.size()) - 1; q > 0; q--) {
           const int j = static_cast<int>(std::floor(rng() * (q + 1)));
           std::swap(order[q], order[j]);
@@ -1706,7 +1722,7 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
           z[i] = k;
           add(k, i, 1);
         }
-        for (int r = 0; r < split_merge; r++) sm_move(E);
+        if (!greedy_now) for (int r = 0; r < split_merge; r++) sm_move(E);
         compact();
         if (detect && t > 0) {
           // Gibbs step for the switch given the slice's assignments: only the carried clusters' item
@@ -1737,6 +1753,35 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
           if (still >= stop_after) break;
         }
       }
+    }
+
+    greedy_now = false;
+
+    // The slice's log joint, log p(items, assignments | earlier slices), at the end of its sweeps: the sum of
+    // log_slice over its clusters (the CRP numerators and the item marginals) less the CRP normaliser,
+    // sum over q of log(alpha + carried mass + q). lineage_fit(restarts = ) keeps the run whose summed log
+    // joint is highest. Labels enter as in log_slice. Reads the state only and draws no random number, so
+    // fits are bit for bit as before.
+    if (!E.empty()) {
+      std::vector<char> in_slice(V, 0);
+      slice_tok.clear();
+      for (int i : E) {
+        for (int v : obs[i].tok) {
+          if (!in_slice[v]) {
+            in_slice[v] = 1;
+            slice_tok.push_back(v);
+          }
+        }
+      }
+      std::sort(slice_tok.begin(), slice_tok.end());
+      double lj = 0, M = 0;
+      for (int k = 0; k < static_cast<int>(K.size()); k++) {
+        if (!K[k].open) continue;
+        if (K[k].mass > 0) M += K[k].mass;
+        if (K[k].n_now > 0) lj += log_slice(k);
+      }
+      for (size_t q = 0; q < E.size(); q++) lj -= std::log(alpha + M + static_cast<double>(q));
+      log_joint[t] = lj;
     }
 
     if (detect) {
@@ -1849,7 +1894,7 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
   NumericVector flux_p_out(flux_p.begin(), flux_p.end());
 
   return List::create(
-      _["z"] = wrap(z), _["slice"] = wrap(slice), _["slice_n"] = slice_n, _["flux"] = flux_out, _["flux_p"] = flux_p_out, _["flux_lbf"] = wrap(flux_lbf), _["flux_pool_n"] = wrap(pool_n),
+      _["z"] = wrap(z), _["slice"] = wrap(slice), _["slice_n"] = slice_n, _["flux"] = flux_out, _["flux_p"] = flux_p_out, _["flux_lbf"] = wrap(flux_lbf), _["log_joint"] = wrap(log_joint), _["flux_pool_n"] = wrap(pool_n),
       _["t0"] = t0, _["cl_slice"] = wrap(out_slice), _["cl_id"] = wrap(out_id),
       _["cl_n"] = wrap(out_n), _["cl_carried"] = wrap(out_carried), _["ahead"] = ahead,
       _["within"] = within, _["V"] = V, _["delta"] = delta,
