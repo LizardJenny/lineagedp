@@ -50,14 +50,15 @@
 namespace {
 
 // lgamma without the write to the global signgam that std::lgamma makes, since this runs on several
-// threads. Windows (MinGW / UCRT) has no lgamma_r; there std::lgamma is used. It gives the same value,
-// and the only shared write is to signgam, which nothing here reads.
+// threads. lgamma_r is a glibc extension: macOS (libc++) and Windows (MinGW / UCRT) don't declare it, so
+// there std::lgamma is used. It gives the same value, and the only shared write is to signgam, which
+// nothing here reads.
 inline double lgam_r(double x) {
-#if defined(_WIN32)
-  return std::lgamma(x);
-#else
+#if defined(__GLIBC__)
   int sg;
   return ::lgamma_r(x, &sg);
+#else
+  return std::lgamma(x);
 #endif
 }
 
