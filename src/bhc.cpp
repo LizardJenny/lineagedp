@@ -544,8 +544,9 @@ int bhc_exact(Engine& e, const std::vector<int>& ids, std::vector<Node>& nodes, 
     }
     alive[c.a] = alive[c.b] = 0;
     if (!keep_stats) {
-      if (c.a >= e.d.n) Stat().key.swap(stats[c.a].key);
-      if (c.b >= e.d.n) Stat().key.swap(stats[c.b].key);
+      // merged internal nodes are not needed again: free all of their statistics, not only the keys
+      if (c.a >= e.d.n) stats[c.a] = Stat();
+      if (c.b >= e.d.n) stats[c.b] = Stat();
     }
     mark(id);
     remaining--;
@@ -575,6 +576,10 @@ void recompute(Engine& e, std::vector<Node>& nodes, std::vector<Stat>& stats, in
   k.left = a;
   k.right = b;
   nodes[x] = k;
+  // the children's statistics are not read again (leaves are kept): free them, so the tree's peak memory
+  // is one root-to-leaf path rather than every internal node
+  if (a >= e.d.n) stats[a] = Stat();
+  if (b >= e.d.n) stats[b] = Stat();
 }
 
 int bhc_random(Engine& e, Engine& es, const std::vector<int>& ids, std::vector<Node>& nodes,
@@ -588,20 +593,48 @@ int bhc_random(Engine& e, Engine& es, const std::vector<int>& ids, std::vector<N
   }
   std::vector<int> sub(pool.begin(), pool.begin() + m);
   std::sort(sub.begin(), sub.end());
-  std::vector<Node> tn(nodes.begin(), nodes.begin() + e.d.n);
-  std::vector<Stat> ts(stats.begin(), stats.begin() + e.d.n);
+  // Join the trees of two parts of the set under a new node (its quantities are set by recompute).
+  auto join = [&](const std::vector<int>& left, const std::vector<int>& right) {
+    const int a = bhc_random(e, es, left, nodes, stats, log_alpha, m, min_side, rng, depth + 1);
+    const int b = bhc_random(e, es, right, nodes, stats, log_alpha, m, min_side, rng, depth + 1);
+    Node k;
+    k.left = a;
+    k.right = b;
+    nodes.push_back(k);
+    stats.emplace_back();
+    return static_cast<int>(nodes.size()) - 1;
+  };
+  // A set the sample gives no usable split for is clustered exactly while that stays affordable (up to 2 m
+  // observations, 4 times the cost of the sample). A bigger one (a large, homogeneous lineage) would cost
+  // n^2 time and memory exactly, so it is cut into two random halves instead, each handled the same way.
+  // The halves' top merges then score as one cluster, as the set is. Draws no random number.
+  auto no_split = [&]() {
+    if (static_cast<int>(ids.size()) <= 2 * m) return bhc_exact(e, ids, nodes, stats, log_alpha, false);
+    const size_t h = pool.size() / 2;
+    std::vector<int> left(pool.begin(), pool.begin() + h), right(pool.begin() + h, pool.end());
+    std::sort(left.begin(), left.end());
+    std::sort(right.begin(), right.end());
+    return join(left, right);
+  };
+  // The sample's tree reads only the sampled leaves: copy those, not every leaf of the data.
+  std::vector<Node> tn(e.d.n);
+  std::vector<Stat> ts(e.d.n);
+  for (int x : sub) {
+    tn[x] = nodes[x];
+    ts[x] = stats[x];
+  }
   const int r = bhc_exact(e, sub, tn, ts, log_alpha, true);
   // Outlier rule: the sample's top split often cuts off one or a few outlying observations. Splitting on
   // that would peel them off one level at a time, so descend into the bigger side until both sides hold
   // at least min_side sampled observations. With no such split anywhere in the sample tree (it only peels
-  // off outliers), the set is clustered exactly, as when every observation goes to one side.
+  // off outliers), see no_split above.
   int top = r;
   while (tn[top].left >= 0) {
     const int a = tn[top].left, b = tn[top].right;
     if (tn[a].n >= min_side && tn[b].n >= min_side) break;
     top = tn[a].n >= tn[b].n ? a : b;
   }
-  if (tn[top].left < 0) return bhc_exact(e, ids, nodes, stats, log_alpha, false);
+  if (tn[top].left < 0) return no_split();
   const int L = tn[top].left, R = tn[top].right;
   // The sampled observations keep the side the sample's tree put them on (Heller and Ghahramani's
   // filtering step only places the others). Scoring them like the rest would count each one twice on its
@@ -639,15 +672,8 @@ int bhc_random(Engine& e, Engine& es, const std::vector<int>& ids, std::vector<N
   // the sample's copies of every leaf are not needed below: free them before recursing
   std::vector<Node>().swap(tn);
   std::vector<Stat>().swap(ts);
-  if (left.empty() || right.empty()) return bhc_exact(e, ids, nodes, stats, log_alpha, false);
-  const int a = bhc_random(e, es, left, nodes, stats, log_alpha, m, min_side, rng, depth + 1);
-  const int b = bhc_random(e, es, right, nodes, stats, log_alpha, m, min_side, rng, depth + 1);
-  Node k;
-  k.left = a;
-  k.right = b;
-  nodes.push_back(k);
-  stats.emplace_back();
-  return static_cast<int>(nodes.size()) - 1;
+  if (left.empty() || right.empty()) return no_split();
+  return join(left, right);
 }
 
 void read_obs(Data& d, List obs_tok, List obs_lev) {

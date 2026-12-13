@@ -10,6 +10,17 @@
 
 * `hellinger()` of a mix with itself is exactly 0 on every platform (it was 1.5e-8 on macOS).
 
+* `lineage_bhc()` no longer crashes R when `carry > 0` and a date is missing: it stops with an error.
+
+* `lineage_bhc()`: `exact_max` must now be a whole number of at least 2 x `min_size`. Randomized BHC no longer
+  clusters a whole large group exactly (n^2 time and memory) when its sample has no balanced split: a set of
+  more than 2 x `exact_max` observations is cut into two random halves instead. Smaller sets, and every set
+  with a usable split, get the same tree as before.
+
+* Faster with the same results: randomized BHC copies only the sampled observations' statistics, merged
+  statistics are freed once used, `flux_detect`'s switch sums over the slice's items only, and closed
+  lineages free their label counts.
+
 * `lineage_fit(restarts = )`: run the sampler from that many seeds (restart `r` from
   `seed + 100000 (r - 1)`) and keep the run with the highest log joint, as an EM fit of a latent class model
   keeps its best start. Every fit now reports each slice's log joint at the end of its sweeps in

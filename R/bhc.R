@@ -32,6 +32,8 @@
 #' (Heller and Ghahramani 2005b) is used: exact BHC on `exact_max` observations drawn at random, its top
 #' split extended to the rest by predictive likelihood, and both sides handled the same way. BHC's quantities
 #' are then computed exactly on the resulting tree.
+#' A set whose sample has no split with `min_size` observations on each side is clustered exactly if it holds
+#' at most 2 x `exact_max` observations, and is otherwise cut into two random halves, each handled the same way.
 #'
 #' @section Speed:
 #' Candidate merges are scored on `options(lineagedp.threads = k)` threads (default 1); the tree is the same
@@ -55,7 +57,7 @@
 #' @param carry,half_life,slice_days The temporal likelihood (see the section on time).
 #' @param rho Depth rule (see the section on depth).
 #' @param min_size Clusters smaller than this stay with their parent node.
-#' @param exact_max Largest group clustered exactly.
+#' @param exact_max Largest group clustered exactly; a whole number of at least 2 x `min_size`.
 #' @param holdout Optional logical vector by observation: left out of the tree, then placed and scored.
 #' @param seed Seed for randomized BHC.
 #' @return An object of class `lineage_bhc`: `obs` (`obs`, `lineage`, `node`, `depth`, `path`, `cluster`,
@@ -84,6 +86,11 @@ lineage_bhc <- function(data, date = NULL, fit = NULL, item_weights = NULL, part
   }
   if (!(is.numeric(carry) && length(carry) == 1 && carry >= 0)) stop("`carry` must be 0 or more", call. = FALSE)
   if (!(levels %in% 2:8)) stop("`levels` must be 2 to 8", call. = FALSE)
+  # Randomized BHC needs a sample big enough to hold a split with min_size observations on each side.
+  if (!(is.numeric(exact_max) && length(exact_max) == 1 && is.finite(exact_max) && exact_max == floor(exact_max) &&
+        exact_max >= 2 * max(1, min_size))) {
+    stop("`exact_max` must be a whole number of at least 2 x `min_size`", call. = FALSE)
+  }
   item_weights <- check_weights(item_weights, "item_weights")
   part_weights <- check_weights(part_weights, "part_weights")
 
@@ -97,7 +104,12 @@ lineage_bhc <- function(data, date = NULL, fit = NULL, item_weights = NULL, part
   slice <- rep(0L, n)
   if (carry > 0) {
     if (is.null(date)) stop("`date` is needed with `carry > 0`", call. = FALSE)
-    d <- as.Date(per_obs(date, ids, "date"))
+    d <- tryCatch(as.Date(per_obs(date, ids, "date")),
+                  error = function(e) stop("`date` must be dates or \"YYYY-MM-DD\" strings", call. = FALSE))
+    if (anyNA(d)) {
+      stop("every observation needs a date with `carry > 0` (observation ", ids[which(is.na(d))[1]], " has none)",
+           call. = FALSE)
+    }
     slice <- as.integer(floor(as.numeric(d - min(d)) / slice_days))
   }
 
