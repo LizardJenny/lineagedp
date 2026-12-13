@@ -16,15 +16,15 @@ checks what the model finds against the truth: lineages that drift, lineages tha
 changes every lineage at once. All item and lineage names are made up.
 
 An observation here is a set of counted items with a date. In a card game it is a decklist (items are cards); in
-legislation, a bill (items are provisions); in malware analysis, a sample (items are features); for software, a
-project's stack (items are dependencies).
+a survey, a respondent (items are the issues they name or take a position on); in malware analysis, a sample
+(items are features); for software, a project's stack (items are dependencies).
 
 ## Data
 
 `simulate_lineages()` makes half a year of weekly observations. Six lineages are there at the start and two more
 are born (weeks 6 and 18). In week 10 one lineage gets an offshoot: a new lineage with the parent's items but four
 of them changed, which goes on beside its parent. Each lineage swaps an item now and then, and a flux event in
-week 14 (a ban in a card game, a new law for legislation) makes every lineage swap three items at once.
+week 14 (a ban in a card game, an election for a survey) makes every lineage swap three items at once.
 
 ```{r}
 library(lineagedp)

@@ -6,8 +6,8 @@
 #'
 #' @section Data:
 #' An observation is a set of counted items with a date. In a card game it is a decklist and its cards;
-#' in legislation, a bill and the provisions or acts it cites; in malware analysis, a sample and its
-#' features; for software, a project and its dependencies.
+#' in a survey, a respondent and the issues they name or take a position on; in malware analysis, a
+#' sample and its features; for software, a project and its dependencies.
 #'
 #' `data` is in long form, one row per item of each observation. Items can optionally be split into
 #' *parts*, such as a deck's main deck and sideboard, or a project's runtime and development
@@ -66,7 +66,7 @@
 #' bit for bit as without it.
 #'
 #' @section Flux:
-#' Some dates bring sudden change: a ban or a set release in a card game, a new parliament, a major
+#' Some dates bring sudden change: a ban or a set release in a card game, an election, a major
 #' framework release. Lineages then change many items at once and a strong carried prior would cut them
 #' in two. For `flux_days` after each of `flux_dates`, the carry is `flux_carry` instead of `carry`.
 #'
