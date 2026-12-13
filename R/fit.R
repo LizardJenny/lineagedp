@@ -121,6 +121,17 @@
 #' `split_guard_drop` and items in parts other than `split_guard_parts`; by default the items and parts
 #' given a weight below 1 (lands and the sideboard in the card-game setup). `split_guard = NULL` turns the
 #' guard off.
+#' @section Restarts:
+#' A Gibbs sampler that starts from different seeds can settle in different lineages, and split-merge moves
+#' rarely undo it once a slice's big clusters have formed. With `restarts` above 1, the whole fit is run
+#' that many times, restart `r` from seed `seed + 100000 (r - 1)` (so restart 1 is the fit at `seed`), and
+#' the run with the highest log joint, summed over slices, is kept, as an EM fit of a latent class model
+#' keeps its best of several random starts. Each slice's log joint is
+#' log p(items, lineages | earlier slices) at the end of its sweeps: the CRP prior given the carried masses
+#' and the Dirichlet-multinomial marginal of each lineage's items given its carried mix (with labels, their
+#' tempered marginal too), as in the split-merge acceptance ratio. It is in `slices$log_joint` of every fit.
+#' A fit with restarts costs `restarts` fits; `restarts` lists every run and the one kept.
+#'
 #' @param data A data frame with one row per item of each observation: columns `obs` (the
 #'   observation's id), `item` and `count`, and optionally `part` (any labels; all one part if absent).
 #' @param date The date of each observation: a `Date` or `"YYYY-MM-DD"` vector, either named by
@@ -216,6 +227,8 @@
 #' @param verbose Print a line after each slice is fitted, to follow a long fit: the slice, its
 #'   observations, the lineages used in it, the lineages still open (carried) and the time elapsed.
 #'   Printing does not change the fit: a verbose fit is the same, to the last draw, as a quiet one.
+#' @param restarts Independent runs of the sampler; the one with the highest log joint is kept (see the
+#'   Restarts section). 1, the default, is the single run at `seed`.
 #' @param holdout Optional logical vector, laid out like `date`: observations to leave out of the fit
 #'   and score by their log predictive probability (`heldout` in the value). Comparing these scores
 #'   across settings is the way to tune `carry` and the rest without ground truth.
@@ -226,7 +239,8 @@
 #'     id, numbered in order of first appearance; `NA` for held-out observations).}
 #'   \item{`slices`}{One row per slice: `slice`, `from` (its first day), `n` (observations fitted) and
 #'     `flux` (whether the weaker carry applied); with `flux_detect`, also `flux_p` (the switch's mean
-#'     conditional probability of flux over the slice's sweeps).}
+#'     conditional probability of flux over the slice's sweeps); and `log_joint`, the slice's log joint at
+#'     the end of its sweeps (see the Restarts section).}
 #'   \item{`clusters`}{One row per lineage and slice it has observations in: `slice`, `lineage`, `n`
 #'     and `carried` (its decayed mass coming into the slice).}
 #'   \item{`merges`}{With `merge = TRUE`, one row per merge: `slice` (the first slice the two go on as
@@ -238,6 +252,8 @@
 #'     with merges, `obs$lineage` without) and `parent` (the lineage it was split from; `NA` if that
 #'     cluster kept no observations). `NULL` otherwise. Without split-merge the sampler never splits a
 #'     lineage: every new lineage is opened from the base measure, with no parent.}
+#'   \item{`restarts`}{With `restarts` above 1, one row per run: `restart`, `seed`, `log_joint` (summed
+#'     over slices) and `chosen`. `NULL` otherwise.}
 #'   \item{`heldout`}{With `holdout`, one row per held-out observation: `obs`, and its log predictive
 #'     probability `ahead` (before its slice is fitted, as a forecast) and `within` (after).}
 #'   \item{`params`}{The settings, the labels used, the vocabulary size and the per-slice decay.}
@@ -290,6 +306,7 @@ lineage_fit <- function(data,
                         min_mass = 0.05,
                         sweeps = 30,
                         seed = 1,
+                        restarts = 1,
                         holdout = NULL,
                         merge = FALSE,
                         merge_window = 3,
@@ -308,7 +325,11 @@ lineage_fit <- function(data,
                         split_guard_drop = NULL,
                         carry_items = c("all", "asked"),
                         verbose = FALSE) {
-  fit_temporal(data = data,
+  if (!(is.numeric(restarts) && length(restarts) == 1 && is.finite(restarts) && restarts >= 1 &&
+        restarts == round(restarts))) {
+    stop("`restarts` must be a whole number, 1 or more", call. = FALSE)
+  }
+  run <- function(s) fit_temporal(data = data,
                date = date,
                label = label,
                item_weights = item_weights,
@@ -337,7 +358,7 @@ lineage_fit <- function(data,
                group_start = group_start,
                min_mass = min_mass,
                sweeps = sweeps,
-               seed = seed,
+               seed = s,
                holdout = holdout,
                merge = merge,
                merge_window = merge_window,
@@ -356,6 +377,24 @@ lineage_fit <- function(data,
                split_guard_drop = split_guard_drop,
                carry_items = carry_items,
                verbose = verbose)
+  if (restarts == 1) return(run(seed))
+  # Restart r runs the sampler from seed + 100000 (r - 1), so restart 1 is the fit at `seed` itself, and
+  # the fit with the highest log joint (summed over slices) is kept.
+  seeds <- seed + 100000 * (seq_len(restarts) - 1)
+  best <- NULL
+  lj <- numeric(restarts)
+  for (r in seq_len(restarts)) {
+    if (verbose) message(sprintf("restart %d/%d (seed %s)", r, restarts, format(seeds[r])))
+    f <- run(seeds[r])
+    lj[r] <- sum(f$slices$log_joint)
+    if (is.null(best) || lj[r] > max(lj[seq_len(r - 1)])) best <- f
+  }
+  chosen <- which.max(lj)
+  best$restarts <- data.frame(restart = seq_len(restarts), seed = seeds, log_joint = lj,
+                              chosen = seq_len(restarts) == chosen)
+  best$params$seed <- seed
+  best$params$restarts <- restarts
+  best
 }
 
 # The sampler behind lineage_fit() and lineage_baseline(). `rho` adds the decayed carried counts on top of
@@ -774,7 +813,8 @@ fit_temporal <- function(data,
     slice = seq_len(n_slices),
     from = first_day + (seq_len(n_slices) - 1) * slice_days,
     n = out$slice_n,
-    flux = out$flux
+    flux = out$flux,
+    log_joint = out$log_joint
   )
   if (flux_detect > 0) {
     slice_table$flux_p <- out$flux_p

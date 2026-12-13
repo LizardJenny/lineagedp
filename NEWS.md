@@ -1,5 +1,11 @@
 # lineagedp (development version)
 
+* `lineage_fit(restarts = )`: run the sampler from that many seeds (restart `r` from
+  `seed + 100000 (r - 1)`) and keep the run with the highest log joint, as an EM fit of a latent class model
+  keeps its best start. Every fit now reports each slice's log joint at the end of its sweeps in
+  `slices$log_joint`; computing it draws no random number, so fits are bit for bit as before. `restarts`
+  can be tuned with `lineage_tune()` like any other argument.
+
 * `lineage_bhc()`: Bayesian hierarchical clustering (Heller and Ghahramani 2005), inside each lineage of a
   fit or over all observations, with an optional temporal likelihood (`carry`, `half_life`) and a label-free
   cut where a merge's posterior falls below 0.5. Groups larger than `exact_max` use randomized BHC; there the
