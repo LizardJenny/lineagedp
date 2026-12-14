@@ -29,6 +29,9 @@
 #' @param data The new observations, in the same long form as for [lineage_fit()], with ids not used in
 #'   `fit`.
 #' @param date,label,holdout As for [lineage_fit()], for the new observations.
+#' @param obs_weights Weights of the new observations, as for [lineage_fit()]; needed if `fit` had them.
+#'   They are rescaled within each new slice, as in one fit of everything, so the update is still that fit
+#'   bit for bit. Given only here, the fit's earlier observations count 1 each.
 #' @param flux_dates More dates of sudden change, added to the fit's.
 #' @param flux_prior More per-slice flux priors (with `flux_detect`), added to the fit's.
 #' @param flux_pool More rows of the card pool (with `flux_detect` and a pool), added to the fit's.
@@ -52,7 +55,7 @@
 #' lineages(fit)
 #' @export
 lineage_update <- function(fit, data, date, label = NULL, holdout = NULL, flux_dates = NULL, flux_prior = NULL,
-                           flux_pool = NULL, verbose = FALSE) {
+                           flux_pool = NULL, verbose = FALSE, obs_weights = NULL) {
   if (!inherits(fit, "lineage_fit")) stop("`fit` must be a fit from lineage_fit()", call. = FALSE)
   if (is.null(fit$state)) {
     stop("`fit` keeps no state to continue from: only fits from lineage_fit() made since lineage_update() was ",
@@ -73,7 +76,7 @@ lineage_update <- function(fit, data, date, label = NULL, holdout = NULL, flux_d
     runs <- lapply(fit$runs, function(f) {
       f$runs <- NULL
       lineage_update(f, data, date, label = label, holdout = holdout, flux_dates = flux_dates,
-                     flux_prior = flux_prior, flux_pool = flux_pool, verbose = verbose)
+                     flux_prior = flux_prior, flux_pool = flux_pool, verbose = verbose, obs_weights = obs_weights)
     })
     return(pick_restart(runs, fit$restarts$seed, fit$params$seed, fit$params$restarts))
   }
@@ -90,8 +93,8 @@ lineage_update <- function(fit, data, date, label = NULL, holdout = NULL, flux_d
     args$flux_prior <- c(old, flux_prior)
   }
   if (!is.null(flux_pool)) args$flux_pool <- rbind(args$flux_pool, flux_pool)
-  do.call(fit_temporal, c(list(data = data, date = date, label = label, holdout = holdout, verbose = verbose,
-                               previous = fit), args))
+  do.call(fit_temporal, c(list(data = data, date = date, label = label, obs_weights = obs_weights,
+                               holdout = holdout, verbose = verbose, previous = fit), args))
 }
 
 #' Place new observations in a fit's lineages

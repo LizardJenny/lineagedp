@@ -10,6 +10,7 @@ lineage_fit(
   label = NULL,
   item_weights = NULL,
   part_weights = NULL,
+  obs_weights = NULL,
   carry = 500,
   flux_dates = NULL,
   flux_carry = 300,
@@ -77,6 +78,9 @@ named count 1. A weight of 0 drops the item.}
 
 \item{part_weights}{Optional named vector: copies in each named part count this much. Parts not
 named count 1.}
+
+\item{obs_weights}{Optional positive weight per observation (survey weights): named by observation
+id, or unnamed in the order observations first appear in \code{data}. See the Weights section.}
 
 \item{carry}{Strength of the carried item mix as a prior, in weighted copies.}
 
@@ -214,13 +218,15 @@ Printing does not change the fit: a verbose fit is the same, to the last draw, a
 An object of class \code{lineage_fit}, a list with:
 \describe{
 \item{\code{obs}}{One row per observation: \code{obs}, \code{date}, \code{label}, \code{slice} and \code{lineage} (an integer
-id, numbered in order of first appearance; \code{NA} for held-out observations).}
+id, numbered in order of first appearance; \code{NA} for held-out observations); with \code{obs_weights},
+also \code{weight} (the weight used, rescaled within its slice).}
 \item{\code{slices}}{One row per slice: \code{slice}, \code{from} (its first day), \code{n} (observations fitted) and
 \code{flux} (whether the weaker carry applied); with \code{flux_detect}, also \code{flux_p} (the switch's mean
 conditional probability of flux over the slice's sweeps); and \code{log_joint}, the slice's log joint at
 the end of its sweeps (see the Restarts section).}
 \item{\code{clusters}}{One row per lineage and slice it has observations in: \code{slice}, \code{lineage}, \code{n}
-and \code{carried} (its decayed mass coming into the slice).}
+and \code{carried} (its decayed mass coming into the slice); with \code{obs_weights}, also \code{weight} (the
+summed weights of its \code{n} observations).}
 \item{\code{merges}}{With \code{merge = TRUE}, one row per merge: \code{slice} (the first slice the two go on as
 one), \code{merged} (the lineage that joined), \code{into}, \code{cos} and \code{log_bf}. \code{NULL} otherwise.}
 \item{\code{split_merge}}{With \code{split_merge} above 0, one row per kind of proposal (\code{split}, \code{merge},
@@ -300,6 +306,17 @@ observations whatever their lineage, which otherwise dominate the counts without
 apart: lands in a card game, or a near-universal dependency. \code{part_weights} does the same for
 parts. The paper's setup for a card game is
 \code{item_weights = setNames(rep(0.3, length(lands)), lands)} and \code{part_weights = c(side = 0.55)}.
+
+\code{obs_weights} weights whole observations, such as survey weights for respondents. An observation of
+weight \code{w} counts as \code{w} identical observations: in its lineage's size (the Chinese restaurant
+process), in its lineage's item mix and what that carries forward, and when it is placed (its items
+are scored as \code{w} copies, the weighted pseudo-likelihood used for survey data). Weights are rescaled
+to average 1 among the fitted observations of each slice, so a slice weighs as much as its number of
+observations and \code{alpha}, \code{carry} and \code{min_mass} keep their meaning; only relative weights within a
+slice matter. Labels are not weighted: a respondent's label counts once whatever its weight.
+Held-out observations are scored unweighted. With weights, \code{obs}, \code{clusters} and \code{\link[=lineages]{lineages()}} get a
+\code{weight} column and \code{\link[=lineage_shares]{lineage_shares()}} gives weighted shares. Without \code{obs_weights}, or with all
+weights equal, the fit is the same as without, bit for bit.
 }
 
 \section{Labels}{

@@ -13,7 +13,8 @@ lineage_update(
   flux_dates = NULL,
   flux_prior = NULL,
   flux_pool = NULL,
-  verbose = FALSE
+  verbose = FALSE,
+  obs_weights = NULL
 )
 }
 \arguments{
@@ -25,6 +26,10 @@ be continued.}
 \code{fit}.}
 
 \item{date, label, holdout}{As for \code{\link[=lineage_fit]{lineage_fit()}}, for the new observations.}
+
+\item{obs_weights}{Weights of the new observations, as for \code{\link[=lineage_fit]{lineage_fit()}}; needed if \code{fit} had them.
+They are rescaled within each new slice, as in one fit of everything, so the update is still that fit
+bit for bit. Given only here, the fit's earlier observations count 1 each.}
 
 \item{flux_dates}{More dates of sudden change, added to the fit's.}
 

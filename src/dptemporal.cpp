@@ -62,7 +62,8 @@ namespace {
 // decayed); "now_" fields hold the observations assigned to it in the current slice.
 struct Cluster {
   double mass = 0;   // carried number of observations, decayed by delta each slice
-  double n_now = 0;  // observations assigned in this slice
+  double n_now = 0;  // observations assigned in this slice (summed weights, with observation weights)
+  int members = 0;   // observations assigned in this slice, counted (kept with observation weights only)
 
   double carry_total = 0;  // total of carry_tok
   double now_total = 0;    // total of now_tok
@@ -210,7 +211,8 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
                      int carry_asked = 0, int verbose = 0,
                      IntegerVector pool_ptr = IntegerVector(), IntegerVector pool_idx = IntegerVector(),
                      double pool_mass = NA_REAL, int greedy = 0, SEXP resume_in = R_NilValue,
-                     int keep_state = 0, int forward = 0, IntegerVector lab_from = IntegerVector()) {
+                     int keep_state = 0, int forward = 0, IntegerVector lab_from = IntegerVector(),
+                     NumericVector obs_w = NumericVector()) {
   // ---- Resume (lineage_update(); 13 Dec 2026) -------------------------------------------------------
   // `resume` is the state a fit ended with (its `state` below, as kept by keep_state): the vocabulary, the
   // generator, the clusters still open with their carried counts, and, with merges, the observations of the
@@ -254,6 +256,21 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
     }
     o.total = 0;
     for (double v : o.val) o.total += v;
+  }
+
+  // Observation weights (survey weights; 14 Dec 2026): observation i counts as w[i] observations in its
+  // cluster's size, and (through row_x, already scaled in R) in its item counts. Ghosts take theirs from the
+  // state (1 if the fit they come from had none). Without obs_w every observation counts 1 and every sum
+  // below is the one it was before weights, bit for bit. Labels are not weighted.
+  const bool weighted = obs_w.size() > 0;
+  if (weighted && obs_w.size() != n_in) Rcpp::stop("obs_w must have one entry per observation");
+  std::vector<double> w(weighted ? n : 0, 1.0);
+  if (weighted) {
+    for (int i = 0; i < n_in; i++) w[i] = obs_w[i];
+    if (resuming && resume.containsElementNamed("ghost_w")) {
+      NumericVector g_w = resume["ghost_w"];
+      for (int g = 0; g < n_ghost; g++) w[n_in + g] = g_w[g];
+    }
   }
 
   const double b = beta;
@@ -783,7 +800,13 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
     if (c.sparse && s > 0 && 4 * c.sp.size() >= static_cast<size_t>(V)) c.make_dense(V);
     c.now_total += s * o.total;
     c.lik_total += s * o.total;
-    c.n_now += s;
+    if (weighted) {
+      c.members += s > 0 ? 1 : -1;
+      // Weights that do not sum back to exactly zero leave a rounding residue; an empty cluster is empty.
+      c.n_now = c.members == 0 ? 0.0 : c.n_now + s * w[i];
+    } else {
+      c.n_now += s;
+    }
     for (int l : bag[i]) {
       c.now_lab[l] += s;
       c.now_lab_total += s;
@@ -1413,6 +1436,7 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
   std::vector<double> mg_cos, mg_bf;
   struct MGroup {
     int k = 0, n = 0, named = 0;
+    double wsum = 0;                    // summed observation weights (used only with weights)
     double X = 0, norm = 1, ml = 0, mn = 0;
     std::vector<int> tok, lab, at;      // tokens, labels and slices in order of first appearance
     std::vector<double> x, lc;          // their counts
@@ -1441,6 +1465,7 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
         MGroup& g = gs[it->second];
         const Obs& o = obs[i];
         g.n++;
+        if (weighted) g.wsum += w[i];
         g.X += merge_evidence * o.total;
         if (std::find(g.at.begin(), g.at.end(), u) == g.at.end()) g.at.push_back(u);
         for (size_t j = 0; j < o.tok.size(); j++) {
@@ -1479,7 +1504,9 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
         double dot = 0;
         for (size_t j = 0; j < A.tok.size(); j++) {
           auto jt = B.ti.find(A.tok[j]);
-          if (jt != B.ti.end()) dot += (A.x[j] / A.n) * (B.x[jt->second] / B.n);
+          if (jt != B.ti.end()) {
+            dot += weighted ? (A.x[j] / A.wsum) * (B.x[jt->second] / B.wsum) : (A.x[j] / A.n) * (B.x[jt->second] / B.n);
+          }
         }
         const double cos = dot / A.norm / B.norm;
         if (cos < merge_cos) continue;
@@ -1497,7 +1524,8 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
           auto jt = A.ti.find(B.tok[j]);
           if (jt != A.ti.end()) xs[jt->second] += B.x[j]; else xs.push_back(B.x[j]);
         }
-        const double crp = lgam(A.n + B.n) - lgam(A.n) - lgam(B.n) - std::log(alpha);
+        const double crp = weighted ? lgam(A.wsum + B.wsum) - lgam(A.wsum) - lgam(B.wsum) - std::log(alpha)
+                                    : lgam(A.n + B.n) - lgam(A.n) - lgam(B.n) - std::log(alpha);
         const double cards = ml_items(xs, A.X + B.X) - A.ml - B.ml;
         double nm = 0;
         if (lam > 0 && Lt) {
@@ -1564,7 +1592,7 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
 
   // ---- Fit, slice by slice -------------------------------------------------------------------------
   std::vector<int> out_slice, out_id;
-  std::vector<double> out_n, out_carried;
+  std::vector<double> out_n, out_w, out_carried;
   IntegerVector slice_n(T);
   std::vector<double> group_count(V, 0.0);  // scratch: summed token counts of a label group
   std::vector<int> group_tok;               // scratch: tokens with group_count != 0
@@ -1969,7 +1997,13 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
         if (K[k].mass > 0) M += K[k].mass;
         if (K[k].n_now > 0) lj += log_slice(k);
       }
-      for (size_t q = 0; q < E.size(); q++) lj -= std::log(alpha + M + static_cast<double>(q));
+      if (weighted) {
+        // The normaliser with each observation counting its weight, in the order E holds them.
+        double before = 0;
+        for (int i : E) { lj -= std::log(alpha + M + before); before += w[i]; }
+      } else {
+        for (size_t q = 0; q < E.size(); q++) lj -= std::log(alpha + M + static_cast<double>(q));
+      }
       log_joint[t] = lj;
     }
 
@@ -1991,7 +2025,8 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
         n_used++;
         out_slice.push_back(t);
         out_id.push_back(z[i]);
-        out_n.push_back(K[z[i]].n_now);
+        out_n.push_back(weighted ? static_cast<double>(K[z[i]].members) : K[z[i]].n_now);
+        if (weighted) out_w.push_back(K[z[i]].n_now);
         out_carried.push_back(K[z[i]].mass);
         if (K[z[i]].split_from >= 0) {
           sp_slice.push_back(t);
@@ -2030,6 +2065,7 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
       if (c.sparse && delta * (c.mass + c.n_now) < min_mass) {
         c.mass = delta * (c.mass + c.n_now);
         c.n_now = 0;
+        c.members = 0;
         for (auto& kv : c.sp) {
           if (kv.second.pos >= 0) {
             kv.second.tot = 0;
@@ -2060,6 +2096,7 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
 
       c.mass = delta * (c.mass + c.n_now);
       c.n_now = 0;
+      c.members = 0;
 
       if (c.mass < min_mass) {
         for (int v = 0; v < V; v++) {
@@ -2136,12 +2173,13 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
     std::vector<int> s_seen;
     if (carry_asked) for (int v = 0; v < V; v++) if (seen_tok[v]) s_seen.push_back(v);
     std::vector<int> gs, gz, gtp(1, 0), gt, glp(1, 0), gl;
-    std::vector<double> gv;
+    std::vector<double> gv, gw;
     if (merge) {
       for (int u = std::max(0, T - merge_window + 1); u < T; u++) {
         for (int i : by_slice[u]) {
           gs.push_back(u);
           gz.push_back(z[i]);
+          if (weighted) gw.push_back(w[i]);
           for (size_t j = 0; j < obs[i].tok.size(); j++) {
             gt.push_back(obs[i].tok[j]);
             gv.push_back(obs[i].val[j]);
@@ -2168,6 +2206,7 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
       state["ghost_val"] = wrap(gv);
       state["ghost_lab_ptr"] = wrap(glp);
       state["ghost_lab"] = wrap(gl);
+      if (weighted) state["ghost_w"] = wrap(gw);
     }
   }
 
@@ -2189,5 +2228,6 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
                                       _["taken"] = IntegerVector(sm_taken, sm_taken + 3),
                                       _["guarded"] = sm_guarded));
   if (keep_state) out["state"] = state;
+  if (weighted) out["cl_w"] = wrap(out_w);
   return out;
 }

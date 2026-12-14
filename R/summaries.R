@@ -27,7 +27,9 @@ print.lineage_fit <- function(x, ...) {
 #'
 #' @return A data frame with one row per lineage, biggest first: `lineage`, `n` (its observations),
 #'   `first` and `last` (dates of its first and last observation), `slices` (how many slices it has
-#'   observations in) and `label` (its most common label, if labels were given).
+#'   observations in) and `label` (its most common label, if labels were given). A fit with
+#'   `obs_weights` also gets `weight`, the summed weights of its observations. Rows are still ordered,
+#'   and `min_n` still applied, by `n`.
 #'
 #' @examples
 #' sim <- simulate_lineages(weeks = 8, obs_per_week = 30)
@@ -59,6 +61,7 @@ lineages <- function(fit, min_n = 1) {
     )
   }
   out <- do.call(rbind, lapply(split(fitted, fitted$lineage), one_row))
+  if (!is.null(fitted[["weight"]])) out$weight <- as.numeric(tapply(fitted[["weight"]], fitted$lineage, sum)[as.character(out$lineage)])
 
   out <- out[out$n >= min_n, ]
   out <- out[order(-out$n, out$lineage), ]
@@ -71,7 +74,8 @@ lineages <- function(fit, min_n = 1) {
 #' @param fit A `lineage_fit`.
 #'
 #' @return A matrix with one row per slice and one column per lineage: the lineage's share of the
-#'   slice's fitted observations. Row names are the slices' first days. Empty slices are all zero.
+#'   slice's fitted observations (of their summed weights, for a fit with `obs_weights`). Row names are
+#'   the slices' first days. Empty slices are all zero.
 #'
 #' @examples
 #' sim <- simulate_lineages(weeks = 8, obs_per_week = 30)
@@ -83,8 +87,14 @@ lineage_shares <- function(fit) {
   fitted <- fit$obs[!is.na(fit$obs$lineage), ]
 
   # Factor levels keep empty slices as rows.
-  counts <- table(factor(fitted$slice, levels = fit$slices$slice), fitted$lineage)
-  shares <- unclass(counts) / pmax(1, rowSums(counts))
+  sl <- factor(fitted$slice, levels = fit$slices$slice)
+  if (is.null(fitted[["weight"]])) {
+    counts <- table(sl, fitted$lineage)
+    shares <- unclass(counts) / pmax(1, rowSums(counts))
+  } else {
+    counts <- tapply(fitted[["weight"]], list(sl, factor(fitted$lineage)), sum, default = 0)
+    shares <- counts / ifelse(rowSums(counts) > 0, rowSums(counts), 1)
+  }
   dimnames(shares) <- list(slice = as.character(fit$slices$from), lineage = colnames(counts))
   shares
 }

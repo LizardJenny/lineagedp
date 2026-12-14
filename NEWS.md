@@ -6,6 +6,14 @@
   narrows to nothing; the rest are pooled as "other". Events from `lineage_events()` are marked on the
   bands, and merges are dashed arrows into the lineage joined.
 
+* `lineage_fit()` takes survey weights for observations through `obs_weights`: an observation of weight `w`
+  counts as `w` identical observations in its lineage's size, item mix and carry, and in its own placement
+  (the weighted pseudo-likelihood). Weights are rescaled to average 1 within each slice, and labels and
+  held-out scores stay unweighted. Weighted fits add a `weight` column to `obs`, `clusters` and
+  `lineages()`, and `lineage_shares()` gives weighted shares. `lineage_update()` takes `obs_weights` for
+  the new observations, and a weighted fit continued with it is still the weighted fit of everything, bit
+  for bit. Fits without weights, or with all weights equal, are unchanged bit for bit.
+
 * **Forward smoothing is the new default, and fits change.** `lineage_fit(smoothing = "forward")` smooths
   each slice over only the items and labels seen so far: `beta` per token of the observations of that slice
   and earlier ones, and `label_beta` per label whose running count has reached `min_label` by then (an
