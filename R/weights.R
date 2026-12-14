@@ -48,9 +48,18 @@ row_weights <- function(data, item_weights = NULL, part_weights = NULL) {
   as.numeric(data$count) * part_w * item_w
 }
 
+# The weight of each key, 1 for keys not named. Same values as
+# unname(ifelse(key %in% names(weights), weights[key], 1)), with one match() instead of ifelse() and a
+# lookup by name, which took most of the R time of a fit on a million rows. A key that is NA or "" matches
+# no name under `[`, so where %in% finds it among the names the value was NA, and still is.
 lookup_weight <- function(key, weights) {
   if (is.null(weights)) return(rep(1, length(key)))
-  unname(ifelse(key %in% names(weights), weights[key], 1))
+  m <- match(key, names(weights))
+  out <- rep(1, length(key))
+  hit <- !is.na(m)
+  out[hit] <- weights[m[hit]]
+  out[hit & (is.na(key) | key == "")] <- NA
+  out
 }
 
 # Data without a `part` column is all one part. The empty string keeps the token keys short.

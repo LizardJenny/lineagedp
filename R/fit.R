@@ -656,7 +656,8 @@ fit_temporal <- function(data,
   item_weights <- check_weights(item_weights, "item_weights")
   part_weights <- check_weights(part_weights, "part_weights")
 
-  ids <- unique(as.character(data$obs))
+  obs_chr <- as.character(data$obs)  # once: as.character() of integer ids is slow on a million rows
+  ids <- unique(obs_chr)
   n <- length(ids)
   if (n == 0) stop("`data` has no rows", call. = FALSE)
 
@@ -734,8 +735,10 @@ fit_temporal <- function(data,
   # count reaches min_label (an observation in an earlier slice has it as no name), and labels are numbered
   # by that slice, then by their running count then, then alphabetically, so no slice depends on later data.
   obs_slice <- floor((as.numeric(dates) - t0) / slice_days)
-  names_of <- if (multi) bags else lapply(labs, function(l) if (l == "") character(0) else l)
-  nm_all <- unlist(names_of)
+  # Each observation's names: a bag, or its one label (none if "").
+  names_of <- if (multi) bags else NULL
+  nm_all <- if (multi) unlist(names_of) else unname(labs[labs != ""])
+  n_names <- if (multi) lengths(names_of) else as.integer(labs != "")
   label_counts <- table(nm_all)
   label_counts <- stats::setNames(as.integer(label_counts), names(label_counts))
   lab_from <- integer(0)
@@ -752,7 +755,7 @@ fit_temporal <- function(data,
       from[names(res$lab_from)] <- res$lab_from
       at[names(res$lab_at)] <- res$lab_at
     }
-    by_label <- split(rep(obs_slice, lengths(names_of)), factor(nm_all, levels = keys))
+    by_label <- split(rep(obs_slice, n_names), factor(nm_all, levels = keys))
     for (k in keys[is.na(from)]) {
       sl <- sort(by_label[[k]])
       c0 <- if (k %in% names(prev)) prev[[k]] else 0L
@@ -769,7 +772,7 @@ fit_temporal <- function(data,
     label_counts <- total
     # An observation's names are those already in use in its slice.
     keep_name <- function(b, s) b[!is.na(lab_from[b]) & lab_from[b] <= s]
-    names_of <- Map(keep_name, names_of, obs_slice)
+    if (multi) names_of <- Map(keep_name, names_of, obs_slice)
   } else {
     labels_used <- as.character(names(label_counts)[label_counts >= min_label])
     if (length(labels_used) > 0) {
@@ -786,7 +789,15 @@ fit_temporal <- function(data,
     lab_idx <- as.integer(unlist(idx))
     y <- vapply(idx, function(k) if (length(k)) k[1] else -1L, 0L)
   } else {
-    y <- match(vapply(names_of, function(b) if (length(b)) b[1] else NA_character_, ""), labels_used) - 1L
+    # One name or none per observation (labs, "" for none); in a forward fit, only a name already in use
+    # in the observation's slice (what keep_name() keeps for bags).
+    first <- labs
+    first[first == ""] <- NA
+    if (forward) {
+      lf <- lab_from[match(first, names(lab_from))]
+      first[!(!is.na(lf) & lf <= obs_slice)] <- NA
+    }
+    y <- match(first, labels_used) - 1L
     y[is.na(y)] <- -1L  # -1: no label
   }
 
@@ -794,9 +805,15 @@ fit_temporal <- function(data,
   # tokens of later slices come after those of earlier ones whatever the order of the rows. Rows of one
   # observation keep their order.
   if (forward) {
-    row_slice <- obs_slice[match(as.character(data$obs), ids)]
-    data <- data[order(row_slice, seq_len(nrow(data)), method = "radix"), , drop = FALSE]
+    row_slice <- obs_slice[match(obs_chr, ids)]
+    ord <- order(row_slice, seq_len(nrow(data)), method = "radix")
+    # Rows already in order (as when every row is in one slice) need no copy of the data.
+    if (is.unsorted(ord)) {
+      data <- data[ord, , drop = FALSE]
+      obs_chr <- obs_chr[ord]
+    }
   }
+  row_i <- match(obs_chr, ids)
 
   # ---- One value per row ---------------------------------------------------------------------------
   part <- row_parts(data)
@@ -807,7 +824,7 @@ fit_temporal <- function(data,
     stop("`item` and `count` must not be missing or negative", call. = FALSE)
   }
   if (any(is.infinite(count))) stop("`count` must be finite", call. = FALSE)
-  x <- row_weights(data, item_weights, part_weights)
+  x <- count * lookup_weight(part, part_weights) * lookup_weight(item, item_weights)  # row_weights(), from part and item
   if (!any(x > 0)) {
     stop("every row of `data` has weight 0: check `count`, `item_weights` and `part_weights`", call. = FALSE)
   }
@@ -826,7 +843,6 @@ fit_temporal <- function(data,
     }
     w_obs <- rescale_obs_weights(as.numeric(w_obs), floor((as.numeric(dates) - t0) / slice_days),
                                  if (length(held)) !held else rep(TRUE, n))
-    row_i <- match(as.character(data$obs), ids)
     fit_row <- if (length(held)) !held[row_i] else rep(TRUE, length(row_i))
     x[fit_row] <- x[fit_row] * w_obs[row_i[fit_row]]
   }
@@ -848,7 +864,7 @@ fit_temporal <- function(data,
     }
     if (is.null(split_guard_drop)) split_guard_drop <- names(item_weights)[item_weights < 1]
     keep <- keep_part & count > 0 & !(item %in% as.character(split_guard_drop))
-    pairs <- unique(data.frame(o = match(as.character(data$obs), ids)[keep] - 1L, i = item[keep],
+    pairs <- unique(data.frame(o = row_i[keep] - 1L, i = item[keep],
                                stringsAsFactors = FALSE))
     sig_obs <- pairs$o
     sig_item <- match(pairs$i, unique(pairs$i)) - 1L
@@ -889,7 +905,7 @@ fit_temporal <- function(data,
   }
 
   out <- dp_temporal_cpp(
-    row_obs = match(as.character(data$obs), ids) - 1L,
+    row_obs = row_i - 1L,
     row_key = token,
     row_x = x,
     n_in = n,

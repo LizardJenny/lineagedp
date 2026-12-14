@@ -21,6 +21,10 @@ dp_temporal_cpp <- function(row_obs, row_key, row_x, n_in, y, L, day, held_in, f
     .Call(`_lineagedp_dp_temporal_cpp`, row_obs, row_key, row_x, n_in, y, L, day, held_in, flux_day, alpha, beta, label_beta, label_weight, slice_days, half_life, tight, flux_tight, flux_days, min_mass, sweeps, seed, base_strength, split_merge, sm_scans, sm_near, stop_after, t0_in, merge, merge_window, merge_min_weeks, merge_min_lists, merge_cos, merge_margin, merge_evidence, merge_names, merge_names_min_lists, sig_obs, sig_item, guard, guard_sig, guard_hi, guard_lo, group_start, lab_ptr, lab_idx, acc_p, acc_c_in, acc_half, acc_day, rho, flux_detect, flux_logodds, flux_temper, carry_asked, verbose, pool_ptr, pool_idx, pool_mass, greedy, resume_in, keep_state, forward, lab_from, obs_w)
 }
 
+cell_sums_cpp <- function(cell, x, ncell) {
+    .Call(`_lineagedp_cell_sums_cpp`, cell, x, ncell)
+}
+
 split_variants_cpp <- function(row_obs, row_key, row_x, n, groups, alpha, tight, init, sweeps, min_size, seed) {
     .Call(`_lineagedp_split_variants_cpp`, row_obs, row_key, row_x, n, groups, alpha, tight, init, sweeps, min_size, seed)
 }

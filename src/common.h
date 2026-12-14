@@ -59,7 +59,10 @@ struct LgamCache {
   LgamCache() {
     for (int q = 0; q < SLOTS; q++) key[q] = R_NaN;
   }
-  double get(double x) {
+  // `more` (optional): where to look up a value this cache does not hold, instead of computing it. Any
+  // object whose get(x) returns exactly lgam(x), such as an LgamTable.
+  template <class More = LgamCache>
+  double get(double x, More* more = nullptr) {
     if (x != x) return lgam(x);  // NaN marks an empty slot, so it is never stored
     uint64_t bits;
     std::memcpy(&bits, &x, sizeof bits);
@@ -70,7 +73,7 @@ struct LgamCache {
     if (key[q] == x) return val[q];
     if (key[q] != key[q]) used[n_used++] = q;  // first use of the slot since clear()
     key[q] = x;
-    val[q] = lgam(x);
+    val[q] = more ? more->get(x) : lgam(x);
     return val[q];
   }
   void clear() {
@@ -86,20 +89,54 @@ struct LgamCache {
 struct LgamTable {
   static const int BITS = 14;
   static const int SLOTS = 1 << BITS;
-  std::vector<double> key, val;
-  LgamTable() : key(SLOTS, R_NaN), val(SLOTS, 0.0) {}
+  // Key and value side by side, so a lookup touches one cache line.
+  struct Slot { double key, val; };
+  uint64_t mask;
+  std::vector<Slot> slot;
+  explicit LgamTable(int bits = BITS)
+      : mask((uint64_t(1) << bits) - 1), slot(size_t(1) << bits, Slot{R_NaN, 0.0}) {}
   double get(double x) {
     uint64_t bits;
     std::memcpy(&bits, &x, sizeof bits);
     bits ^= bits >> 29;
     bits *= 0xbf58476d1ce4e5b9ULL;
     bits ^= bits >> 32;
-    const int q = static_cast<int>(bits & (SLOTS - 1));
-    if (key[q] == x) return val[q];  // never true for NaN, so NaN is never stored as a hit
+    Slot& e = slot[static_cast<size_t>(bits & mask)];
+    if (e.key == x) return e.val;  // never true for NaN, so NaN is never stored as a hit
     const double g = lgam(x);
     if (x == x) {
-      key[q] = x;
-      val[q] = g;
+      e.key = x;
+      e.val = g;
+    }
+    return g;
+  }
+};
+
+// std::log(num / den) by its two arguments, in a direct-mapped table that is never cleared (log is a pure
+// function). get(num, den) returns exactly std::log(num / den): a slot is reused only when it holds the
+// same two doubles. For the label term of a draw, which every live cluster computes for every observation
+// though few clusters' label counts change between two draws.
+struct LogRatioTable {
+  static const int BITS = 14;
+  static const int SLOTS = 1 << BITS;
+  struct Slot { double num, den, val; };
+  std::vector<Slot> slot;
+  LogRatioTable() : slot(SLOTS, Slot{R_NaN, R_NaN, 0.0}) {}
+  double get(double num, double den) {
+    uint64_t a, b;
+    std::memcpy(&a, &num, sizeof a);
+    std::memcpy(&b, &den, sizeof b);
+    uint64_t h = a ^ (b * 0x9e3779b97f4a7c15ULL);
+    h ^= h >> 29;
+    h *= 0xbf58476d1ce4e5b9ULL;
+    h ^= h >> 32;
+    Slot& e = slot[static_cast<size_t>(h & (SLOTS - 1))];
+    if (e.num == num && e.den == den) return e.val;  // never true for NaN
+    const double g = std::log(num / den);
+    if (num == num && den == den) {
+      e.num = num;
+      e.den = den;
+      e.val = g;
     }
     return g;
   }

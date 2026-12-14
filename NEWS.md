@@ -1,5 +1,15 @@
 # lineagedp (development version)
 
+* Faster with the same results, bit for bit: `lineage_fit()` about 22% less time on the tuning pass's
+  configurations (24 fits of the shared simulated replicates, names and cards only, every flux setting, 4 at
+  once: 220 s to 171 s), `lineage_tree()` 20-35% less, `lineage_variants()` 3-6% less, and `item_mix()`
+  2-3 times faster. The sampler keeps lgam of cluster totals and the label term's log ratios in tables by
+  argument, sizes its lgam table to the vocabulary, and the label-guided start reads each cluster's cached
+  lgam; row weights take one `match()`; `lineage_tree()`'s gate counts the items each observation holds in
+  one pass; `item_mix()` adds each cell in C++ in data order with `sum()`'s accumulator; and `lineage_fit()`
+  converts the observation ids once and reorders rows only when they are out of order. Checked with
+  `identical()` on whole fit objects (state and generator included) against the previous version.
+
 * `lineage_baseline(method = "weekly")` is about three times faster (a full tuning replicate: about 30 s
   to about 9 s), with the same fits bit for bit. Each slice's rows are found once, not searched for in
   every slice, and the linking bookkeeping (item mixes, cluster mixes, Hellinger costs and the Hungarian
