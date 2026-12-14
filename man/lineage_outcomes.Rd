@@ -20,8 +20,9 @@ lineage_outcomes(
 observation id or in the order of \code{fit$obs}. Logical, numeric, text or a factor; see the Outcomes
 section. \code{NA} leaves an observation out.}
 
-\item{weights}{Optional non-negative weight of each observation, laid out like \code{outcome}. Observations
-with weight 0 are left out.}
+\item{weights}{Optional non-negative weight of each observation, laid out like \code{outcome}, or one number
+for all. Observations with weight 0 are left out. By default, the fit's \code{obs_weights} if it has
+them, otherwise 1 each.}
 
 \item{by}{\code{"slice"} for one estimate per lineage per slice, or \code{"lineage"} for one per lineage over the
 whole fit.}
@@ -68,6 +69,12 @@ For a win rate over games played, give each observation (each deck) its share of
 \code{weights} are per observation, such as survey weights or games played. Estimates are weighted means and
 shares. Intervals use the effective sample size (Kish), \code{sum(w)^2 / sum(w^2)}, so uneven weights
 widen them; with no weights it is the number of observations.
+
+Without \code{weights}, a fit made with \code{obs_weights} (see \code{\link[=lineage_fit]{lineage_fit()}}) uses its own weights,
+\code{fit$obs$weight}. Those are rescaled to average 1 within each slice, so each slice counts as its number
+of observations: for estimates pooled over slices (\code{by = "lineage"}) across survey waves with weights on
+different scales, pass the raw survey weights as \code{weights} instead. Use \code{weights = 1} to count every
+observation once.
 }
 
 \examples{

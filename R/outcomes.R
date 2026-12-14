@@ -26,12 +26,19 @@
 #' shares. Intervals use the effective sample size (Kish), `sum(w)^2 / sum(w^2)`, so uneven weights
 #' widen them; with no weights it is the number of observations.
 #'
+#' Without `weights`, a fit made with `obs_weights` (see [lineage_fit()]) uses its own weights,
+#' `fit$obs$weight`. Those are rescaled to average 1 within each slice, so each slice counts as its number
+#' of observations: for estimates pooled over slices (`by = "lineage"`) across survey waves with weights on
+#' different scales, pass the raw survey weights as `weights` instead. Use `weights = 1` to count every
+#' observation once.
+#'
 #' @param fit A `lineage_fit`.
 #' @param outcome The outcome of each observation, laid out like `date` in [lineage_fit()]: named by
 #'   observation id or in the order of `fit$obs`. Logical, numeric, text or a factor; see the Outcomes
 #'   section. `NA` leaves an observation out.
-#' @param weights Optional non-negative weight of each observation, laid out like `outcome`. Observations
-#'   with weight 0 are left out.
+#' @param weights Optional non-negative weight of each observation, laid out like `outcome`, or one number
+#'   for all. Observations with weight 0 are left out. By default, the fit's `obs_weights` if it has
+#'   them, otherwise 1 each.
 #' @param by `"slice"` for one estimate per lineage per slice, or `"lineage"` for one per lineage over the
 #'   whole fit.
 #' @param level Confidence level of the intervals.
@@ -76,7 +83,15 @@ lineage_outcomes <- function(fit, outcome, weights = NULL, by = c("slice", "line
 
   ids <- fit$obs$obs
   y <- per_obs(outcome, ids, "outcome")
-  w <- if (is.null(weights)) rep(1, length(ids)) else per_obs(weights, ids, "weights")
+  w <- if (!is.null(weights) && length(weights) == 1 && is.null(names(weights)) && length(ids) != 1) {
+    rep(weights, length(ids))
+  } else if (!is.null(weights)) {
+    per_obs(weights, ids, "weights")
+  } else if (!is.null(fit$obs[["weight"]])) {
+    fit$obs[["weight"]]  # the fit's obs_weights, rescaled within each slice
+  } else {
+    rep(1, length(ids))
+  }
   if (!(is.numeric(w) && !anyNA(w) && all(is.finite(w)) && all(w >= 0))) {
     stop("`weights` must be non-negative numbers, one per observation", call. = FALSE)
   }

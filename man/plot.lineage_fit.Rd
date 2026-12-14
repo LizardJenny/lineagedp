@@ -63,7 +63,8 @@ lineage it looks like), merges, returns and deaths marked, as found by \code{\li
 are the sampler's own (with \code{split_merge}); offshoots are inferred. \code{data} is optional; with it,
 offshoots are found by item mix.}
 \item{\code{"flow"}}{The births, splits, merges and deaths of lineages as a flow: each of the \code{top}
-biggest lineages is a band as wide as its observations in each slice, stacked by descent, so a
+biggest lineages is a band as wide as its observations in each slice (their summed weights, and the
+heaviest lineages, for a fit with \code{obs_weights}), stacked by descent, so a
 lineage that split or branched off from another grows out of its parent's edge and a lineage that
 dies narrows to nothing. The rest are pooled as "other" at the bottom. Births, splits, offshoots,
 returns and deaths are marked where the band starts or ends, and merges are dashed arrows into the
