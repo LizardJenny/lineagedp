@@ -9,14 +9,17 @@ slice_diagnostics(fit, min_n = 5)
 \arguments{
 \item{fit}{A \code{lineage_fit}.}
 
-\item{min_n}{Lineages with fewer observations (over the whole fit) count as small.}
+\item{min_n}{Lineages with fewer observations (over the whole fit) count as
+small.}
 }
 \value{
-A data frame with one row per slice: \code{slice}, \code{from}, \code{n} (observations fitted), \code{flux},
-\code{lineages} (lineages with observations), \code{new} (lineages seen for the first time), \code{top_share} (share of
-the slice's observations in its biggest lineage), \code{small_share} (share in lineages with fewer than
-\code{min_n} observations), and, for a fit with \code{holdout}, \code{ahead} and \code{within} (mean log predictive of
-the slice's held-out observations; \code{NA} where it has none).
+A data frame with one row per slice: \code{slice}, \code{from}, \code{n}
+(observations fitted), \code{flux}, \code{lineages} (lineages with observations),
+\code{new} (lineages seen for the first time), \code{top_share} (share of the slice's
+observations in its biggest lineage), \code{small_share} (share in lineages with
+fewer than \code{min_n} observations), and, for a fit with \code{holdout}, \code{ahead}
+and \code{within} (mean log predictive of the slice's held-out observations;
+\code{NA} where it has none).
 }
 \description{
 Per-slice diagnostics of a fit

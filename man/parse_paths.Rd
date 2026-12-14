@@ -11,17 +11,20 @@ parse_paths(x, sep = ".", alias = NULL)
 
 \item{sep}{Separator of the levels.}
 
-\item{alias}{Optional named character vector (or list): the expansion of each first level. Entries
-that are empty or not a single string (recombinants in the Pango key) are not expanded.}
+\item{alias}{Optional named character vector (or list): the expansion of each
+first level. Entries that are empty or not a single string (recombinants in
+the Pango key) are not expanded.}
 }
 \value{
 A list of character vectors.
 }
 \description{
-Turns dotted names such as Pango lineages (\code{"BA.2.12.1"}), MeSH tree numbers or patent classes into
-paths of levels. With \code{alias}, the first level is expanded first, repeatedly, so that with the Pango
-alias key \code{"BA.2.12.1"} becomes \verb{B > 1 > 1 > 529 > 2 > 12 > 1}. A level is named by its whole prefix
-when the model counts it, so two \code{"1"}s at the same depth under different parents are different names.
+Turns dotted names such as Pango lineages (\code{"BA.2.12.1"}), MeSH tree numbers
+or patent classes into paths of levels. With \code{alias}, the first level is
+expanded first, repeatedly, so that with the Pango alias key \code{"BA.2.12.1"}
+becomes \verb{B > 1 > 1 > 529 > 2 > 12 > 1}. A level is named by its whole prefix
+when the model counts it, so two \code{"1"}s at the same depth under different
+parents are different names.
 }
 \examples{
 parse_paths(c("A.1.2", "A.1", "B.3", NA))

@@ -42,13 +42,13 @@ simulate_tree(
 \item{seed}{Seed.}
 }
 \value{
-A list: \code{data} (obs, item, count), \code{info} (obs, date, node, path, depth), \code{tree} (node, parent,
-depth, born, dies).
+A list: \code{data} (obs, item, count), \code{info} (obs, date, node, path,
+depth), \code{tree} (node, parent, depth, born, dies).
 }
 \description{
-Made-up weekly observations from a tree of lineages that branch, grow and die out, each child holding
-its parent's items and a few of its own, as mutations accumulate in a virus. For testing
-\code{\link[=lineage_ncrp]{lineage_ncrp()}} against a known tree.
+Made-up weekly observations from a tree of lineages that branch, grow and die
+out, each child holding its parent's items and a few of its own, as mutations
+accumulate in a virus. For testing \code{\link[=lineage_ncrp]{lineage_ncrp()}} against a known tree.
 }
 \examples{
 sim <- simulate_tree(weeks = 10, per_week = 40, seed = 1)

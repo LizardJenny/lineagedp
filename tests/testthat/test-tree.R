@@ -1,24 +1,43 @@
-# lineage_tree(): a nested truth that emerges over time. The root holds a core; branches 1 and 2 add three
-# items each from day 21; 1.1 and 1.2 add three more on top of branch 1's from day 42.
+# lineage_tree(): a nested truth that emerges over time. The root holds a core;
+# branches 1 and 2 add three items each from day 21; 1.1 and 1.2 add three more
+# on top of branch 1's from day 42.
 nested_truth <- function(n = 1200, seed = 2) {
   set.seed(seed)
-  own <- list(r = character(), `1` = c("a1", "a2", "a3"), `2` = c("b1", "b2", "b3"),
-              `1.1` = c("a1", "a2", "a3", "c1", "c2", "c3"), `1.2` = c("a1", "a2", "a3", "d1", "d2", "d3"))
+  own <- list(
+    r = character(),
+    `1` = c("a1", "a2", "a3"),
+    `2` = c("b1", "b2", "b3"),
+    `1.1` = c("a1", "a2", "a3", "c1", "c2", "c3"),
+    `1.2` = c("a1", "a2", "a3", "d1", "d2", "d3")
+  )
   start <- c(r = 0, `1` = 21, `2` = 21, `1.1` = 42, `1.2` = 42)
   day <- sort(sample(0:83, n, TRUE))
-  truth <- vapply(day, function(d) {
-    ok <- names(start)[start <= d]
-    ok[sample.int(length(ok), 1)]
-  }, "")
+  truth <- vapply(
+    day,
+    function(d) {
+      ok <- names(start)[start <= d]
+      ok[sample.int(length(ok), 1)]
+    },
+    ""
+  )
   core <- paste0("k", 1:20)
   rows <- lapply(seq_len(n), function(i) {
-    items <- c(core[stats::runif(20) < 0.95], own[[truth[i]]][stats::runif(length(own[[truth[i]]])) < 0.97],
-               paste0("n", sample(200, 3)))
+    items <- c(
+      core[stats::runif(20) < 0.95],
+      own[[truth[i]]][stats::runif(length(own[[truth[i]]])) < 0.97],
+      paste0("n", sample(200, 3))
+    )
     data.frame(obs = sprintf("o%04d", i), item = items, count = 1)
   })
-  list(data = do.call(rbind, rows), truth = truth,
-       fit = data.frame(obs = sprintf("o%04d", seq_len(n)), lineage = 1L,
-                        date = as.Date("2024-01-01") + day))
+  list(
+    data = do.call(rbind, rows),
+    truth = truth,
+    fit = data.frame(
+      obs = sprintf("o%04d", seq_len(n)),
+      lineage = 1L,
+      date = as.Date("2024-01-01") + day
+    )
+  )
 }
 
 test_that("lineage_tree() recovers a two-level nested truth", {
@@ -34,7 +53,11 @@ test_that("lineage_tree() recovers a two-level nested truth", {
   expect_equal(adjusted_rand(s$truth, tree$obs$path), 1, tolerance = 0.02)
   # Signature items name the true defining items.
   sig <- tree$nodes$signature[tree$nodes$depth == 2]
-  expect_true(all(vapply(sig, function(d) all(substr(d$item, 1, 1) %in% c("c", "d")), TRUE)))
+  expect_true(all(vapply(
+    sig,
+    function(d) all(substr(d$item, 1, 1) %in% c("c", "d")),
+    TRUE
+  )))
   # Node bookkeeping adds up.
   expect_equal(sum(tree$nodes$own), nrow(s$fit))
   expect_equal(tree$nodes$n[1], nrow(s$fit))
@@ -64,7 +87,14 @@ test_that("the stop rule holds back splits the ungated tree makes", {
 test_that("max_depth = 1 without the gate gives lineage_variants()' split at depth 1", {
   s <- nested_truth()
   v <- lineage_variants(s$fit, s$data, evidence = 1)
-  tree <- lineage_tree(s$fit, s$data, evidence = 1, gate = FALSE, max_depth = 1, max_rounds = 1)
+  tree <- lineage_tree(
+    s$fit,
+    s$data,
+    evidence = 1,
+    gate = FALSE,
+    max_depth = 1,
+    max_rounds = 1
+  )
   expect_equal(adjusted_rand(v$obs$variant, tree$obs$path), 1)
 })
 
@@ -90,13 +120,27 @@ test_that("held-out observations are placed and scored, and lineage_tune() tunes
   expect_equal(nrow(tree$heldout), sum(held))
   expect_true(all(is.finite(tree$heldout$score)))
   expect_equal(sum(tree$nodes$own), sum(!held))
-  # Held-out genomes land in their true group, and the tree predicts them better than the lineage alone.
+  # Held-out genomes land in their true group, and the tree predicts them better
+  # than the lineage alone.
   expect_gt(adjusted_rand(s$truth[held], tree$obs$path[held]), 0.85)
-  flat <- lineage_tree(s$fit, s$data, evidence = 1, holdout = held, max_depth = 0)
+  flat <- lineage_tree(
+    s$fit,
+    s$data,
+    evidence = 1,
+    holdout = held,
+    max_depth = 0
+  )
   expect_gt(mean(tree$heldout$score), mean(flat$heldout$score))
 
   space <- list(evidence = c(0.35, 1), signature = c(1, 2))
-  tune <- lineage_tune(s$data, model = "tree", fit = s$fit, space = space, search = "grid", seeds = 1:2)
+  tune <- lineage_tune(
+    s$data,
+    model = "tree",
+    fit = s$fit,
+    space = space,
+    search = "grid",
+    seeds = 1:2
+  )
   expect_s3_class(tune, "lineage_tune")
   expect_true(all(c("heldout", "stability", "nodes") %in% names(tune$results)))
   expect_equal(tune$recommended$evidence, 1)
@@ -105,26 +149,51 @@ test_that("held-out observations are placed and scored, and lineage_tune() tunes
 test_that("a lineage whose observations are all held out leaves them unplaced", {
   s <- nested_truth(n = 400)
   fit <- s$fit
-  fit$lineage[1:3] <- 2L                       # a tiny second lineage, all held out
+  fit$lineage[1:3] <- 2L # a tiny second lineage, all held out
   held <- stats::setNames(seq_len(nrow(fit)) %% 5 == 0, fit$obs)
   held[1:3] <- TRUE
   tree <- lineage_tree(fit, s$data, evidence = 1, holdout = held)
   h <- tree$heldout[match(fit$obs[1:3], tree$heldout$obs), ]
   expect_true(all(is.na(h$node)) && all(is.na(h$score)))
-  expect_true(all(is.finite(tree$heldout$score[!tree$heldout$obs %in% fit$obs[1:3]])))
+  expect_true(all(is.finite(tree$heldout$score[
+    !tree$heldout$obs %in% fit$obs[1:3]
+  ])))
 })
 
 test_that("lineage_tune() can split one lineage fit per seed and score stability across the fits", {
   s <- nested_truth()
   fit2 <- s$fit
-  fit2$lineage <- fit2$lineage + 10L            # the same lineages under other ids, as a refit would give
+  # the same lineages under other ids, as a refit would give
+  fit2$lineage <- fit2$lineage + 10L
   space <- list(evidence = c(0.35, 1))
-  one <- lineage_tune(s$data, model = "tree", fit = s$fit, space = space, search = "grid", seeds = 1:2)
-  two <- lineage_tune(s$data, model = "tree", fit = list(s$fit, fit2), space = space, search = "grid", seeds = 1:2)
+  one <- lineage_tune(
+    s$data,
+    model = "tree",
+    fit = s$fit,
+    space = space,
+    search = "grid",
+    seeds = 1:2
+  )
+  two <- lineage_tune(
+    s$data,
+    model = "tree",
+    fit = list(s$fit, fit2),
+    space = space,
+    search = "grid",
+    seeds = 1:2
+  )
   expect_true(all(is.finite(two$results$stability)))
   expect_true(all(two$results$stability <= 1))
   # Held-out scores don't depend on the lineage ids.
   expect_equal(two$results$heldout, one$results$heldout)
-  expect_error(lineage_tune(s$data, model = "tree", fit = list(s$fit, fit2, s$fit), space = space, seeds = 1:2),
-               "one per seed")
+  expect_error(
+    lineage_tune(
+      s$data,
+      model = "tree",
+      fit = list(s$fit, fit2, s$fit),
+      space = space,
+      seeds = 1:2
+    ),
+    "one per seed"
+  )
 })

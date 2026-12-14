@@ -6,12 +6,18 @@
 \alias{lineagedp-package}
 \title{lineagedp: lineages over time with a temporal Dirichlet process mixture}
 \description{
-A temporal Dirichlet process mixture for dated observations of counted items. See \code{\link[=lineage_fit]{lineage_fit()}}.
+A temporal Dirichlet process mixture for dated observations of counted items.
+See \code{\link[=lineage_fit]{lineage_fit()}}.
 }
 \examples{
 sim <- simulate_lineages(weeks = 8, obs_per_week = 30, seed = 1)
-fit <- lineage_fit(sim$data, sim$info$date, sim$info$label,
-                   item_weights = sim$item_weights, part_weights = sim$part_weights)
+fit <- lineage_fit(
+  sim$data,
+  sim$info$date,
+  sim$info$label,
+  item_weights = sim$item_weights,
+  part_weights = sim$part_weights
+)
 lineages(fit)
 # The vignette walks through a fit step by step: vignette("lineagedp")
 }

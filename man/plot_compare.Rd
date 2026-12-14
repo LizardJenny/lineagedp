@@ -15,10 +15,11 @@ plot_compare(
 \arguments{
 \item{fits}{A list of two \code{lineage_fit}s, named for the titles.}
 
-\item{type}{\code{"shares"}, \code{"timeline"} or \code{"clusters"}: that view of \code{\link[=plot.lineage_fit]{plot.lineage_fit()}} for each fit.
-\code{"crosstab"}: a heat map of the first fit's lineages (rows) against the second's (columns), each cell
-the share of the column's observations in the row, so a column with two strong cells is a lineage the
-first fit cuts in two, and a row with two is one it joins.}
+\item{type}{\code{"shares"}, \code{"timeline"} or \code{"clusters"}: that view of
+\code{\link[=plot.lineage_fit]{plot.lineage_fit()}} for each fit. \code{"crosstab"}: a heat map of the first
+fit's lineages (rows) against the second's (columns), each cell the share
+of the column's observations in the row, so a column with two strong cells
+is a lineage the first fit cuts in two, and a row with two is one it joins.}
 
 \item{data}{The data, for \code{"clusters"} (and optional for \code{"timeline"}).}
 
@@ -30,13 +31,26 @@ first fit cuts in two, and a row with two is one it joins.}
 \code{fits}, invisibly.
 }
 \description{
-Draws the same view of two fits next to each other (for example the current and recommended settings from
-\code{\link[=tune_refit]{tune_refit()}}, or two seeds), or how the lineages of one fit map onto the other's.
+Draws the same view of two fits next to each other (for example the current
+and recommended settings from \code{\link[=tune_refit]{tune_refit()}}, or two seeds), or how the
+lineages of one fit map onto the other's.
 }
 \examples{
 sim <- simulate_lineages(weeks = 8, obs_per_week = 30, seed = 1)
-fits <- list(carry_100 = lineage_fit(sim$data, sim$info$date, sim$info$label, carry = 100),
-             carry_2000 = lineage_fit(sim$data, sim$info$date, sim$info$label, carry = 2000))
+fits <- list(
+  carry_100 = lineage_fit(
+    sim$data,
+    sim$info$date,
+    sim$info$label,
+    carry = 100
+  ),
+  carry_2000 = lineage_fit(
+    sim$data,
+    sim$info$date,
+    sim$info$label,
+    carry = 2000
+  )
+)
 plot_compare(fits)
 plot_compare(fits, "crosstab")
 }

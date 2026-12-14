@@ -23,24 +23,27 @@
 
 \item{type}{The view; see the Views section.}
 
-\item{data}{The data the fit was made from, as for \code{\link[=lineage_fit]{lineage_fit()}}; needed for \code{"signature"}, \code{"drift"}
-and \code{"clusters"}, optional for \code{"timeline"} and \code{"flow"}.}
+\item{data}{The data the fit was made from, as for \code{\link[=lineage_fit]{lineage_fit()}}; needed
+for \code{"signature"}, \code{"drift"} and \code{"clusters"}, optional for \code{"timeline"}
+and \code{"flow"}.}
 
-\item{variants}{A \code{lineage_variants}, for \code{"variants"} (needed), and \code{"signature"} and \code{"clusters"} (optional).}
+\item{variants}{A \code{lineage_variants}, for \code{"variants"} (needed), and
+\code{"signature"} and \code{"clusters"} (optional).}
 
-\item{lineage}{A lineage id, for \code{"variants"}, \code{"drift"}, and \code{"signature"} and \code{"clusters"} with \code{variants}. By default,
-the biggest lineage; for the views of variants, the biggest lineage split into more than one.}
+\item{lineage}{A lineage id, for \code{"variants"}, \code{"drift"}, and \code{"signature"}
+and \code{"clusters"} with \code{variants}. By default, the biggest lineage; for the
+views of variants, the biggest lineage split into more than one.}
 
-\item{top}{Lineages to draw (\code{"shares"}, \code{"timeline"}, \code{"flow"}, \code{"signature"}, \code{"clusters"}), or items
-(\code{"drift"}).}
+\item{top}{Lineages to draw (\code{"shares"}, \code{"timeline"}, \code{"flow"},
+\code{"signature"}, \code{"clusters"}), or items (\code{"drift"}).}
 
 \item{style}{\code{"lines"} or \code{"stacked"}, for \code{"shares"}.}
 
-\item{col}{Optional colours, one per lineage or variant drawn (for \code{"flow"}, from the bottom band up,
-not counting "other").}
+\item{col}{Optional colours, one per lineage or variant drawn (for \code{"flow"},
+from the bottom band up, not counting "other").}
 
-\item{min_n}{Smallest lineage counted as one, for \code{"timeline"}, \code{"flow"}, \code{"signature"} and
-\code{"diagnostics"}.}
+\item{min_n}{Smallest lineage counted as one, for \code{"timeline"}, \code{"flow"},
+\code{"signature"} and \code{"diagnostics"}.}
 
 \item{...}{For \code{type = "clusters"}, \code{slices}: the slices to map.}
 }
@@ -48,14 +51,25 @@ not counting "other").}
 A ggplot object.
 }
 \description{
-The views of \code{\link[=plot.lineage_fit]{plot.lineage_fit()}}, drawn with ggplot2 (which must be installed). The result is a
-ggplot object, so it can be themed, faceted further or saved with \code{\link[ggplot2:ggsave]{ggplot2::ggsave()}}.
+The views of \code{\link[=plot.lineage_fit]{plot.lineage_fit()}}, drawn with ggplot2 (which must be
+installed). The result is a ggplot object, so it can be themed, faceted
+further or saved with \code{\link[ggplot2:ggsave]{ggplot2::ggsave()}}.
 }
 \examples{
 if (requireNamespace("ggplot2", quietly = TRUE)) {
-  sim <- simulate_lineages(weeks = 12, obs_per_week = 40, offshoots = 6, seed = 1)
-  fit <- lineage_fit(sim$data, sim$info$date, sim$info$label,
-                     item_weights = sim$item_weights, part_weights = sim$part_weights)
+  sim <- simulate_lineages(
+    weeks = 12,
+    obs_per_week = 40,
+    offshoots = 6,
+    seed = 1
+  )
+  fit <- lineage_fit(
+    sim$data,
+    sim$info$date,
+    sim$info$label,
+    item_weights = sim$item_weights,
+    part_weights = sim$part_weights
+  )
   ggplot2::autoplot(fit, style = "stacked")
   ggplot2::autoplot(fit, "timeline", data = sim$data)
   ggplot2::autoplot(fit, "flow", data = sim$data)

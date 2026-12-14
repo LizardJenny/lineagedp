@@ -12,21 +12,23 @@ hellinger(p, q)
 \arguments{
 \item{data}{A long data frame as for \code{\link[=lineage_fit]{lineage_fit()}}.}
 
-\item{group}{Optional group of each row (for example the lineage of the row's observation): one mix
-per group. One entry per row of \code{data}.}
+\item{group}{Optional group of each row (for example the lineage of the row's
+observation): one mix per group. One entry per row of \code{data}.}
 
 \item{item_weights, part_weights}{As for \code{\link[=lineage_fit]{lineage_fit()}}.}
 
 \item{p, q}{Two item mixes over the same items (rows of \code{item_mix()}).}
 }
 \value{
-\code{item_mix()}: a matrix with one row per group and one column per item (\code{"part: item"} when
-\code{data} has a \code{part} column), rows summing to 1. \code{hellinger()}: a number.
+\code{item_mix()}: a matrix with one row per group and one column per item
+(\code{"part: item"} when \code{data} has a \code{part} column), rows summing to 1.
+\code{hellinger()}: a number.
 }
 \description{
-\code{item_mix()} pools observations into item mixes: each item's share of the weighted copies, the scale
-the model works on. \code{hellinger()} measures how far apart two mixes are, from 0 (the same) to 1 (no
-item in common). Together they are handy for checking what a lineage holds, or how much it moved
+\code{item_mix()} pools observations into item mixes: each item's share of the
+weighted copies, the scale the model works on. \code{hellinger()} measures how far
+apart two mixes are, from 0 (the same) to 1 (no item in common). Together
+they are handy for checking what a lineage holds, or how much it moved
 between two dates.
 }
 \examples{

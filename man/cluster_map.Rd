@@ -33,17 +33,20 @@ plot_clusters(
 
 \item{data}{The data the fit was made from, as for \code{\link[=lineage_fit]{lineage_fit()}}.}
 
-\item{slices}{Optional slices to map (by default all). For example \code{tail(fit$slices$slice, 4)} for the
-last four.}
+\item{slices}{Optional slices to map (by default all). For example
+\code{tail(fit$slices$slice, 4)} for the last four.}
 
-\item{variants}{Optional \code{lineage_variants}; with \code{lineage}, colour the lineage's observations by variant.}
+\item{variants}{Optional \code{lineage_variants}; with \code{lineage}, colour the
+lineage's observations by variant.}
 
-\item{item_weights, part_weights}{As for \code{\link[=lineage_fit]{lineage_fit()}}. By default, the fit's own.}
+\item{item_weights, part_weights}{As for \code{\link[=lineage_fit]{lineage_fit()}}. By default, the
+fit's own.}
 
-\item{lineage}{With \code{variants}, the lineage to show by variant (by default the biggest split one). The
-other observations are drawn in grey.}
+\item{lineage}{With \code{variants}, the lineage to show by variant (by default
+the biggest split one). The other observations are drawn in grey.}
 
-\item{top}{Lineages to colour (the biggest among those mapped); the rest are grey.}
+\item{top}{Lineages to colour (the biggest among those mapped); the rest are
+grey.}
 
 \item{col}{Optional colours, one per lineage or variant coloured.}
 
@@ -56,35 +59,50 @@ other observations are drawn in grey.}
 \item{...}{Passed to \code{\link[graphics:plot.default]{graphics::plot()}}.}
 }
 \value{
-\code{cluster_map()}: a data frame with one row per mapped observation: \code{obs}, \code{x}, \code{y}, \code{lineage},
-\code{slice}, \code{date}, \code{label}, and \code{variant} with \code{variants}. Attribute \code{explained} holds the share of
-variance of each axis. \code{plot_clusters()}: \code{fit}, invisibly.
+\code{cluster_map()}: a data frame with one row per mapped observation:
+\code{obs}, \code{x}, \code{y}, \code{lineage}, \code{slice}, \code{date}, \code{label}, and \code{variant} with
+\code{variants}. Attribute \code{explained} holds the share of variance of each axis.
+\code{plot_clusters()}: \code{fit}, invisibly.
 }
 \description{
-Places every fitted observation on a plane so that observations with similar item mixes sit close
-together, and colours them by lineage (or by variant within one lineage). It is the picture to look at
-when asking whether the clusters are real: well-separated clouds, or one cloud cut in pieces.
+Places every fitted observation on a plane so that observations with similar
+item mixes sit close together, and colours them by lineage (or by variant
+within one lineage). It is the picture to look at when asking whether the
+clusters are real: well-separated clouds, or one cloud cut in pieces.
 }
 \details{
-\code{cluster_map()} gives the coordinates; \code{plot_clusters()} draws them with base graphics, and is the same as
-\code{plot(fit, "clusters", data = data)}. \code{\link[=autoplot.lineage_fit]{autoplot.lineage_fit()}} with \code{type = "clusters"} draws them with ggplot2.
+\code{cluster_map()} gives the coordinates; \code{plot_clusters()} draws them with base
+graphics, and is the same as \code{plot(fit, "clusters", data = data)}.
+\code{\link[=autoplot.lineage_fit]{autoplot.lineage_fit()}} with \code{type = "clusters"} draws them with ggplot2.
 }
 \section{The map}{
 
-Each observation is its item mix (\code{\link[=item_mix]{item_mix()}} with the fit's weights: each item's share of its weighted
-copies). The map is the first two principal components of the square roots of these mixes, so distances
-on it approximate Hellinger distances between observations, the scale \code{\link[=hellinger]{hellinger()}} and the drift view
-use. Items held by fewer than two of the mapped observations are left out, since they can't bring two
-observations together. The axes show the share of variance each component explains.
+Each observation is its item mix (\code{\link[=item_mix]{item_mix()}} with the fit's weights: each
+item's share of its weighted copies). The map is the first two principal
+components of the square roots of these mixes, so distances on it approximate
+Hellinger distances between observations, the scale \code{\link[=hellinger]{hellinger()}} and the
+drift view use. Items held by fewer than two of the mapped observations are
+left out, since they can't bring two observations together. The axes show the
+share of variance each component explains.
 
-A map of a long fit mixes observations from far-apart dates, which a drifting lineage spreads out; pass
-\code{slices} to map a window.
+A map of a long fit mixes observations from far-apart dates, which a drifting
+lineage spreads out; pass \code{slices} to map a window.
 }
 
 \examples{
-sim <- simulate_lineages(weeks = 10, obs_per_week = 40, offshoots = 6, seed = 1)
-fit <- lineage_fit(sim$data, sim$info$date, sim$info$label,
-                   item_weights = sim$item_weights, part_weights = sim$part_weights)
+sim <- simulate_lineages(
+  weeks = 10,
+  obs_per_week = 40,
+  offshoots = 6,
+  seed = 1
+)
+fit <- lineage_fit(
+  sim$data,
+  sim$info$date,
+  sim$info$label,
+  item_weights = sim$item_weights,
+  part_weights = sim$part_weights
+)
 head(cluster_map(fit, sim$data))
 plot_clusters(fit, sim$data)
 plot_clusters(fit, sim$data, slices = 7:10)

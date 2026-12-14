@@ -38,108 +38,146 @@ lineage_variants(
 
 \item{data}{The data the fit was made from, as for \code{\link[=lineage_fit]{lineage_fit()}}.}
 
-\item{item_weights, part_weights}{As for \code{\link[=lineage_fit]{lineage_fit()}}; use the same weights as the fit.}
+\item{item_weights, part_weights}{As for \code{\link[=lineage_fit]{lineage_fit()}}; use the same weights
+as the fit.}
 
 \item{method}{\code{"temporal"} or \code{"pooled"}; see the Methods section.}
 
-\item{date}{The date of each observation, as for \code{\link[=lineage_fit]{lineage_fit()}}. Only the temporal method uses it,
-and it can be left out when \code{fit} is a \code{lineage_fit} (which keeps the dates) or has a \code{date} column.}
+\item{date}{The date of each observation, as for \code{\link[=lineage_fit]{lineage_fit()}}. Only the
+temporal method uses it, and it can be left out when \code{fit} is a
+\code{lineage_fit} (which keeps the dates) or has a \code{date} column.}
 
 \item{min_n}{Only lineages with at least this many observations are split.}
 
-\item{alpha}{Concentration of the variants' Dirichlet process: how readily a new variant opens.}
+\item{alpha}{Concentration of the variants' Dirichlet process: how readily a
+new variant opens.}
 
-\item{carry}{Temporal: strength of a variant's carried item mix as its prior in the next slice
-(default 500). Pooled: strength of the lineage's item mix as the prior of each variant (default 50).}
+\item{carry}{Temporal: strength of a variant's carried item mix as its prior
+in the next slice (default 500). Pooled: strength of the lineage's item mix
+as the prior of each variant (default 50).}
 
-\item{evidence}{Every weighted copy counts this much (default 0.35 temporal, 0.25 pooled).}
+\item{evidence}{Every weighted copy counts this much (default 0.35 temporal,
+0.25 pooled).}
 
-\item{base}{Temporal only: strength of the lineage's previous-slice item mix as a new variant's prior.}
+\item{base}{Temporal only: strength of the lineage's previous-slice item mix
+as a new variant's prior.}
 
-\item{split_merge}{Temporal only: split-merge proposals after each sweep (0 turns them off).}
+\item{split_merge}{Temporal only: split-merge proposals after each sweep (0
+turns them off).}
 
-\item{split_near}{Temporal only: share of split-merge proposals that pair an observation with one of
-its 10 nearest neighbours in the slice, rather than with any observation.}
+\item{split_near}{Temporal only: share of split-merge proposals that pair an
+observation with one of its 10 nearest neighbours in the slice, rather than
+with any observation.}
 
-\item{split_scans}{Temporal only: restricted Gibbs scans that set up each split-merge proposal.}
+\item{split_scans}{Temporal only: restricted Gibbs scans that set up each
+split-merge proposal.}
 
-\item{stop_after}{Temporal only: a slice's sweeps stop once no observation has moved for this many
-sweeps in a row (0 runs all \code{sweeps}).}
+\item{stop_after}{Temporal only: a slice's sweeps stop once no observation
+has moved for this many sweeps in a row (0 runs all \code{sweeps}).}
 
-\item{slice_days, half_life, beta, min_mass}{Temporal only: as for \code{\link[=lineage_fit]{lineage_fit()}}, within each lineage.}
+\item{slice_days, half_life, beta, min_mass}{Temporal only: as for
+\code{\link[=lineage_fit]{lineage_fit()}}, within each lineage.}
 
-\item{init}{Pooled only: number of variants the sampler starts from (fewer in small lineages).}
+\item{init}{Pooled only: number of variants the sampler starts from (fewer in
+small lineages).}
 
-\item{sweeps}{Gibbs sweeps (per slice for the temporal method, per lineage for the pooled one).}
+\item{sweeps}{Gibbs sweeps (per slice for the temporal method, per lineage
+for the pooled one).}
 
 \item{min_size}{Variants with fewer observations are folded into the biggest.}
 
-\item{seed}{Seed for the sampler. The temporal method restarts it for each lineage; the pooled method
-uses one stream across lineages, biggest first.}
+\item{seed}{Seed for the sampler. The temporal method restarts it for each
+lineage; the pooled method uses one stream across lineages, biggest first.}
 
-\item{cores}{Temporal only: lineages fitted at once, in forked processes (Unix only; elsewhere one at a
-time). Each lineage is fitted alone with the same seed, so the answer does not depend on \code{cores}.}
+\item{cores}{Temporal only: lineages fitted at once, in forked processes
+(Unix only; elsewhere one at a time). Each lineage is fitted alone with the
+same seed, so the answer does not depend on \code{cores}.}
 
-\item{verbose}{Report progress: how many lineages will be split, then (temporal) one line per lineage
-as it finishes, with its size, its variants, the lineages done out of the total, the time elapsed
-and a rough estimate of the time left, or (pooled) one line when the split is done. Messages go
-through \code{\link[=message]{message()}}. Progress never changes the variants.}
+\item{verbose}{Report progress: how many lineages will be split, then
+(temporal) one line per lineage as it finishes, with its size, its
+variants, the lineages done out of the total, the time elapsed and a rough
+estimate of the time left, or (pooled) one line when the split is done.
+Messages go through \code{\link[=message]{message()}}. Progress never changes the variants.}
 
-\item{carry_items}{Temporal only: which items each variant's carried mix covers, as for \code{\link[=lineage_fit]{lineage_fit()}}.
-\code{"asked"} rescales it over the items present in each slice and gives items seen for the first time
-the same prior in every variant, so a change in the item set (a survey's new questions) does not cut
-a lineage into variants by era. Ignored by the pooled pass.}
+\item{carry_items}{Temporal only: which items each variant's carried mix
+covers, as for \code{\link[=lineage_fit]{lineage_fit()}}. \code{"asked"} rescales it over the items
+present in each slice and gives items seen for the first time the same
+prior in every variant, so a change in the item set (a survey's new
+questions) does not cut a lineage into variants by era. Ignored by the
+pooled pass.}
 }
 \value{
 An object of class \code{lineage_variants}, a list with:
 \describe{
-\item{\code{obs}}{One row per observation: \code{obs}, \code{lineage} and \code{variant} (1 for the lineage's biggest
-variant, 2 for the next, and so on; 1 for every observation of a lineage that isn't split; \code{NA}
-where the lineage is \code{NA}).}
-\item{\code{variants}}{One row per lineage and variant: \code{lineage}, \code{variant} and \code{n}.}
+\item{\code{obs}}{One row per observation: \code{obs}, \code{lineage} and \code{variant} (1 for
+the lineage's biggest variant, 2 for the next, and so on; 1 for every
+observation of a lineage that isn't split; \code{NA} where the lineage is
+\code{NA}).}
+\item{\code{variants}}{One row per lineage and variant: \code{lineage}, \code{variant} and
+\code{n}.}
 \item{\code{params}}{The settings, including \code{method}.}
 }
 }
 \description{
-A lineage often holds a few distinct \emph{variants}: versions that share the lineage's core but differ in a
-handful of items (two decks on the same shell with different finishers, a malware family with two
-payloads). \code{lineage_variants()} finds them by running a second Dirichlet process mixture inside each
-lineage. The lineages are fixed; observations only move between the variants of their own lineage.
-Variants smaller than \code{min_size} are folded into the lineage's biggest variant.
+A lineage often holds a few distinct \emph{variants}: versions that share the
+lineage's core but differ in a handful of items (two decks on the same shell
+with different finishers, a malware family with two payloads).
+\code{lineage_variants()} finds them by running a second Dirichlet process mixture
+inside each lineage. The lineages are fixed; observations only move between
+the variants of their own lineage. Variants smaller than \code{min_size} are
+folded into the lineage's biggest variant.
 }
 \section{Methods}{
 
-\code{method = "temporal"} (the default) fits each lineage's observations with the same temporal model as
-\code{\link[=lineage_fit]{lineage_fit()}}, one level down. Each variant carries its item mix forward slice by slice, so it can
-follow its lineage as the lineage drifts, and a lineage that only drifts stays one variant. A new
-variant's prior is centred on the lineage's own mix of the slice before (at strength \code{base}), so only
-the items that set it apart count as evidence for it. Split-merge moves (Jain and Neal 2004) let a
-variant that many observations switch to at once open in one step. No labels are used. Lineages with
-fewer than \code{2 * min_size} observations are left whole.
+\code{method = "temporal"} (the default) fits each lineage's observations with the
+same temporal model as \code{\link[=lineage_fit]{lineage_fit()}}, one level down. Each variant carries
+its item mix forward slice by slice, so it can follow its lineage as the
+lineage drifts, and a lineage that only drifts stays one variant. A new
+variant's prior is centred on the lineage's own mix of the slice before (at
+strength \code{base}), so only the items that set it apart count as evidence for
+it. Split-merge moves (Jain and Neal 2004) let a variant that many
+observations switch to at once open in one step. No labels are used. Lineages
+with fewer than \code{2 * min_size} observations are left whole.
 
-\code{method = "pooled"} is the earlier pass: all of a lineage's observations are pooled over time and
-each variant's item mix has the prior Dirichlet(\code{carry} x the lineage's own item mix), so \code{carry} sets
-how far a variant may stray from its lineage. Because it ignores time, it tends to cut a long-lived,
-drifting lineage into eras. \code{\link[=promote_variants]{promote_variants()}} uses this pass when it is given a fit.
+\code{method = "pooled"} is the earlier pass: all of a lineage's observations are
+pooled over time and each variant's item mix has the prior Dirichlet(\code{carry}
+x the lineage's own item mix), so \code{carry} sets how far a variant may stray
+from its lineage. Because it ignores time, it tends to cut a long-lived,
+drifting lineage into eras. \code{\link[=promote_variants]{promote_variants()}} uses this pass when it is
+given a fit.
 
-Either way the counts are tempered: every weighted copy counts \code{evidence}, because copies in one
-observation are not independent draws, and counting them in full splits lineages too readily.
+Either way the counts are tempered: every weighted copy counts \code{evidence},
+because copies in one observation are not independent draws, and counting
+them in full splits lineages too readily.
 }
 
 \examples{
 sim <- simulate_lineages(weeks = 10, obs_per_week = 40, seed = 3)
-fit <- lineage_fit(sim$data, sim$info$date, sim$info$label,
-                   item_weights = sim$item_weights, part_weights = sim$part_weights)
+fit <- lineage_fit(
+  sim$data,
+  sim$info$date,
+  sim$info$label,
+  item_weights = sim$item_weights,
+  part_weights = sim$part_weights
+)
 v <- lineage_variants(fit, sim$data, sim$item_weights, sim$part_weights)
 v$variants
 
 # The earlier pass, which pools each lineage over time:
-pooled <- lineage_variants(fit, sim$data, sim$item_weights, sim$part_weights, method = "pooled")
+pooled <- lineage_variants(
+  fit,
+  sim$data,
+  sim$item_weights,
+  sim$part_weights,
+  method = "pooled"
+)
 }
 \references{
-Jain, S. and Neal, R. M. (2004). A split-merge Markov chain Monte Carlo procedure for the Dirichlet
-process mixture model. \emph{Journal of Computational and Graphical Statistics}, 13(1), 158-182.
+Jain, S. and Neal, R. M. (2004). A split-merge Markov chain Monte Carlo
+procedure for the Dirichlet process mixture model. \emph{Journal of Computational
+and Graphical Statistics}, 13(1), 158-182.
 }
 \seealso{
-\code{\link[=promote_variants]{promote_variants()}} to make distinct variants lineages of their own.
+\code{\link[=promote_variants]{promote_variants()}} to make distinct variants lineages of their
+own.
 }

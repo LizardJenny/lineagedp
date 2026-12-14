@@ -1,11 +1,25 @@
-# Several names per observation: `label` as a list of character vectors (a bag of names each).
+# Several names per observation: `label` as a list of character vectors (a bag
+# of names each).
 
-sim <- simulate_lineages(weeks = 10, obs_per_week = 30, births = c(4, 7), offshoots = NULL,
-                         unlabelled = 0.2, mislabelled = 0.1, seed = 5)
+sim <- simulate_lineages(
+  weeks = 10,
+  obs_per_week = 30,
+  births = c(4, 7),
+  offshoots = NULL,
+  unlabelled = 0.2,
+  mislabelled = 0.1,
+  seed = 5
+)
 
 fit_sim <- function(label, ...) {
-  lineage_fit(sim$data, sim$info$date, label,
-              item_weights = sim$item_weights, part_weights = sim$part_weights, ...)
+  lineage_fit(
+    sim$data,
+    sim$info$date,
+    label,
+    item_weights = sim$item_weights,
+    part_weights = sim$part_weights,
+    ...
+  )
 }
 
 one <- sim$info$label
@@ -26,7 +40,14 @@ test_that("a second source of names is used alongside the first", {
   set.seed(1)
   n <- length(one)
   second <- ifelse(runif(n) < 0.5, paste0("alt_", sim$info$lineage), NA)
-  bags <- unname(Map(function(a, b) { x <- c(a, b); x[!is.na(x) & x != ""] }, one, second))
+  bags <- unname(Map(
+    function(a, b) {
+      x <- c(a, b)
+      x[!is.na(x) & x != ""]
+    },
+    one,
+    second
+  ))
   fit <- fit_sim(bags)
   expect_true(any(grepl("^alt_", fit$params$labels_used)))
   expect_true(any(grepl("|", fit$obs$label, fixed = TRUE)))

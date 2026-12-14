@@ -1,29 +1,40 @@
-// Bayesian hierarchical clustering (Heller and Ghahramani 2005), with an optional temporal likelihood.
+// Bayesian hierarchical clustering (Heller and Ghahramani 2005), with an
+// optional temporal likelihood.
 //
-// Data. Each observation is a sparse vector of features (tokens), each with a level: the item's copy count
-// capped at L - 1, so level 0 means "absent". A feature f has weight w_f (item weight x part weight).
+// Data. Each observation is a sparse vector of features (tokens), each with a
+// level: the item's copy count capped at L - 1, so level 0 means "absent". A
+// feature f has weight w_f (item weight x part weight).
 //
-// Cluster likelihood f(D) (BHC's p(D | H1)). Features are independent. For feature f, the levels of the
-// cluster's observations are categorical with probabilities theta_f ~ Dirichlet(s * m_f), where m_f is the
-// feature's pooled level mix over all observations (smoothed) and s is the prior strength (`base`). The
-// prior is centred on the pooled mix, so features that every observation lacks (or holds) cost nothing, and
-// only what sets a cluster apart counts as evidence. Each feature's log marginal is multiplied by w_f.
+// Cluster likelihood f(D) (BHC's p(D | H1)). Features are independent. For
+// feature f, the levels of the cluster's observations are categorical with
+// probabilities theta_f ~ Dirichlet(s * m_f), where m_f is the feature's pooled
+// level mix over all observations (smoothed) and s is the prior strength
+// (`base`). The prior is centred on the pooled mix, so features that every
+// observation lacks (or holds) cost nothing, and only what sets a cluster apart
+// counts as evidence. Each feature's log marginal is multiplied by w_f.
 //
-// Temporal likelihood (carry > 0). The cluster's observations are taken slice by slice. Slice t's levels
-// are Dirichlet-categorical with prior s * m_f + carry * h_f, where h_f is the level mix of the cluster's own
-// observations in earlier slices, each slice down-weighted by delta per slice of age (delta = 0.5 ^ (1 /
-// half_life slices)) and rescaled to total 1, as lineage_fit() carries a lineage's mix. A cluster whose
-// mix drifts slowly is then still one cluster, and one that changes in a step is two. f(D) is still a
-// function of the set D alone, so the BHC recursion is unchanged.
+// Temporal likelihood (carry > 0). The cluster's observations are taken slice
+// by slice. Slice t's levels are Dirichlet-categorical with prior s * m_f +
+// carry * h_f, where h_f is the level mix of the cluster's own observations in
+// earlier slices, each slice down-weighted by delta per slice of age (delta =
+// 0.5 ^ (1 / half_life slices)) and rescaled to total 1, as lineage_fit()
+// carries a lineage's mix. A cluster whose mix drifts slowly is then still one
+// cluster, and one that changes in a step is two. f(D) is still a function of
+// the set D alone, so the BHC recursion is unchanged.
 //
-// BHC. For a merge k of subtrees i and j: d_k = alpha Gamma(n_k) + d_i d_j, pi_k = alpha Gamma(n_k) / d_k,
-// p(D_k | T_k) = pi_k f(D_k) + (1 - pi_k) p(D_i | T_i) p(D_j | T_j), and r_k = pi_k f(D_k) / p(D_k | T_k).
+// BHC. For a merge k of subtrees i and j:
+//   d_k = alpha Gamma(n_k) + d_i d_j,
+//   pi_k = alpha Gamma(n_k) / d_k,
+//   p(D_k | T_k) = pi_k f(D_k) + (1 - pi_k) p(D_i | T_i) p(D_j | T_j),
+//   r_k = pi_k f(D_k) / p(D_k | T_k).
 // The pair with the highest r_k is merged first. Kept in logs throughout.
 //
-// Randomized BHC (Heller and Ghahramani 2005, "Randomized algorithms for fast Bayesian hierarchical
-// clustering"). For a set larger than `m`, run BHC on m observations drawn at random, take its top split,
-// and send every observation to the side whose cluster predicts it better (the static f). Recurse on both
-// sides; a set of m or fewer is clustered exactly. BHC's quantities are then computed bottom-up on the tree.
+// Randomized BHC (Heller and Ghahramani 2005, "Randomized algorithms for fast
+// Bayesian hierarchical clustering"). For a set larger than `m`, run BHC on m
+// observations drawn at random, take its top split, and send every observation
+// to the side whose cluster predicts it better (the static f). Recurse on both
+// sides; a set of m or fewer is clustered exactly. BHC's quantities are then
+// computed bottom-up on the tree.
 
 #include "common.h"
 
@@ -34,25 +45,30 @@
 #include <thread>
 
 // Speed (2026-12-11). None of these change the algorithm or the tree:
-//  - Candidate pairs are scored without building their merged statistics: the two clusters' sorted keys are
-//    walked together in the order merge() would produce them. Bit-identical.
-//  - Prefix cache: each cluster keeps its running temporal log f after each of its slices. The slices of the
-//    earlier cluster that come before the other cluster's first slice add exactly the terms they add to that
-//    cluster alone, so a pair starts from the cached sum and only replays the history (no lgamma) up to
-//    there. Bit-identical.
-//  - Candidate scores are computed on options(lineagedp.threads) threads and pushed in the original order.
-//    Bit-identical for any thread count.
-//  - `fast` terms (optional, off unless asked): per feature and slice, the lgamma(sum a) - lgamma(sum a + n)
-//    parts of the Dirichlet-categorical marginal and of its absent-feature form are equal and cancel,
-//    lgamma(a + n) - lgamma(a) is taken as the log of a rising product for small n, and the absent form is
-//    read from a table. Equal in exact arithmetic; differs from the plain code only in rounding.
+// - Candidate pairs are scored without building their merged statistics: the
+//   two clusters' sorted keys are walked together in the order merge() would
+//   produce them. Bit-identical.
+// - Prefix cache: each cluster keeps its running temporal log f after each of
+//   its slices. The slices of the earlier cluster that come before the other
+//   cluster's first slice add exactly the terms they add to that cluster alone,
+//   so a pair starts from the cached sum and only replays the history (no
+//   lgamma) up to there. Bit-identical.
+// - Candidate scores are computed on options(lineagedp.threads) threads and
+//   pushed in the original order. Bit-identical for any thread count.
+// - `fast` terms (optional, off unless asked): per feature and slice, the
+//   lgamma(sum a) - lgamma(sum a + n) parts of the Dirichlet-categorical
+//   marginal and of its absent-feature form are equal and cancel, lgamma(a +
+//   n) - lgamma(a) is taken as the log of a rising product for small n, and the
+//   absent form is read from a table. Equal in exact arithmetic; differs from
+//   the plain code only in rounding.
 
 namespace {
 
-// lgamma without the write to the global signgam that std::lgamma makes, since this runs on several
-// threads. lgamma_r is a glibc extension: macOS (libc++) and Windows (MinGW / UCRT) don't declare it, so
-// there std::lgamma is used. It gives the same value, and the only shared write is to signgam, which
-// nothing here reads.
+// lgamma without the write to the global signgam that std::lgamma makes, since
+// this runs on several threads. lgamma_r is a glibc extension: macOS (libc++)
+// and Windows (MinGW / UCRT) don't declare it, so there std::lgamma is used. It
+// gives the same value, and the only shared write is to signgam, which nothing
+// here reads.
 inline double lgam_r(double x) {
 #if defined(__GLIBC__)
   int sg;
@@ -78,22 +94,26 @@ inline double lrise(double a, double n) {
 struct Data {
   int n = 0, V = 0, L = 2;
   std::vector<std::vector<int>> tok;  // per observation: feature ids, sorted
-  std::vector<std::vector<int>> lev;  // per observation: level of each feature (1..L-1)
-  std::vector<int> slice;             // per observation: slice index
-  std::vector<double> w;              // per feature: weight
-  std::vector<double> prior;          // per feature x level: s * m_f,l
+  // per observation: level of each feature (1..L-1)
+  std::vector<std::vector<int>> lev;
+  std::vector<int> slice;     // per observation: slice index
+  std::vector<double> w;      // per feature: weight
+  std::vector<double> prior;  // per feature x level: s * m_f,l
   double s = 1;
   double carry = 0, delta = 1;
   bool temporal = false;
   bool fast = false;
   int threads = 1;
-  // absent-feature sums: A0[c] = sum_f w_f g_f(c, no history), A1[c] = same with history all at level 0
+  // absent-feature sums: A0[c] = sum_f w_f g_f(c, no history), A1[c] = same
+  // with history all at level 0
   std::vector<double> A0, A1;
   std::vector<double> decay;  // decay[k] = pow(delta, k)
-  // fast terms: K[(f * 2 + h) * (RISE_CAP + 1) + n] = lgamma(b + n) - lgamma(b), b = prior_f0 (+ carry if h)
+  // fast terms: K[(f * 2 + h) * (RISE_CAP + 1) + n] = lgamma(b + n) -
+  // lgamma(b), b = prior_f0 (+ carry if h)
   std::vector<double> K;
   double absent_rise(int f, int h, int n) const {
-    if (n <= RISE_CAP) return K[(static_cast<size_t>(f) * 2 + h) * (RISE_CAP + 1) + n];
+    if (n <= RISE_CAP)
+      return K[(static_cast<size_t>(f) * 2 + h) * (RISE_CAP + 1) + n];
     const double b = prior[static_cast<size_t>(f) * L] + (h ? carry : 0.0);
     return lgam_r(b + n) - lgam_r(b);
   }
@@ -106,20 +126,27 @@ struct Data {
       K.assign(static_cast<size_t>(V) * 2 * (RISE_CAP + 1), 0.0);
       for (int f = 0; f < V; f++)
         for (int h = 0; h < 2; h++) {
-          const double b = prior[static_cast<size_t>(f) * L] + (h ? carry : 0.0);
-          for (int k = 1; k <= RISE_CAP; k++) K[(static_cast<size_t>(f) * 2 + h) * (RISE_CAP + 1) + k] = lrise(b, k);
+          const double b =
+              prior[static_cast<size_t>(f) * L] + (h ? carry : 0.0);
+          for (int k = 1; k <= RISE_CAP; k++)
+            K[(static_cast<size_t>(f) * 2 + h) * (RISE_CAP + 1) + k] =
+                lrise(b, k);
         }
     }
   }
 };
 
-// One cluster's sufficient statistics: sorted (slice, feature, level) counts, kept as a sorted vector of
-// keys and counts. For the static likelihood the slice is ignored.
+// One cluster's sufficient statistics: sorted (slice, feature, level) counts,
+// kept as a sorted vector of keys and counts. For the static likelihood the
+// slice is ignored.
 struct Stat {
-  std::vector<long long> key;  // slice * (V * L) + feature * L + level  (level >= 1)
+  // slice * (V * L) + feature * L + level (level >= 1)
+  std::vector<long long> key;
   std::vector<double> cnt;
-  std::vector<std::pair<int, int>> slice_n;  // (slice, number of observations), sorted by slice
-  std::vector<double> pre;                   // temporal: running log f after each slice (empty: not known)
+  // (slice, number of observations), sorted by slice
+  std::vector<std::pair<int, int>> slice_n;
+  // temporal: running log f after each slice (empty: not known)
+  std::vector<double> pre;
   int n = 0;
 };
 
@@ -145,7 +172,8 @@ Stat single(const Data& d, int i) {
   const long long VL = static_cast<long long>(d.V) * d.L;
   const long long sl = d.temporal ? d.slice[i] : 0;
   for (size_t j = 0; j < d.tok[i].size(); j++) {
-    s.key.push_back(sl * VL + static_cast<long long>(d.tok[i][j]) * d.L + d.lev[i][j]);
+    s.key.push_back(sl * VL + static_cast<long long>(d.tok[i][j]) * d.L +
+                    d.lev[i][j]);
     s.cnt.push_back(1);
   }
   // keys are sorted because tok is sorted and level < L
@@ -173,12 +201,15 @@ Stat merge(const Stat& a, const Stat& b) {
   }
   i = j = 0;
   while (i < a.slice_n.size() || j < b.slice_n.size()) {
-    if (j == b.slice_n.size() || (i < a.slice_n.size() && a.slice_n[i].first < b.slice_n[j].first)) {
+    if (j == b.slice_n.size() ||
+        (i < a.slice_n.size() && a.slice_n[i].first < b.slice_n[j].first)) {
       s.slice_n.push_back(a.slice_n[i++]);
-    } else if (i == a.slice_n.size() || b.slice_n[j].first < a.slice_n[i].first) {
+    } else if (i == a.slice_n.size() ||
+               b.slice_n[j].first < a.slice_n[i].first) {
       s.slice_n.push_back(b.slice_n[j++]);
     } else {
-      s.slice_n.push_back({a.slice_n[i].first, a.slice_n[i].second + b.slice_n[j].second});
+      s.slice_n.push_back(
+          {a.slice_n[i].first, a.slice_n[i].second + b.slice_n[j].second});
       i++;
       j++;
     }
@@ -189,13 +220,14 @@ Stat merge(const Stat& a, const Stat& b) {
 
 // Temporal log f(D). Workspace vectors are passed in to avoid reallocation.
 struct Work {
-  std::vector<double> hist;     // V x L, decayed level counts of earlier slices (only touched features)
-  std::vector<char> touched;    // V
-  std::vector<int> list;        // touched features
-  std::vector<double> now;      // V x L, this slice
+  // V x L, decayed level counts of earlier slices (only touched features)
+  std::vector<double> hist;
+  std::vector<char> touched;  // V
+  std::vector<int> list;      // touched features
+  std::vector<double> now;    // V x L, this slice
   std::vector<int> now_list;
   std::vector<char> in_now;
-  std::vector<double> htot;     // V, fast terms: sum of hist over levels >= 1
+  std::vector<double> htot;  // V, fast terms: sum of hist over levels >= 1
   void init(int V, int L) {
     htot.assign(V, 0.0);
     hist.assign(static_cast<size_t>(V) * L, 0.0);
@@ -205,18 +237,22 @@ struct Work {
   }
 };
 
-// Temporal log f of the union of x and y (y may be null), without building the union. Keys are visited in
-// the order of merge(x, y), so the result is bit-for-bit that of scoring merge(x, y) itself.
-// With `pre`, records the running log f after each slice (and uses no cache).
-double logf_temporal(const Data& d, const Stat& x, const Stat* y, Work& wk, std::vector<double>* pre) {
+// Temporal log f of the union of x and y (y may be null), without building the
+// union. Keys are visited in the order of merge(x, y), so the result is
+// bit-for-bit that of scoring merge(x, y) itself. With `pre`, records the
+// running log f after each slice (and uses no cache).
+double logf_temporal(const Data& d, const Stat& x, const Stat* y, Work& wk,
+                     std::vector<double>* pre) {
   const int L = d.L;
   const long long VL = static_cast<long long>(d.V) * L;
   static const Stat empty;
   const Stat* A = &x;
   const Stat* B = y ? y : &empty;
   // A: the cluster whose first slice comes first
-  if (!B->slice_n.empty() && B->slice_n[0].first < A->slice_n[0].first) std::swap(A, B);
-  // A's slices before B's first add the same terms as for A alone: take them from A's cache
+  if (!B->slice_n.empty() && B->slice_n[0].first < A->slice_n[0].first)
+    std::swap(A, B);
+  // A's slices before B's first add the same terms as for A alone: take them
+  // from A's cache
   size_t skip = 0;
   if (!pre && !B->slice_n.empty() && A->pre.size() == A->slice_n.size()) {
     const int tb = B->slice_n[0].first;
@@ -257,20 +293,23 @@ double logf_temporal(const Data& d, const Stat& x, const Stat* y, Work& wk, std:
         S *= dec;
         if (S < 1e-150) {
           for (int f : wk.list) {
-            for (int l = 1; l < L; l++) wk.hist[static_cast<size_t>(f) * L + l] *= S;
+            for (int l = 1; l < L; l++)
+              wk.hist[static_cast<size_t>(f) * L + l] *= S;
             wk.htot[f] *= S;
           }
           S = 1;
         }
       } else {
         for (int f : wk.list)
-          for (int l = 0; l < L; l++) wk.hist[static_cast<size_t>(f) * L + l] *= dec;
+          for (int l = 0; l < L; l++)
+            wk.hist[static_cast<size_t>(f) * L + l] *= dec;
       }
     }
     // this slice's present counts, in merged key order
     const long long hi = static_cast<long long>(t + 1) * VL;
     for (;;) {
-      const bool ta = i < ka.size() && ka[i] < hi, tb = j < kb.size() && kb[j] < hi;
+      const bool ta = i < ka.size() && ka[i] < hi,
+                 tb = j < kb.size() && kb[j] < hi;
       if (!ta && !tb) break;
       long long k;
       double cn;
@@ -318,7 +357,9 @@ double logf_temporal(const Data& d, const Stat& x, const Stat* y, Work& wk, std:
             }
           }
           const double c0 = nt - held;
-          if (c0 > 0) term += lrise(pr[0] + (has_hist ? d.carry - g * wk.htot[f] : 0.0), c0);
+          if (c0 > 0)
+            term +=
+                lrise(pr[0] + (has_hist ? d.carry - g * wk.htot[f] : 0.0), c0);
           out += d.w[f] * (term - d.absent_rise(f, has_hist ? 1 : 0, nt));
         } else {
           double held = 0;
@@ -359,7 +400,8 @@ double logf_temporal(const Data& d, const Stat& x, const Stat* y, Work& wk, std:
     } else {
       for (int f : wk.now_list) {
         for (int l = 1; l < L; l++) {
-          wk.hist[static_cast<size_t>(f) * L + l] += wk.now[static_cast<size_t>(f) * L + l];
+          wk.hist[static_cast<size_t>(f) * L + l] +=
+              wk.now[static_cast<size_t>(f) * L + l];
           wk.now[static_cast<size_t>(f) * L + l] = 0;
         }
         wk.in_now[f] = 0;
@@ -412,8 +454,9 @@ double logf_static(const Data& d, const Stat& s, Work& wk) {
   return out;
 }
 
-// Run body(k, work) for k in [0, n) on d.threads threads; work is the thread's own workspace. Item k goes
-// to thread k % threads, and each item is computed as with one thread.
+// Run body(k, work) for k in [0, n) on d.threads threads; work is the thread's
+// own workspace. Item k goes to thread k % threads, and each item is computed
+// as with one thread.
 template <class F>
 void parallel_for(int n, int threads, std::vector<Work>& wk, F body) {
   const int nt = std::max(1, std::min(threads, n / 8));
@@ -435,13 +478,17 @@ struct Engine {
   explicit Engine(const Data& d) : d(d), wk(std::max(1, d.threads)) {
     for (auto& w : wk) w.init(d.V, d.L);
   }
-  // log f of one cluster; for the temporal likelihood also fills its prefix cache
+  // log f of one cluster; for the temporal likelihood also fills its prefix
+  // cache
   double logf(Stat& s) {
     if (!d.temporal) return logf_static(d, s, wk[0]);
     s.pre.clear();
     return logf_temporal(d, s, nullptr, wk[0], &s.pre);
   }
-  double logf_c(const Stat& s, Work& w) { return d.temporal ? logf_temporal(d, s, nullptr, w, nullptr) : logf_static(d, s, w); }
+  double logf_c(const Stat& s, Work& w) {
+    return d.temporal ? logf_temporal(d, s, nullptr, w, nullptr)
+                      : logf_static(d, s, w);
+  }
   // log f of the union of a and b, on workspace w
   double logf_pair(const Stat& a, const Stat& b, Work& w) {
     if (d.temporal) return logf_temporal(d, a, &b, w, nullptr);
@@ -461,7 +508,8 @@ struct Node {
 };
 
 // Quantities of merging two nodes given their stats.
-inline void combine(double log_alpha, const Node& a, const Node& b, double lf, Node& k) {
+inline void combine(double log_alpha, const Node& a, const Node& b, double lf,
+                    Node& k) {
   k.n = a.n + b.n;
   const double la = log_alpha + std::lgamma(static_cast<double>(k.n));
   k.logd = logsumexp2(la, a.logd + b.logd);
@@ -482,13 +530,15 @@ Node leaf(Engine& e, Stat& s, double log_alpha) {
   return x;
 }
 
-// Exact BHC on observations `ids`. Appends nodes to `nodes` (leaves are the ids themselves, which must
-// already exist in nodes) and returns the root's index. Candidate scores are computed in parallel and
-// pushed in the same order as one thread would push them.
-int bhc_exact(Engine& e, const std::vector<int>& ids, std::vector<Node>& nodes, std::vector<Stat>& stats,
-              double log_alpha, bool keep_stats) {
+// Exact BHC on observations `ids`. Appends nodes to `nodes` (leaves are the ids
+// themselves, which must already exist in nodes) and returns the root's index.
+// Candidate scores are computed in parallel and pushed in the same order as one
+// thread would push them.
+int bhc_exact(Engine& e, const std::vector<int>& ids, std::vector<Node>& nodes,
+              std::vector<Stat>& stats, double log_alpha, bool keep_stats) {
   if (ids.size() == 1) return ids[0];
-  // a candidate merge, kept small so the heap is fast; its node is rebuilt from lf when it wins
+  // a candidate merge, kept small so the heap is fast; its node is rebuilt from
+  // lf when it wins
   struct Cand {
     double logr, lf;
     int a, b;
@@ -519,10 +569,13 @@ int bhc_exact(Engine& e, const std::vector<int>& ids, std::vector<Node>& nodes, 
     for (int i = 0; i < na; i++) row0[i + 1] = row0[i] + (na - 1 - i);
     std::vector<double> lf(row0[na]);
     parallel_for(na, e.d.threads, e.wk, [&](int i, Work& w) {
-      for (int j = i + 1; j < na; j++) lf[row0[i] + (j - i - 1)] = e.logf_pair(stats[active[i]], stats[active[j]], w);
+      for (int j = i + 1; j < na; j++)
+        lf[row0[i] + (j - i - 1)] =
+            e.logf_pair(stats[active[i]], stats[active[j]], w);
     });
     for (int i = 0; i < na; i++)
-      for (int j = i + 1; j < na; j++) push(active[i], active[j], lf[row0[i] + (j - i - 1)]);
+      for (int j = i + 1; j < na; j++)
+        push(active[i], active[j], lf[row0[i] + (j - i - 1)]);
   }
   int remaining = static_cast<int>(active.size());
   int root = -1;
@@ -544,7 +597,8 @@ int bhc_exact(Engine& e, const std::vector<int>& ids, std::vector<Node>& nodes, 
     }
     alive[c.a] = alive[c.b] = 0;
     if (!keep_stats) {
-      // merged internal nodes are not needed again: free all of their statistics, not only the keys
+      // merged internal nodes are not needed again: free all of their
+      // statistics, not only the keys
       if (c.a >= e.d.n) stats[c.a] = Stat();
       if (c.b >= e.d.n) stats[c.b] = Stat();
     }
@@ -556,7 +610,9 @@ int bhc_exact(Engine& e, const std::vector<int>& ids, std::vector<Node>& nodes, 
       if (alive[x]) next.push_back(x);
     lf.assign(next.size(), 0.0);
     parallel_for(static_cast<int>(next.size()), e.d.threads, e.wk,
-                 [&](int q, Work& w) { lf[q] = e.logf_pair(stats[next[q]], stats[id], w); });
+                 [&](int q, Work& w) {
+                   lf[q] = e.logf_pair(stats[next[q]], stats[id], w);
+                 });
     for (size_t q = 0; q < next.size(); q++) push(next[q], id, lf[q]);
     next.push_back(id);
     active.swap(next);
@@ -564,8 +620,10 @@ int bhc_exact(Engine& e, const std::vector<int>& ids, std::vector<Node>& nodes, 
   return root;
 }
 
-// Recompute BHC quantities bottom-up on a fixed tree (randomized BHC). Returns the root.
-void recompute(Engine& e, std::vector<Node>& nodes, std::vector<Stat>& stats, int x, double log_alpha) {
+// Recompute BHC quantities bottom-up on a fixed tree (randomized BHC). Returns
+// the root.
+void recompute(Engine& e, std::vector<Node>& nodes, std::vector<Stat>& stats,
+               int x, double log_alpha) {
   if (nodes[x].left < 0) return;
   recompute(e, nodes, stats, nodes[x].left, log_alpha);
   recompute(e, nodes, stats, nodes[x].right, log_alpha);
@@ -576,15 +634,19 @@ void recompute(Engine& e, std::vector<Node>& nodes, std::vector<Stat>& stats, in
   k.left = a;
   k.right = b;
   nodes[x] = k;
-  // the children's statistics are not read again (leaves are kept): free them, so the tree's peak memory
-  // is one root-to-leaf path rather than every internal node
+  // the children's statistics are not read again (leaves are kept): free them,
+  // so the tree's peak memory is one root-to-leaf path rather than every
+  // internal node
   if (a >= e.d.n) stats[a] = Stat();
   if (b >= e.d.n) stats[b] = Stat();
 }
 
-int bhc_random(Engine& e, Engine& es, const std::vector<int>& ids, std::vector<Node>& nodes,
-               std::vector<Stat>& stats, double log_alpha, int m, int min_side, Mulberry& rng, int depth) {
-  if (static_cast<int>(ids.size()) <= m || depth > 60) return bhc_exact(e, ids, nodes, stats, log_alpha, false);
+int bhc_random(Engine& e, Engine& es, const std::vector<int>& ids,
+               std::vector<Node>& nodes, std::vector<Stat>& stats,
+               double log_alpha, int m, int min_side, Mulberry& rng,
+               int depth) {
+  if (static_cast<int>(ids.size()) <= m || depth > 60)
+    return bhc_exact(e, ids, nodes, stats, log_alpha, false);
   // draw m at random
   std::vector<int> pool(ids);
   for (int i = 0; i < m; i++) {
@@ -593,10 +655,13 @@ int bhc_random(Engine& e, Engine& es, const std::vector<int>& ids, std::vector<N
   }
   std::vector<int> sub(pool.begin(), pool.begin() + m);
   std::sort(sub.begin(), sub.end());
-  // Join the trees of two parts of the set under a new node (its quantities are set by recompute).
+  // Join the trees of two parts of the set under a new node (its quantities are
+  // set by recompute).
   auto join = [&](const std::vector<int>& left, const std::vector<int>& right) {
-    const int a = bhc_random(e, es, left, nodes, stats, log_alpha, m, min_side, rng, depth + 1);
-    const int b = bhc_random(e, es, right, nodes, stats, log_alpha, m, min_side, rng, depth + 1);
+    const int a = bhc_random(e, es, left, nodes, stats, log_alpha, m, min_side,
+                             rng, depth + 1);
+    const int b = bhc_random(e, es, right, nodes, stats, log_alpha, m, min_side,
+                             rng, depth + 1);
     Node k;
     k.left = a;
     k.right = b;
@@ -604,19 +669,24 @@ int bhc_random(Engine& e, Engine& es, const std::vector<int>& ids, std::vector<N
     stats.emplace_back();
     return static_cast<int>(nodes.size()) - 1;
   };
-  // A set the sample gives no usable split for is clustered exactly while that stays affordable (up to 2 m
-  // observations, 4 times the cost of the sample). A bigger one (a large, homogeneous lineage) would cost
-  // n^2 time and memory exactly, so it is cut into two random halves instead, each handled the same way.
-  // The halves' top merges then score as one cluster, as the set is. Draws no random number.
+  // A set the sample gives no usable split for is clustered exactly while that
+  // stays affordable (up to 2 m observations, 4 times the cost of the sample).
+  // A bigger one (a large, homogeneous lineage) would cost n^2 time and memory
+  // exactly, so it is cut into two random halves instead, each handled the same
+  // way. The halves' top merges then score as one cluster, as the set is. Draws
+  // no random number.
   auto no_split = [&]() {
-    if (static_cast<int>(ids.size()) <= 2 * m) return bhc_exact(e, ids, nodes, stats, log_alpha, false);
+    if (static_cast<int>(ids.size()) <= 2 * m)
+      return bhc_exact(e, ids, nodes, stats, log_alpha, false);
     const size_t h = pool.size() / 2;
-    std::vector<int> left(pool.begin(), pool.begin() + h), right(pool.begin() + h, pool.end());
+    std::vector<int> left(pool.begin(), pool.begin() + h),
+        right(pool.begin() + h, pool.end());
     std::sort(left.begin(), left.end());
     std::sort(right.begin(), right.end());
     return join(left, right);
   };
-  // The sample's tree reads only the sampled leaves: copy those, not every leaf of the data.
+  // The sample's tree reads only the sampled leaves: copy those, not every leaf
+  // of the data.
   std::vector<Node> tn(e.d.n);
   std::vector<Stat> ts(e.d.n);
   for (int x : sub) {
@@ -624,10 +694,11 @@ int bhc_random(Engine& e, Engine& es, const std::vector<int>& ids, std::vector<N
     ts[x] = stats[x];
   }
   const int r = bhc_exact(e, sub, tn, ts, log_alpha, true);
-  // Outlier rule: the sample's top split often cuts off one or a few outlying observations. Splitting on
-  // that would peel them off one level at a time, so descend into the bigger side until both sides hold
-  // at least min_side sampled observations. With no such split anywhere in the sample tree (it only peels
-  // off outliers), see no_split above.
+  // Outlier rule: the sample's top split often cuts off one or a few outlying
+  // observations. Splitting on that would peel them off one level at a time, so
+  // descend into the bigger side until both sides hold at least min_side
+  // sampled observations. With no such split anywhere in the sample tree (it
+  // only peels off outliers), see no_split above.
   int top = r;
   while (tn[top].left >= 0) {
     const int a = tn[top].left, b = tn[top].right;
@@ -636,9 +707,10 @@ int bhc_random(Engine& e, Engine& es, const std::vector<int>& ids, std::vector<N
   }
   if (tn[top].left < 0) return no_split();
   const int L = tn[top].left, R = tn[top].right;
-  // The sampled observations keep the side the sample's tree put them on (Heller and Ghahramani's
-  // filtering step only places the others). Scoring them like the rest would count each one twice on its
-  // own side: it is already in that side's statistics.
+  // The sampled observations keep the side the sample's tree put them on
+  // (Heller and Ghahramani's filtering step only places the others). Scoring
+  // them like the rest would count each one twice on its own side: it is
+  // already in that side's statistics.
   std::vector<char> side(e.d.n, 0);  // per leaf: 1 left, 2 right, 0 not sampled
   for (int top : {L, R}) {
     std::vector<int> st{top};
@@ -653,31 +725,36 @@ int bhc_random(Engine& e, Engine& es, const std::vector<int>& ids, std::vector<N
       }
     }
   }
-  // Every other observation goes to the side whose cluster predicts it better (static predictive:
-  // log f(S + x) - log f(S)).
+  // Every other observation goes to the side whose cluster predicts it better
+  // (static predictive: log f(S + x) - log f(S)).
   const double fL = es.logf_c(ts[L], es.wk[0]), fR = es.logf_c(ts[R], es.wk[0]);
   std::vector<char> go_left(ids.size());
-  parallel_for(static_cast<int>(ids.size()), es.d.threads, es.wk, [&](int q, Work& w) {
-    const int x = ids[q];
-    if (side[x]) {
-      go_left[q] = side[x] == 1;
-      return;
-    }
-    const double pl = es.logf_pair(ts[L], stats[x], w) - fL;
-    const double pr = es.logf_pair(ts[R], stats[x], w) - fR;
-    go_left[q] = pl >= pr;
-  });
+  parallel_for(static_cast<int>(ids.size()), es.d.threads, es.wk,
+               [&](int q, Work& w) {
+                 const int x = ids[q];
+                 if (side[x]) {
+                   go_left[q] = side[x] == 1;
+                   return;
+                 }
+                 const double pl = es.logf_pair(ts[L], stats[x], w) - fL;
+                 const double pr = es.logf_pair(ts[R], stats[x], w) - fR;
+                 go_left[q] = pl >= pr;
+               });
   std::vector<int> left, right;
-  for (size_t q = 0; q < ids.size(); q++) (go_left[q] ? left : right).push_back(ids[q]);
-  // the sample's copies of every leaf are not needed below: free them before recursing
+  for (size_t q = 0; q < ids.size(); q++)
+    (go_left[q] ? left : right).push_back(ids[q]);
+  // the sample's copies of every leaf are not needed below: free them before
+  // recursing
   std::vector<Node>().swap(tn);
   std::vector<Stat>().swap(ts);
   if (left.empty() || right.empty()) return no_split();
   return join(left, right);
 }
 
-// need (optional): read only these observations; the others are left empty (bhc_predict_cpp reads a few).
-void read_obs(Data& d, List obs_tok, List obs_lev, const std::vector<char>* need = nullptr) {
+// need (optional): read only these observations; the others are left empty
+// (bhc_predict_cpp reads a few).
+void read_obs(Data& d, List obs_tok, List obs_lev,
+              const std::vector<char>* need = nullptr) {
   d.tok.resize(d.n);
   d.lev.resize(d.n);
   for (int i = 0; i < d.n; i++) {
@@ -697,10 +774,12 @@ void read_obs(Data& d, List obs_tok, List obs_lev, const std::vector<char>* need
 }
 
 int option_threads() {
-  // options(lineagedp.threads = ), default 1. Read here, on R's thread; worker threads never touch R.
+  // options(lineagedp.threads = ), default 1. Read here, on R's thread; worker
+  // threads never touch R.
   int k = 1;
   SEXP opt = Rf_GetOption1(Rf_install("lineagedp.threads"));
-  if (opt != R_NilValue && (Rf_isReal(opt) || Rf_isInteger(opt)) && Rf_length(opt) >= 1) {
+  if (opt != R_NilValue && (Rf_isReal(opt) || Rf_isInteger(opt)) &&
+      Rf_length(opt) >= 1) {
     const double v = Rf_asReal(opt);
     if (R_FINITE(v) && v >= 1) k = static_cast<int>(std::min(v, 256.0));
   }
@@ -709,12 +788,14 @@ int option_threads() {
 
 }  // namespace
 
-// obs_tok / obs_lev: per observation, 0-based feature ids and levels (1..L-1). groups: list of integer
-// vectors (0-based observations) to cluster separately. Returns, per group, a data frame of nodes.
-// fast: use the rearranged temporal terms (equal in exact arithmetic, see the top of this file).
+// obs_tok / obs_lev: per observation, 0-based feature ids and levels (1..L-1).
+// groups: list of integer vectors (0-based observations) to cluster separately.
+// Returns, per group, a data frame of nodes. fast: use the rearranged temporal
+// terms (equal in exact arithmetic, see the top of this file).
 // [[Rcpp::export]]
-List bhc_cpp(List obs_tok, List obs_lev, IntegerVector slice, NumericVector w, NumericVector prior, int L,
-             List groups, double alpha, double carry, double delta, int m, double seed, bool fast = false,
+List bhc_cpp(List obs_tok, List obs_lev, IntegerVector slice, NumericVector w,
+             NumericVector prior, int L, List groups, double alpha,
+             double carry, double delta, int m, double seed, bool fast = false,
              int min_side = 1) {
   Data d;
   d.n = obs_tok.size();
@@ -732,11 +813,14 @@ List bhc_cpp(List obs_tok, List obs_lev, IntegerVector slice, NumericVector w, N
   d.prepare();
   // absent-feature tables up to the largest count needed
   int maxn = 1;
-  for (R_xlen_t g = 0; g < groups.size(); g++) maxn = std::max(maxn, static_cast<int>(as<IntegerVector>(groups[g]).size()));
+  for (R_xlen_t g = 0; g < groups.size(); g++)
+    maxn =
+        std::max(maxn, static_cast<int>(as<IntegerVector>(groups[g]).size()));
   d.A0.assign(maxn + 1, 0.0);
   d.A1.assign(maxn + 1, 0.0);
   {
-    // each count's sum over features in feature order, so the tables do not depend on the thread count
+    // each count's sum over features in feature order, so the tables do not
+    // depend on the thread count
     std::vector<Work> dummy(std::max(1, d.threads));
     parallel_for(maxn, d.threads, dummy, [&](int k, Work&) {
       const int c = k + 1;
@@ -775,7 +859,8 @@ List bhc_cpp(List obs_tok, List obs_lev, IntegerVector slice, NumericVector w, N
     }
     int root;
     if (m > 0 && static_cast<int>(ids.size()) > m) {
-      root = bhc_random(e, es, ids, nodes, stats, log_alpha, m, min_side, rng, 0);
+      root =
+          bhc_random(e, es, ids, nodes, stats, log_alpha, m, min_side, rng, 0);
       recompute(e, nodes, stats, root, log_alpha);
     } else {
       root = bhc_exact(e, ids, nodes, stats, log_alpha, false);
@@ -798,27 +883,32 @@ List bhc_cpp(List obs_tok, List obs_lev, IntegerVector slice, NumericVector w, N
       stack.push_back(nodes[x].left);
       stack.push_back(nodes[x].right);
     }
-    out[g] = List::create(_["root"] = root, _["id"] = wrap(id), _["left"] = wrap(left), _["right"] = wrap(right),
-                          _["n"] = wrap(n), _["logf"] = wrap(lf), _["logp"] = wrap(lp), _["logr"] = wrap(lr),
-                          _["leaf_logf"] = [&]() {
-                            NumericVector v(ids.size());
-                            for (size_t i = 0; i < ids.size(); i++) v[i] = nodes[ids[i]].logf;
-                            return v;
-                          }());
+    out[g] = List::create(
+        _["root"] = root, _["id"] = wrap(id), _["left"] = wrap(left),
+        _["right"] = wrap(right), _["n"] = wrap(n), _["logf"] = wrap(lf),
+        _["logp"] = wrap(lp), _["logr"] = wrap(lr), _["leaf_logf"] = [&]() {
+          NumericVector v(ids.size());
+          for (size_t i = 0; i < ids.size(); i++) v[i] = nodes[ids[i]].logf;
+          return v;
+        }());
   }
   return out;
 }
 
-// Log predictive of each observation in `x` (0-based) under the static likelihood of each cluster in
-// `clusters` (list of 0-based observation vectors): log f(S + x) - log f(S). Returns a matrix x by clusters.
+// Log predictive of each observation in `x` (0-based) under the static
+// likelihood of each cluster in `clusters` (list of 0-based observation
+// vectors): log f(S + x) - log f(S). Returns a matrix x by clusters.
 // [[Rcpp::export]]
-NumericMatrix bhc_predict_cpp(List obs_tok, List obs_lev, NumericVector w, NumericVector prior, int L,
-                              List clusters, IntegerVector x) {
-  // Speed (bit for bit; bhc_place calls this once per tree node and level). Only the observations named are
-  // read; the absent-feature sums are taken only at the counts used (each cluster's size and size + 1), each
-  // summed over features in the same order as the full table; and a cluster's statistics are built by one
-  // sort of its keys rather than by merging its observations one at a time (counts are whole numbers, so
-  // their sums are exact in any order).
+NumericMatrix bhc_predict_cpp(List obs_tok, List obs_lev, NumericVector w,
+                              NumericVector prior, int L, List clusters,
+                              IntegerVector x) {
+  // Speed (bit for bit; bhc_place calls this once per tree node and level).
+  // Only the observations named are read; the absent-feature sums are taken
+  // only at the counts used (each cluster's size and size + 1), each summed
+  // over features in the same order as the full table; and a cluster's
+  // statistics are built by one sort of its keys rather than by merging its
+  // observations one at a time (counts are whole numbers, so their sums are
+  // exact in any order).
   Data d;
   d.n = obs_tok.size();
   d.V = w.size();
@@ -851,7 +941,8 @@ NumericMatrix bhc_predict_cpp(List obs_tok, List obs_lev, NumericVector w, Numer
       done[c] = 1;
       double sum = 0;
       for (int f = 0; f < d.V; f++) {
-        for (int l = 0; l < L; l++) a0[l] = d.prior[static_cast<size_t>(f) * L + l];
+        for (int l = 0; l < L; l++)
+          a0[l] = d.prior[static_cast<size_t>(f) * L + l];
         sum += d.w[f] * absent_term(a0.data(), L, c);
       }
       d.A0[c] = sum;
@@ -866,10 +957,13 @@ NumericMatrix bhc_predict_cpp(List obs_tok, List obs_lev, NumericVector w, Numer
     const IntegerVector& cl = cls[g];
     Stat s;
     if (cl.size()) {
-      // the keys of single() (slice 0), sorted, with their counts: what merging the singles one by one gives
+      // the keys of single() (slice 0), sorted, with their counts: what merging
+      // the singles one by one gives
       keys.clear();
       for (int i : cl)
-        for (size_t j = 0; j < d.tok[i].size(); j++) keys.push_back(static_cast<long long>(d.tok[i][j]) * d.L + d.lev[i][j]);
+        for (size_t j = 0; j < d.tok[i].size(); j++)
+          keys.push_back(static_cast<long long>(d.tok[i][j]) * d.L +
+                         d.lev[i][j]);
       std::sort(keys.begin(), keys.end());
       for (size_t q = 0; q < keys.size(); q++) {
         if (q > 0 && keys[q] == keys[q - 1]) {
@@ -884,7 +978,8 @@ NumericMatrix bhc_predict_cpp(List obs_tok, List obs_lev, NumericVector w, Numer
     }
     const double base = cl.size() ? e.logf(s) : 0;
     for (R_xlen_t i = 0; i < x.size(); i++) {
-      out(i, g) = (cl.size() ? e.logf_pair(s, xs[i], e.wk[0]) : e.logf(xs[i])) - base;
+      out(i, g) =
+          (cl.size() ? e.logf_pair(s, xs[i], e.wk[0]) : e.logf(xs[i])) - base;
     }
   }
   return out;

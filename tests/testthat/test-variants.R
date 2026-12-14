@@ -1,9 +1,13 @@
-# lineage_variants() and promote_variants() against the JavaScript (rcrpBuilds for the temporal method,
-# splitBuilds and promoteBuilds for the pooled one), on the golden files made by tools/make-golden.mjs.
+# lineage_variants() and promote_variants() against the JavaScript (rcrpBuilds
+# for the temporal method, splitBuilds and promoteBuilds for the pooled one), on
+# the golden files made by tools/make-golden.mjs.
 skip_if_not_installed("jsonlite")
 
 read_variants_golden <- function(id) {
-  g <- jsonlite::fromJSON(testthat::test_path("golden", paste0(id, ".json")), simplifyVector = FALSE)
+  g <- jsonlite::fromJSON(
+    testthat::test_path("golden", paste0(id, ".json")),
+    simplifyVector = FALSE
+  )
   rows <- g$rows
   number <- function(k) vapply(rows, function(r) as.numeric(r[[k]]), 0)
   item <- vapply(rows, function(r) r[[2]], "")
@@ -21,8 +25,13 @@ read_variants_golden <- function(id) {
 
   z <- unlist(g$z)
   z[z < 0] <- NA
-  g$fit <- data.frame(obs = as.character(seq_along(z) - 1L), lineage = as.integer(z))
-  if (!is.null(g$date)) g$fit$date <- as.Date(unlist(g$date))
+  g$fit <- data.frame(
+    obs = as.character(seq_along(z) - 1L),
+    lineage = as.integer(z)
+  )
+  if (!is.null(g$date)) {
+    g$fit$date <- as.Date(unlist(g$date))
+  }
   g
 }
 
@@ -65,12 +74,17 @@ temporal_args <- function(opts) {
   )
 }
 promote_args <- function(opts) {
-  list(min_n = opts$nmin %||% 100, signature = opts$sig %||% 5, hi = opts$hi %||% 0.75,
-       lo = opts$lo %||% 0.15)
+  list(
+    min_n = opts$nmin %||% 100,
+    signature = opts$sig %||% 5,
+    hi = opts$hi %||% 0.75,
+    lo = opts$lo %||% 0.15
+  )
 }
 `%||%` <- function(a, b) if (is.null(a)) b else a
 
-# Same lineages split, in the same order, into the same variants, numbered the same way (biggest first).
+# Same lineages split, in the same order, into the same variants, numbered the
+# same way (biggest first).
 expect_same_variants <- function(b, g) {
   expect_identical(b$params$split, as.integer(unlist(g$lineages)))
   for (li in seq_along(g$builds)) {
@@ -87,20 +101,33 @@ expect_same_variants <- function(b, g) {
 
 check_temporal <- function(id) {
   g <- read_variants_golden(id)
-  b <- do.call(lineage_variants, c(list(g$fit, g$data, g$item_weights, g$part_weights),
-                                   temporal_args(g$opts)))
+  b <- do.call(
+    lineage_variants,
+    c(
+      list(g$fit, g$data, g$item_weights, g$part_weights),
+      temporal_args(g$opts)
+    )
+  )
   expect_same_variants(b, g)
   invisible(b)
 }
 
 check_variants <- function(id) {
   g <- read_variants_golden(id)
-  b <- do.call(lineage_variants, c(list(g$fit, g$data, g$item_weights, g$part_weights),
-                                 variants_args(g$opts)))
+  b <- do.call(
+    lineage_variants,
+    c(
+      list(g$fit, g$data, g$item_weights, g$part_weights),
+      variants_args(g$opts)
+    )
+  )
   expect_same_variants(b, g)
 
   # Same promotions, with the same signature items.
-  p <- do.call(promote_variants, c(list(b, g$data, g$item_weights, g$part_weights), promote_args(g$opts)))
+  p <- do.call(
+    promote_variants,
+    c(list(b, g$data, g$item_weights, g$part_weights), promote_args(g$opts))
+  )
   js_z <- unlist(g$promoted)
   js_z[js_z < 0] <- NA
   expect_identical(p$obs$lineage, as.integer(js_z))
@@ -116,7 +143,10 @@ check_variants <- function(id) {
       ours <- p$offshoots[[side]][[o]]
       expect_identical(ours$item, vapply(js_side, function(x) x[[1]], ""))
       expect_equal(round(ours$share, 2), vapply(js_side, function(x) x[[2]], 0))
-      expect_equal(round(ours$share_other, 2), vapply(js_side, function(x) x[[3]], 0))
+      expect_equal(
+        round(ours$share_other, 2),
+        vapply(js_side, function(x) x[[3]], 0)
+      )
     }
   }
   invisible(list(variants = b, promoted = p))
@@ -143,12 +173,29 @@ test_that("other temporal settings match, with and without the base measure and 
 
 test_that("temporal variants take dates from a lineage_fit or from `date`", {
   sim <- simulate_lineages(weeks = 8, obs_per_week = 30, seed = 2)
-  fit <- lineage_fit(sim$data, sim$info$date, sim$info$label, item_weights = sim$item_weights,
-                     part_weights = sim$part_weights)
-  a <- lineage_variants(fit, sim$data, sim$item_weights, sim$part_weights, min_n = 20)
+  fit <- lineage_fit(
+    sim$data,
+    sim$info$date,
+    sim$info$label,
+    item_weights = sim$item_weights,
+    part_weights = sim$part_weights
+  )
+  a <- lineage_variants(
+    fit,
+    sim$data,
+    sim$item_weights,
+    sim$part_weights,
+    min_n = 20
+  )
   lin <- fit$obs[, c("obs", "lineage")]
-  b <- lineage_variants(lin, sim$data, sim$item_weights, sim$part_weights, min_n = 20,
-                        date = stats::setNames(fit$obs$date, fit$obs$obs))
+  b <- lineage_variants(
+    lin,
+    sim$data,
+    sim$item_weights,
+    sim$part_weights,
+    min_n = 20,
+    date = stats::setNames(fit$obs$date, fit$obs$obs)
+  )
   expect_identical(a$obs, b$obs)
   expect_identical(a$params$method, "temporal")
   expect_error(lineage_variants(lin, sim$data), "date")
@@ -157,10 +204,28 @@ test_that("temporal variants take dates from a lineage_fit or from `date`", {
 test_that("temporal variants are the same fitted on two cores", {
   skip_on_os("windows")
   sim <- simulate_lineages(weeks = 8, obs_per_week = 30, seed = 2)
-  fit <- lineage_fit(sim$data, sim$info$date, sim$info$label, item_weights = sim$item_weights,
-                     part_weights = sim$part_weights)
-  a <- lineage_variants(fit, sim$data, sim$item_weights, sim$part_weights, min_n = 20)
-  b <- lineage_variants(fit, sim$data, sim$item_weights, sim$part_weights, min_n = 20, cores = 2)
+  fit <- lineage_fit(
+    sim$data,
+    sim$info$date,
+    sim$info$label,
+    item_weights = sim$item_weights,
+    part_weights = sim$part_weights
+  )
+  a <- lineage_variants(
+    fit,
+    sim$data,
+    sim$item_weights,
+    sim$part_weights,
+    min_n = 20
+  )
+  b <- lineage_variants(
+    fit,
+    sim$data,
+    sim$item_weights,
+    sim$part_weights,
+    min_n = 20,
+    cores = 2
+  )
   expect_identical(a$obs, b$obs)
   expect_identical(a$variants, b$variants)
   expect_error(lineage_variants(fit, sim$data, cores = 0), "cores")
@@ -181,10 +246,20 @@ test_that("other settings match", {
 
 test_that("variants that differ only in copy counts are not promoted", {
   one <- function(o, own, qty) {
-    data.frame(obs = o, item = c(sprintf("shell %d", 1:9), own), count = c(rep(4, 9), rep(qty, 6)))
+    data.frame(
+      obs = o,
+      item = c(sprintf("shell %d", 1:9), own),
+      count = c(rep(4, 9), rep(qty, 6))
+    )
   }
   a <- sprintf("a %d", 1:6)
-  data <- do.call(rbind, c(lapply(1:150, function(o) one(o, a, 4)), lapply(151:270, function(o) one(o, a, 1))))
+  data <- do.call(
+    rbind,
+    c(
+      lapply(1:150, function(o) one(o, a, 4)),
+      lapply(151:270, function(o) one(o, a, 1))
+    )
+  )
   lin <- data.frame(obs = as.character(1:270), lineage = 1L)
   b <- lineage_variants(lin, data, method = "pooled")
   p <- promote_variants(b, data)
@@ -194,8 +269,17 @@ test_that("variants that differ only in copy counts are not promoted", {
 })
 
 test_that("bad input is refused", {
-  expect_error(lineage_variants(list(), data.frame(obs = 1, item = "x", count = 1)), "lineage")
+  expect_error(
+    lineage_variants(list(), data.frame(obs = 1, item = "x", count = 1)),
+    "lineage"
+  )
   expect_error(promote_variants(list(), data.frame()), "lineage")
-  expect_error(lineage_variants(data.frame(obs = "1", lineage = 1L), data.frame(obs = 1, item = "x", count = 1),
-                                method = "other"), "should be one of")
+  expect_error(
+    lineage_variants(
+      data.frame(obs = "1", lineage = 1L),
+      data.frame(obs = 1, item = "x", count = 1),
+      method = "other"
+    ),
+    "should be one of"
+  )
 })

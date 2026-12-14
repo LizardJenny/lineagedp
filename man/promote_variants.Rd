@@ -17,15 +17,16 @@ promote_variants(
 )
 }
 \arguments{
-\item{variants}{A \code{lineage_variants} from \code{\link[=lineage_variants]{lineage_variants()}}, or a \code{lineage_fit} (or data frame
-with columns \code{obs} and \code{lineage}), in which case the pooled variants pass is run first with its
-default settings and \code{seed}. That is what the JavaScript implementation does, and what the
+\item{variants}{A \code{lineage_variants} from \code{\link[=lineage_variants]{lineage_variants()}}, or a
+\code{lineage_fit} (or data frame with columns \code{obs} and \code{lineage}), in which
+case the pooled variants pass is run first with its default settings and
+\code{seed}. That is what the JavaScript implementation does, and what the
 promotion settings were chosen with.}
 
 \item{data}{The data, as for \code{\link[=lineage_fit]{lineage_fit()}}.}
 
-\item{item_weights, part_weights}{As for \code{\link[=lineage_fit]{lineage_fit()}}; they decide which items can be signature
-items.}
+\item{item_weights, part_weights}{As for \code{\link[=lineage_fit]{lineage_fit()}}; they decide which
+items can be signature items.}
 
 \item{min_n}{A variant needs at least this many observations to be promoted.}
 
@@ -38,30 +39,38 @@ items.}
 \value{
 A list with:
 \describe{
-\item{\code{obs}}{One row per observation: \code{obs}, \code{lineage} (with promoted variants given new ids, after
-the highest existing one) and \code{variant}.}
-\item{\code{offshoots}}{One row per promoted variant: \code{lineage} (its new id), \code{parent}, \code{variant} (its number
-in the parent), \code{n}, and list columns \code{signature} and \code{parent_signature}: data frames of the
-signature items of each side with \code{item}, \code{share} (in that variant) and \code{share_other}.}
+\item{\code{obs}}{One row per observation: \code{obs}, \code{lineage} (with promoted
+variants given new ids, after the highest existing one) and \code{variant}.}
+\item{\code{offshoots}}{One row per promoted variant: \code{lineage} (its new id),
+\code{parent}, \code{variant} (its number in the parent), \code{n}, and list columns
+\code{signature} and \code{parent_signature}: data frames of the signature items of
+each side with \code{item}, \code{share} (in that variant) and \code{share_other}.}
 \item{\code{params}}{The settings.}
 }
 }
 \description{
-Two lineages that share a big core can stay one lineage however the temporal model is tuned, because
-the shared items outweigh the few that differ. Their variants still separate cleanly. \code{promote_variants()}
-makes such a variant a lineage of its own when it and the lineage's biggest variant each have at least
-\code{signature} \emph{signature items} the other lacks.
+Two lineages that share a big core can stay one lineage however the temporal
+model is tuned, because the shared items outweigh the few that differ. Their
+variants still separate cleanly. \code{promote_variants()} makes such a variant a
+lineage of its own when it and the lineage's biggest variant each have at
+least \code{signature} \emph{signature items} the other lacks.
 }
 \details{
-A signature item of variant A against variant B is one in at least \code{hi} of A's observations and at most
-\code{lo} of B's. Only items that count in full are eligible: items whose item weight and part weight are
-both 1. In a card game with the usual weights, those are the main-deck cards other than lands. Shares
-count observations holding the item, not copies, so variants that differ only in how many copies they
-hold are never promoted.
+A signature item of variant A against variant B is one in at least \code{hi} of
+A's observations and at most \code{lo} of B's. Only items that count in full are
+eligible: items whose item weight and part weight are both 1. In a card game
+with the usual weights, those are the main-deck cards other than lands.
+Shares count observations holding the item, not copies, so variants that
+differ only in how many copies they hold are never promoted.
 }
 \examples{
 sim <- simulate_lineages(weeks = 10, obs_per_week = 40, seed = 3)
-fit <- lineage_fit(sim$data, sim$info$date, sim$info$label,
-                   item_weights = sim$item_weights, part_weights = sim$part_weights)
+fit <- lineage_fit(
+  sim$data,
+  sim$info$date,
+  sim$info$label,
+  item_weights = sim$item_weights,
+  part_weights = sim$part_weights
+)
 promote_variants(fit, sim$data, sim$item_weights, sim$part_weights)$offshoots
 }

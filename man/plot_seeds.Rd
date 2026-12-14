@@ -17,9 +17,15 @@ plot_seeds(runs, col = grDevices::hcl.colors(20, "Blues 3", rev = TRUE), ...)
 \code{runs}, invisibly.
 }
 \description{
-A heat map of the adjusted Rand index between each pair of seeds' lineages, from \code{\link[=lineage_seeds]{lineage_seeds()}}.
+A heat map of the adjusted Rand index between each pair of seeds' lineages,
+from \code{\link[=lineage_seeds]{lineage_seeds()}}.
 }
 \examples{
 sim <- simulate_lineages(weeks = 6, obs_per_week = 20)
-plot_seeds(lineage_seeds(sim$data, sim$info$date, sim$info$label, seeds = 1:3))
+plot_seeds(lineage_seeds(
+  sim$data,
+  sim$info$date,
+  sim$info$label,
+  seeds = 1:3
+))
 }

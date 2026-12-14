@@ -1,6 +1,7 @@
-// Pieces shared by the two samplers (dptemporal.cpp, variants.cpp): the JavaScript's random number
-// generator and lgamma, sampling from log weights, and the tokeniser. All are bit-for-bit ports, so that
-// fits agree with the JavaScript to the last draw.
+// Pieces shared by the two samplers (dptemporal.cpp, variants.cpp): the
+// JavaScript's random number generator and lgamma, sampling from log weights,
+// and the tokeniser. All are bit-for-bit ports, so that fits agree with the
+// JavaScript to the last draw.
 
 #ifndef LINEAGEDP_COMMON_H
 #define LINEAGEDP_COMMON_H
@@ -18,7 +19,8 @@ using namespace Rcpp;
 
 namespace {
 
-// mulberry32, bit for bit as in dpcluster.js. Not a great generator, but it is the one the paper used.
+// mulberry32, bit for bit as in dpcluster.js. Not a great generator, but it is
+// the one the paper used.
 struct Mulberry {
   uint32_t a;
 
@@ -35,8 +37,9 @@ struct Mulberry {
 
 const double HALF_LOG_2PI = 0.5 * std::log(2 * M_PI);
 
-// lgamma as the JavaScript computes it: shift x up to 7 or more, then a Stirling series. std::lgamma
-// differs in the last few bits, which is enough to change draws, so we keep this one.
+// lgamma as the JavaScript computes it: shift x up to 7 or more, then a
+// Stirling series. std::lgamma differs in the last few bits, which is enough to
+// change draws, so we keep this one.
 inline double lgam(double x) {
   double shift = 1;
   while (x < 7) {
@@ -44,13 +47,16 @@ inline double lgam(double x) {
     x += 1;
   }
   const double z = 1 / (x * x);
-  const double series = 1.0 / 12 - z * (1.0 / 360 - z * (1.0 / 1260 - z / 1680));
-  const double s = (x - 0.5) * std::log(x) - x + HALF_LOG_2PI + (1 / x) * series;
+  const double series =
+      1.0 / 12 - z * (1.0 / 360 - z * (1.0 / 1260 - z / 1680));
+  const double s =
+      (x - 0.5) * std::log(x) - x + HALF_LOG_2PI + (1 / x) * series;
   return shift == 1 ? s : s - std::log(shift);
 }
 
-// A small direct-mapped cache of lgam by argument. get(x) returns exactly lgam(x): a slot is reused only
-// when it holds the same double. clear() empties it in O(slots touched).
+// A small direct-mapped cache of lgam by argument. get(x) returns exactly
+// lgam(x): a slot is reused only when it holds the same double. clear() empties
+// it in O(slots touched).
 struct LgamCache {
   static const int SLOTS = 1024;
   double key[SLOTS], val[SLOTS];
@@ -59,11 +65,13 @@ struct LgamCache {
   LgamCache() {
     for (int q = 0; q < SLOTS; q++) key[q] = R_NaN;
   }
-  // `more` (optional): where to look up a value this cache does not hold, instead of computing it. Any
-  // object whose get(x) returns exactly lgam(x), such as an LgamTable.
+  // `more` (optional): where to look up a value this cache does not hold,
+  // instead of computing it. Any object whose get(x) returns exactly lgam(x),
+  // such as an LgamTable.
   template <class More = LgamCache>
   double get(double x, More* more = nullptr) {
-    if (x != x) return lgam(x);  // NaN marks an empty slot, so it is never stored
+    // NaN marks an empty slot, so it is never stored
+    if (x != x) return lgam(x);
     uint64_t bits;
     std::memcpy(&bits, &x, sizeof bits);
     bits ^= bits >> 29;
@@ -71,7 +79,8 @@ struct LgamCache {
     bits ^= bits >> 32;
     const int q = static_cast<int>(bits & (SLOTS - 1));
     if (key[q] == x) return val[q];
-    if (key[q] != key[q]) used[n_used++] = q;  // first use of the slot since clear()
+    // first use of the slot since clear()
+    if (key[q] != key[q]) used[n_used++] = q;
     key[q] = x;
     val[q] = more ? more->get(x) : lgam(x);
     return val[q];
@@ -82,19 +91,23 @@ struct LgamCache {
   }
 };
 
-// A larger direct-mapped table of lgam by argument that is never cleared (lgam is a pure function, so a
-// stored value stays right). get(x) returns exactly lgam(x): a slot is reused only when it holds the same
-// double. For arguments that come back across many calls, such as a token's count in a cluster as
+// A larger direct-mapped table of lgam by argument that is never cleared (lgam
+// is a pure function, so a stored value stays right). get(x) returns exactly
+// lgam(x): a slot is reused only when it holds the same double. For arguments
+// that come back across many calls, such as a token's count in a cluster as
 // observations are taken out and put back during split-merge scans.
 struct LgamTable {
   static const int BITS = 14;
   static const int SLOTS = 1 << BITS;
   // Key and value side by side, so a lookup touches one cache line.
-  struct Slot { double key, val; };
+  struct Slot {
+    double key, val;
+  };
   uint64_t mask;
   std::vector<Slot> slot;
   explicit LgamTable(int bits = BITS)
-      : mask((uint64_t(1) << bits) - 1), slot(size_t(1) << bits, Slot{R_NaN, 0.0}) {}
+      : mask((uint64_t(1) << bits) - 1),
+        slot(size_t(1) << bits, Slot{R_NaN, 0.0}) {}
   double get(double x) {
     uint64_t bits;
     std::memcpy(&bits, &x, sizeof bits);
@@ -102,7 +115,8 @@ struct LgamTable {
     bits *= 0xbf58476d1ce4e5b9ULL;
     bits ^= bits >> 32;
     Slot& e = slot[static_cast<size_t>(bits & mask)];
-    if (e.key == x) return e.val;  // never true for NaN, so NaN is never stored as a hit
+    // never true for NaN, so NaN is never stored as a hit
+    if (e.key == x) return e.val;
     const double g = lgam(x);
     if (x == x) {
       e.key = x;
@@ -112,14 +126,17 @@ struct LgamTable {
   }
 };
 
-// std::log(num / den) by its two arguments, in a direct-mapped table that is never cleared (log is a pure
-// function). get(num, den) returns exactly std::log(num / den): a slot is reused only when it holds the
-// same two doubles. For the label term of a draw, which every live cluster computes for every observation
-// though few clusters' label counts change between two draws.
+// std::log(num / den) by its two arguments, in a direct-mapped table that is
+// never cleared (log is a pure function). get(num, den) returns exactly
+// std::log(num / den): a slot is reused only when it holds the same two
+// doubles. For the label term of a draw, which every live cluster computes for
+// every observation though few clusters' label counts change between two draws.
 struct LogRatioTable {
   static const int BITS = 14;
   static const int SLOTS = 1 << BITS;
-  struct Slot { double num, den, val; };
+  struct Slot {
+    double num, den, val;
+  };
   std::vector<Slot> slot;
   LogRatioTable() : slot(SLOTS, Slot{R_NaN, R_NaN, 0.0}) {}
   double get(double num, double den) {
@@ -165,19 +182,23 @@ inline int sample_log(std::vector<double>& lp, int n, Mulberry& rng) {
 
 // One observation as a sparse vector of weighted token counts.
 struct Obs {
-  std::vector<int> tok;     // token ids, in the order they first appear in the observation's rows
+  // token ids, in the order they first appear in the observation's rows
+  std::vector<int> tok;
   std::vector<double> val;  // weighted count of each token
   double total = 0;         // sum of val
 };
 
-// Turn the rows (observation index, token key, weighted count) into one sparse vector per observation.
-// Token ids are handed out in order of first appearance across all rows; V is set to their number. Rows
-// with zero weight are dropped (an item can be given weight 0 to ignore it).
+// Turn the rows (observation index, token key, weighted count) into one sparse
+// vector per observation. Token ids are handed out in order of first appearance
+// across all rows; V is set to their number. Rows with zero weight are dropped
+// (an item can be given weight 0 to ignore it).
 //
-// `seed` (optional) is a vocabulary to start from: its keys get ids 0, 1, ... in order, whether or not any row
-// holds them, and new keys follow (lineage_update() continues a fit with the vocabulary it ended with).
-// `keys` (optional) receives every key, by id.
-inline std::vector<Obs> tokenise(const IntegerVector& row_obs, const CharacterVector& row_key,
+// `seed` (optional) is a vocabulary to start from: its keys get ids 0, 1, ...
+// in order, whether or not any row holds them, and new keys follow
+// (lineage_update() continues a fit with the vocabulary it ended with). `keys`
+// (optional) receives every key, by id.
+inline std::vector<Obs> tokenise(const IntegerVector& row_obs,
+                                 const CharacterVector& row_key,
                                  const NumericVector& row_x, int n, int& V,
                                  const CharacterVector* seed = nullptr,
                                  std::vector<std::string>* keys = nullptr) {
@@ -187,10 +208,12 @@ inline std::vector<Obs> tokenise(const IntegerVector& row_obs, const CharacterVe
   if (seed) {
     for (R_xlen_t q = 0; q < seed->size(); q++) {
       const std::string key = as<std::string>((*seed)[q]);
-      if (vocab.emplace(key, static_cast<int>(vocab.size())).second && keys) keys->push_back(key);
+      if (vocab.emplace(key, static_cast<int>(vocab.size())).second && keys)
+        keys->push_back(key);
     }
   }
-  std::vector<std::unordered_map<int, int>> where(n);  // token id -> position within obs[i]
+  // token id -> position within obs[i]
+  std::vector<std::unordered_map<int, int>> where(n);
 
   const R_xlen_t R = row_obs.size();
   for (R_xlen_t r = 0; r < R; r++) {
@@ -209,7 +232,8 @@ inline std::vector<Obs> tokenise(const IntegerVector& row_obs, const CharacterVe
       t = it->second;
     }
 
-    // The same token twice in one observation (an item listed on two rows) is summed.
+    // The same token twice in one observation (an item listed on two rows) is
+    // summed.
     Obs& o = obs[i];
     auto p = where[i].find(t);
     if (p == where[i].end()) {

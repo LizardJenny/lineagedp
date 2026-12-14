@@ -1,0 +1,5 @@
+# Google C++ style (80 columns). Includes keep their hand-written order;
+# comments are refilled by hand, not by clang-format.
+BasedOnStyle: Google
+SortIncludes: Never
+ReflowComments: false

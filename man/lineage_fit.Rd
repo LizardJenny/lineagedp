@@ -60,27 +60,32 @@ lineage_fit(
 )
 }
 \arguments{
-\item{data}{A data frame with one row per item of each observation: columns \code{obs} (the
-observation's id), \code{item} and \code{count}, and optionally \code{part} (any labels; all one part if absent).}
+\item{data}{A data frame with one row per item of each observation: columns
+\code{obs} (the observation's id), \code{item} and \code{count}, and optionally \code{part}
+(any labels; all one part if absent).}
 
-\item{date}{The date of each observation: a \code{Date} or \code{"YYYY-MM-DD"} vector, either named by
-observation id or in the order the ids first appear in \code{data}.}
+\item{date}{The date of each observation: a \code{Date} or \code{"YYYY-MM-DD"} vector,
+either named by observation id or in the order the ids first appear in
+\code{data}.}
 
-\item{label}{Optional external label of each observation, laid out like \code{date}. \code{NA}, \code{""} and
-labels with fewer than \code{min_label} observations count as no label. \code{NULL} fits the items alone.
-A list gives each observation a bag of names (a character vector each, possibly empty): every
-name is a further noisy observation of the cluster, scored in turn, so bags of one give exactly
-the single-label fit. The first kept name of a bag guides the label-guided start. In the output
-a bag is shown as its names joined by \code{"|"}.}
+\item{label}{Optional external label of each observation, laid out like
+\code{date}. \code{NA}, \code{""} and labels with fewer than \code{min_label} observations
+count as no label. \code{NULL} fits the items alone. A list gives each
+observation a bag of names (a character vector each, possibly empty): every
+name is a further noisy observation of the cluster, scored in turn, so bags
+of one give exactly the single-label fit. The first kept name of a bag
+guides the label-guided start. In the output a bag is shown as its names
+joined by \code{"|"}.}
 
-\item{item_weights}{Optional named vector: copies of each named item count this much. Items not
-named count 1. A weight of 0 drops the item.}
+\item{item_weights}{Optional named vector: copies of each named item count
+this much. Items not named count 1. A weight of 0 drops the item.}
 
-\item{part_weights}{Optional named vector: copies in each named part count this much. Parts not
-named count 1.}
+\item{part_weights}{Optional named vector: copies in each named part count
+this much. Parts not named count 1.}
 
-\item{obs_weights}{Optional positive weight per observation (survey weights): named by observation
-id, or unnamed in the order observations first appear in \code{data}. See the Weights section.}
+\item{obs_weights}{Optional positive weight per observation (survey weights):
+named by observation id, or unnamed in the order observations first appear
+in \code{data}. See the Weights section.}
 
 \item{carry}{Strength of the carried item mix as a prior, in weighted copies.}
 
@@ -90,352 +95,433 @@ id, or unnamed in the order observations first appear in \code{data}. See the We
 
 \item{flux_days}{Length of the weaker carry after each flux date.}
 
-\item{flux_detect}{Shock detection: the prior probability that a slice is in flux, from 0 (off, the
-default) to below 1. With it, the fit finds its own flux slices instead of being given \code{flux_dates};
-see the Flux section. \code{flux_days} is then not used.}
+\item{flux_detect}{Shock detection: the prior probability that a slice is in
+flux, from 0 (off, the default) to below 1. With it, the fit finds its own
+flux slices instead of being given \code{flux_dates}; see the Flux section.
+\code{flux_days} is then not used.}
 
-\item{flux_prior}{With \code{flux_detect}: optional per-slice prior probabilities of a flux slice, a named numeric
-vector whose names are slice start dates (\code{"YYYY-MM-DD"}, as in the result's \code{slices$from}) and whose values
-are in (0, 1). Slices not named keep the flat prior \code{flux_detect}. Meant for a prior computed outside the
-fit (for example from week-to-week change in the lists), so the fit still uses no dates of events.}
+\item{flux_prior}{With \code{flux_detect}: optional per-slice prior probabilities
+of a flux slice, a named numeric vector whose names are slice start dates
+(\code{"YYYY-MM-DD"}, as in the result's \code{slices$from}) and whose values are in
+(0, 1). Slices not named keep the flat prior \code{flux_detect}. Meant for a
+prior computed outside the fit (for example from week-to-week change in the
+lists), so the fit still uses no dates of events.}
 
-\item{flux_temper}{With \code{flux_detect}: a positive weight on the switch's evidence (its log Bayes factor is
-multiplied by this before the prior log-odds are added). 1 (the default) is the exact conditional; below 1
+\item{flux_temper}{With \code{flux_detect}: a positive weight on the switch's
+evidence (its log Bayes factor is multiplied by this before the prior
+log-odds are added). 1 (the default) is the exact conditional; below 1
 gives the prior more say.}
 
-\item{flux_pool}{With \code{flux_detect}: optional card pool for the switch, a data frame with columns \code{item},
-\code{start} and \code{end} (dates): the item is in the pool from \code{start} up to the day before \code{end} (one row per
-window; several rows per item are allowed, for example one per set that prints it). A slice's pool is the
-items in it on some day of the slice; items not in \code{flux_pool} are always in (for example basic lands).
-The switch then scores each lineage on its slice's pool only: the lineage's carried mix renormalised to the
-pool, and a Dirichlet prior whose total mass is the same in every slice (\code{flux_pool_mass}), spread evenly
-over the pool. So a release that adds cards or a rotation that removes them does not change how much prior
-mass the switch weighs, and the switch no longer depends on how many cards the whole window has seen.
-The clustering still uses every card. Slices then also report \code{pool}, the slice's pool size in tokens.}
+\item{flux_pool}{With \code{flux_detect}: optional card pool for the switch, a
+data frame with columns \code{item}, \code{start} and \code{end} (dates): the item is in
+the pool from \code{start} up to the day before \code{end} (one row per window;
+several rows per item are allowed, for example one per set that prints it).
+A slice's pool is the items in it on some day of the slice; items not in
+\code{flux_pool} are always in (for example basic lands). The switch then scores
+each lineage on its slice's pool only: the lineage's carried mix
+renormalised to the pool, and a Dirichlet prior whose total mass is the
+same in every slice (\code{flux_pool_mass}), spread evenly over the pool. So a
+release that adds cards or a rotation that removes them does not change how
+much prior mass the switch weighs, and the switch no longer depends on how
+many cards the whole window has seen. The clustering still uses every card.
+Slices then also report \code{pool}, the slice's pool size in tokens.}
 
-\item{flux_pool_mass}{With \code{flux_pool}: the switch's total Dirichlet prior mass in every slice. \code{NULL} (the
-default) is \code{beta} times the median pool size over the slices. With every item always in the pool and
+\item{flux_pool_mass}{With \code{flux_pool}: the switch's total Dirichlet prior
+mass in every slice. \code{NULL} (the default) is \code{beta} times the median pool
+size over the slices. With every item always in the pool and
 \code{flux_pool_mass} = \code{beta} x the token count, the switch is the default one.}
 
 \item{half_life}{Half-life, in days, of a cluster's carried mass.}
 
 \item{slice_days}{Length of a slice in days.}
 
-\item{origin}{Optional date that starts a slice: a \code{Date} or \code{"YYYY-MM-DD"}. Slices are lined up so
-that one starts on \code{origin}, every \code{slice_days} days before and after it; the date can fall before,
-inside or after the data. The first slice is the one holding the earliest observation, so it can
-start before that observation and hold only a few days of data; no observation is dropped. For
-weeks running Monday to Sunday, pass any Monday. \code{NULL} (the default) starts the first slice on
-the earliest date.}
+\item{origin}{Optional date that starts a slice: a \code{Date} or \code{"YYYY-MM-DD"}.
+Slices are lined up so that one starts on \code{origin}, every \code{slice_days} days
+before and after it; the date can fall before, inside or after the data.
+The first slice is the one holding the earliest observation, so it can
+start before that observation and hold only a few days of data; no
+observation is dropped. For weeks running Monday to Sunday, pass any
+Monday. \code{NULL} (the default) starts the first slice on the earliest date.}
 
 \item{alpha}{Concentration: the prior weight of a new cluster in each slice.}
 
 \item{beta}{Dirichlet smoothing of a cluster's item mix.}
 
-\item{label_weight}{Weight of the label as evidence (0 turns the label likelihood off, but labels
-still guide the starting placement).}
+\item{label_weight}{Weight of the label as evidence (0 turns the label
+likelihood off, but labels still guide the starting placement).}
 
-\item{label_beta}{Dirichlet smoothing of a cluster's label mix (not used with \code{label_accuracy}, other than
-to set the default \code{label_strength}).}
+\item{label_beta}{Dirichlet smoothing of a cluster's label mix (not used with
+\code{label_accuracy}, other than to set the default \code{label_strength}).}
 
-\item{label_accuracy}{Optional accuracy of the names (see the Label accuracy section): one share from 0
-to 1, a named vector of per-name shares with one unnamed entry for all other names, or the result of
-\code{\link[=label_accuracy]{label_accuracy()}}. \code{NULL} uses the flat prior.}
+\item{label_accuracy}{Optional accuracy of the names (see the Label accuracy
+section): one share from 0 to 1, a named vector of per-name shares with one
+unnamed entry for all other names, or the result of \code{\link[=label_accuracy]{label_accuracy()}}.
+\code{NULL} uses the flat prior.}
 
-\item{label_strength}{Total of the Dirichlet name prior with \code{label_accuracy}. \code{NULL}: the strength
-estimated by \code{\link[=label_accuracy]{label_accuracy()}} if it is given, else \code{L * label_beta} (the flat prior's total), with
-\code{L} the labels in use (in each slice, with forward smoothing).}
+\item{label_strength}{Total of the Dirichlet name prior with
+\code{label_accuracy}. \code{NULL}: the strength estimated by \code{\link[=label_accuracy]{label_accuracy()}} if
+it is given, else \code{L * label_beta} (the flat prior's total), with \code{L} the
+labels in use (in each slice, with forward smoothing).}
 
-\item{label_accuracy_half_life}{Half-life in days of the accuracy's pull towards \code{1 / L}, away from
-\code{label_accuracy_date}. \code{Inf} (the default): no drift.}
+\item{label_accuracy_half_life}{Half-life in days of the accuracy's pull
+towards \code{1 / L}, away from \code{label_accuracy_date}. \code{Inf} (the default): no
+drift.}
 
-\item{label_accuracy_date}{The date the accuracy holds on (for example the end of the calibration
-period). \code{NULL}: the start of the first slice.}
+\item{label_accuracy_date}{The date the accuracy holds on (for example the
+end of the calibration period). \code{NULL}: the start of the first slice.}
 
-\item{min_label}{A label needs at least this many observations to be used (with forward smoothing,
-this many so far: it is used from the slice its running count reaches \code{min_label}).}
+\item{min_label}{A label needs at least this many observations to be used
+(with forward smoothing, this many so far: it is used from the slice its
+running count reaches \code{min_label}).}
 
-\item{group_start}{Place each slice's observations that share a label together, as a group, before the
-sweeps (the default). \code{FALSE} places them one at a time after the first slice (see the Labels section).}
+\item{group_start}{Place each slice's observations that share a label
+together, as a group, before the sweeps (the default). \code{FALSE} places them
+one at a time after the first slice (see the Labels section).}
 
 \item{min_mass}{A cluster whose carried mass falls below this is closed.}
 
 \item{sweeps}{Gibbs sweeps per slice.}
 
-\item{greedy}{Greedy sweeps after the \code{sweeps} sampled ones in each slice (see the Restarts section). 0,
-the default, turns them off.}
+\item{greedy}{Greedy sweeps after the \code{sweeps} sampled ones in each slice
+(see the Restarts section). 0, the default, turns them off.}
 
-\item{seed}{Seed for the sampler. The same data and seed always give the same fit.}
+\item{seed}{Seed for the sampler. The same data and seed always give the same
+fit.}
 
-\item{restarts}{Independent runs of the sampler; the one with the highest log joint is kept (see the
-Restarts section). 1, the default, is the single run at \code{seed}.}
+\item{restarts}{Independent runs of the sampler; the one with the highest log
+joint is kept (see the Restarts section). 1, the default, is the single run
+at \code{seed}.}
 
-\item{holdout}{Optional logical vector, laid out like \code{date}: observations to leave out of the fit
-and score by their log predictive probability (\code{heldout} in the value). Comparing these scores
-across settings is the way to tune \code{carry} and the rest without ground truth.}
+\item{holdout}{Optional logical vector, laid out like \code{date}: observations to
+leave out of the fit and score by their log predictive probability
+(\code{heldout} in the value). Comparing these scores across settings is the way
+to tune \code{carry} and the rest without ground truth.}
 
-\item{merge}{Join lineages that run side by side as one (see the Merges section). Off by default.}
+\item{merge}{Join lineages that run side by side as one (see the Merges
+section). Off by default.}
 
-\item{merge_window, merge_min_weeks, merge_min_obs, merge_cos, merge_margin, merge_evidence}{Settings of
-the merge test: slices looked at, slices both lineages must share, observations each, minimum
-cosine, log Bayes factor margin, and the weight of each copy in the test.}
+\item{merge_window, merge_min_weeks, merge_min_obs, merge_cos, merge_margin, merge_evidence}{Settings of the merge test: slices looked at, slices both lineages must
+share, observations each, minimum cosine, log Bayes factor margin, and the
+weight of each copy in the test.}
 
-\item{merge_names, merge_names_min}{Name guard of the merge test: \code{"never"}, a label-overlap share, or
-\code{NULL} (off); and the observations in the window that make a lineage large enough for it.}
+\item{merge_names, merge_names_min}{Name guard of the merge test: \code{"never"}, a
+label-overlap share, or \code{NULL} (off); and the observations in the window
+that make a lineage large enough for it.}
 
-\item{split_merge}{Split-merge proposals after each sweep (see the Split-merge section). 0, the
-default, turns them off and gives the plain Gibbs fit.}
+\item{split_merge}{Split-merge proposals after each sweep (see the
+Split-merge section). 0, the default, turns them off and gives the plain
+Gibbs fit.}
 
-\item{split_near, split_scans}{Share of split-merge pairs drawn from nearest neighbours, and restricted
-Gibbs scans that build each proposal.}
+\item{split_near, split_scans}{Share of split-merge pairs drawn from nearest
+neighbours, and restricted Gibbs scans that build each proposal.}
 
-\item{split_guard}{Split guard: a vector with \code{sig}, \code{hi} and \code{lo} (any left out take the defaults 5,
-0.75 and 0.15), \code{TRUE} for those defaults, or \code{NULL} for no guard.}
+\item{split_guard}{Split guard: a vector with \code{sig}, \code{hi} and \code{lo} (any left
+out take the defaults 5, 0.75 and 0.15), \code{TRUE} for those defaults, or
+\code{NULL} for no guard.}
 
-\item{split_guard_parts, split_guard_drop}{Parts whose items the guard reads, and items it ignores.
-\code{NULL} (the defaults): the parts not given a weight below 1 in \code{part_weights}, and the items given a
-weight below 1 in \code{item_weights}.}
+\item{split_guard_parts, split_guard_drop}{Parts whose items the guard reads,
+and items it ignores. \code{NULL} (the defaults): the parts not given a weight
+below 1 in \code{part_weights}, and the items given a weight below 1 in
+\code{item_weights}.}
 
-\item{carry_items}{Which items the carried mix covers in each slice. \code{"all"} (the default): every item
-the lineage has carried, rescaled to \code{carry}. \code{"asked"}: only the items present in the slice's fitted
-observations, rescaled to \code{carry}, and an item seen for the first time (in no earlier slice) gets the
-same prior in every lineage, its share of the slice's pooled mix. Use it when the item set itself
-changes over time, as when a survey adds and drops questions: with \code{"all"}, an item that appears for
-the first time has no carried weight in any lineage, so it counts as evidence for a new lineage, and
-items no longer asked keep prior weight no observation can use. The pooled mix comes from the fitted
-observations only, but held-out observations scored \code{ahead} then know which items the slice asks.}
+\item{carry_items}{Which items the carried mix covers in each slice. \code{"all"}
+(the default): every item the lineage has carried, rescaled to \code{carry}.
+\code{"asked"}: only the items present in the slice's fitted observations,
+rescaled to \code{carry}, and an item seen for the first time (in no earlier
+slice) gets the same prior in every lineage, its share of the slice's
+pooled mix. Use it when the item set itself changes over time, as when a
+survey adds and drops questions: with \code{"all"}, an item that appears for the
+first time has no carried weight in any lineage, so it counts as evidence
+for a new lineage, and items no longer asked keep prior weight no
+observation can use. The pooled mix comes from the fitted observations
+only, but held-out observations scored \code{ahead} then know which items the
+slice asks.}
 
-\item{smoothing}{\code{"forward"} (the default): each slice's item and label smoothing counts only the items
-and labels seen so far, so no slice depends on later data and the fit can be continued with
-\code{\link[=lineage_update]{lineage_update()}}. \code{"all"}: every slice is smoothed over the whole data's items and labels, the
-paper's model (see the Forward smoothing section).}
+\item{smoothing}{\code{"forward"} (the default): each slice's item and label
+smoothing counts only the items and labels seen so far, so no slice depends
+on later data and the fit can be continued with \code{\link[=lineage_update]{lineage_update()}}.
+\code{"all"}: every slice is smoothed over the whole data's items and labels,
+the paper's model (see the Forward smoothing section).}
 
-\item{verbose}{Print a line after each slice is fitted, to follow a long fit: the slice, its
-observations, the lineages used in it, the lineages still open (carried) and the time elapsed.
-Printing does not change the fit: a verbose fit is the same, to the last draw, as a quiet one.}
+\item{verbose}{Print a line after each slice is fitted, to follow a long fit:
+the slice, its observations, the lineages used in it, the lineages still
+open (carried) and the time elapsed. Printing does not change the fit: a
+verbose fit is the same, to the last draw, as a quiet one.}
 }
 \value{
 An object of class \code{lineage_fit}, a list with:
 \describe{
-\item{\code{obs}}{One row per observation: \code{obs}, \code{date}, \code{label}, \code{slice} and \code{lineage} (an integer
-id, numbered in order of first appearance; \code{NA} for held-out observations); with \code{obs_weights},
-also \code{weight} (the weight used, rescaled within its slice).}
-\item{\code{slices}}{One row per slice: \code{slice}, \code{from} (its first day), \code{n} (observations fitted) and
-\code{flux} (whether the weaker carry applied); with \code{flux_detect}, also \code{flux_p} (the switch's mean
-conditional probability of flux over the slice's sweeps); and \code{log_joint}, the slice's log joint at
-the end of its sweeps (see the Restarts section).}
-\item{\code{clusters}}{One row per lineage and slice it has observations in: \code{slice}, \code{lineage}, \code{n}
-and \code{carried} (its decayed mass coming into the slice); with \code{obs_weights}, also \code{weight} (the
-summed weights of its \code{n} observations).}
-\item{\code{merges}}{With \code{merge = TRUE}, one row per merge: \code{slice} (the first slice the two go on as
-one), \code{merged} (the lineage that joined), \code{into}, \code{cos} and \code{log_bf}. \code{NULL} otherwise.}
-\item{\code{split_merge}}{With \code{split_merge} above 0, one row per kind of proposal (\code{split}, \code{merge},
-\code{realloc}): \code{tried}, \code{taken}, and \code{guarded} (splits the guard refused). \code{NULL} otherwise.}
-\item{\code{splits}}{With \code{split_merge} above 0, one row per accepted split whose new lineage still had
-observations at the end of the slice: \code{slice}, \code{lineage} (the new lineage, as in \code{obs$lineage_raw}
-with merges, \code{obs$lineage} without) and \code{parent} (the lineage it was split from; \code{NA} if that
-cluster kept no observations). \code{NULL} otherwise. Without split-merge the sampler never splits a
-lineage: every new lineage is opened from the base measure, with no parent.}
-\item{\code{restarts}}{With \code{restarts} above 1, one row per run: \code{restart}, \code{seed}, \code{log_joint} (summed
-over slices) and \code{chosen}. \code{NULL} otherwise.}
-\item{\code{runs}}{With \code{restarts} above 1, every run's fit, for \code{\link[=lineage_update]{lineage_update()}} to continue them all.}
-\item{\code{heldout}}{With \code{holdout}, one row per held-out observation: \code{obs}, and its log predictive
-probability \code{ahead} (before its slice is fitted, as a forecast) and \code{within} (after).}
-\item{\code{params}}{The settings, the labels used, the vocabulary size and the per-slice decay.}
-\item{\code{state}}{The state the sampler ended in, for \code{\link[=lineage_update]{lineage_update()}} to continue the fit with later
-observations and for \code{\link[=predict.lineage_fit]{predict.lineage_fit()}}: the lineages still open with their carried item and
-label counts, the random number generator and the vocabulary. Keeping it changes no result.}
-}
+\item{\code{obs}}{One row per observation: \code{obs}, \code{date}, \code{label}, \code{slice} and
+\code{lineage} (an integer id, numbered in order of first appearance; \code{NA} for
+held-out observations); with \code{obs_weights}, also \code{weight} (the weight
+used, rescaled within its slice).}
+\item{\code{slices}}{One row per slice: \code{slice}, \code{from} (its first day), \code{n}
+(observations fitted) and \code{flux} (whether the weaker carry applied); with
+\code{flux_detect}, also \code{flux_p} (the switch's mean conditional probability
+of flux over the slice's sweeps); and \code{log_joint}, the slice's log joint
+at the end of its sweeps (see the Restarts section).}
+\item{\code{clusters}}{One row per lineage and slice it has observations in:
+\code{slice}, \code{lineage}, \code{n} and \code{carried} (its decayed mass coming into the
+slice); with \code{obs_weights}, also \code{weight} (the summed weights of its \code{n}
+observations).}
+\item{\code{merges}}{With \code{merge = TRUE}, one row per merge: \code{slice} (the first
+slice the two go on as one), \code{merged} (the lineage that joined), \code{into},
+\code{cos} and \code{log_bf}. \code{NULL} otherwise.}
+\item{\code{split_merge}}{With \code{split_merge} above 0, one row per kind of
+proposal (\code{split}, \code{merge}, \code{realloc}): \code{tried}, \code{taken}, and \code{guarded}
+(splits the guard refused). \code{NULL} otherwise.}
+\item{\code{splits}}{With \code{split_merge} above 0, one row per accepted split
+whose new lineage still had observations at the end of the slice:
+\code{slice}, \code{lineage} (the new lineage, as in \code{obs$lineage_raw} with merges,
+\code{obs$lineage} without) and \code{parent} (the lineage it was split from; \code{NA}
+if that cluster kept no observations). \code{NULL} otherwise. Without
+split-merge the sampler never splits a lineage: every new lineage is
+opened from the base measure, with no parent.}
+\item{\code{restarts}}{With \code{restarts} above 1, one row per run: \code{restart},
+\code{seed}, \code{log_joint} (summed over slices) and \code{chosen}. \code{NULL} otherwise.}
+\item{\code{runs}}{With \code{restarts} above 1, every run's fit, for
+\code{\link[=lineage_update]{lineage_update()}} to continue them all.}
+\item{\code{heldout}}{With \code{holdout}, one row per held-out observation: \code{obs},
+and its log predictive probability \code{ahead} (before its slice is fitted,
+as a forecast) and \code{within} (after).}
+\item{\code{params}}{The settings, the labels used, the vocabulary size and the
+per-slice decay.}
+\item{\code{state}}{The state the sampler ended in, for \code{\link[=lineage_update]{lineage_update()}} to
+continue the fit with later observations and for \code{\link[=predict.lineage_fit]{predict.lineage_fit()}}:
+the lineages still open with their carried item and label counts, the
+random number generator and the vocabulary. Keeping it changes no
+result.} }
 }
 \description{
-Groups dated observations into clusters, one time slice at a time, and carries each cluster forward
-from slice to slice so that it keeps its identity. A cluster followed through time is a \emph{lineage}:
-it can drift, split off from another lineage, appear, or die out.
+Groups dated observations into clusters, one time slice at a time, and
+carries each cluster forward from slice to slice so that it keeps its
+identity. A cluster followed through time is a \emph{lineage}: it can drift, split
+off from another lineage, appear, or die out.
 }
 \section{Data}{
 
-An observation is a set of counted items with a date. In a card game it is a decklist and its cards;
-in a survey, a respondent and the issues they name or take a position on; in malware analysis, a
-sample and its features; for software, a project and its dependencies.
+An observation is a set of counted items with a date. In a card game it is a
+decklist and its cards; in a survey, a respondent and the issues they name or
+take a position on; in malware analysis, a sample and its features; for
+software, a project and its dependencies.
 
-\code{data} is in long form, one row per item of each observation. Items can optionally be split into
-\emph{parts}, such as a deck's main deck and sideboard, or a project's runtime and development
-dependencies. The same item in two parts is treated as two different items, and each part can get
-its own weight through \code{part_weights}.
+\code{data} is in long form, one row per item of each observation. Items can
+optionally be split into \emph{parts}, such as a deck's main deck and sideboard,
+or a project's runtime and development dependencies. The same item in two
+parts is treated as two different items, and each part can get its own weight
+through \code{part_weights}.
 }
 
 \section{The model}{
 
-Time is cut into slices of \code{slice_days} days, starting on the first date in the data, or lined up
-with \code{origin} if given. Within a slice the observations are clustered by a
-Dirichlet process mixture of Dirichlet-multinomials, fitted by Gibbs sampling. What links the slices
-is the prior: each cluster's item counts from earlier slices are decayed (half-life \code{half_life}
-days), rescaled to a fixed total of \code{carry} weighted copies, and used as that cluster's prior in the
-next slice. Its number of observations, decayed the same way, is its prior weight in the Chinese
-restaurant process. A cluster whose decayed weight falls below \code{min_mass} is closed for good.
+Time is cut into slices of \code{slice_days} days, starting on the first date in
+the data, or lined up with \code{origin} if given. Within a slice the observations
+are clustered by a Dirichlet process mixture of Dirichlet-multinomials,
+fitted by Gibbs sampling. What links the slices is the prior: each cluster's
+item counts from earlier slices are decayed (half-life \code{half_life} days),
+rescaled to a fixed total of \code{carry} weighted copies, and used as that
+cluster's prior in the next slice. Its number of observations, decayed the
+same way, is its prior weight in the Chinese restaurant process. A cluster
+whose decayed weight falls below \code{min_mass} is closed for good.
 
-Rescaling the carried counts to a fixed total, rather than letting them decay, is the main design
-choice. It makes a lineage's item mix equally firm whether it has 5 or 500 observations behind it,
-so a big lineage cannot absorb everything near it and a small one is not forgotten after a quiet
+Rescaling the carried counts to a fixed total, rather than letting them
+decay, is the main design choice. It makes a lineage's item mix equally firm
+whether it has 5 or 500 observations behind it, so a big lineage cannot
+absorb everything near it and a small one is not forgotten after a quiet
 week.
 }
 
 \section{Forward smoothing}{
 
-Each lineage's item mix is smoothed by \code{beta} per item, and its label mix by \code{label_beta} per label.
-With \code{smoothing = "forward"} (the default), a slice counts only the items and labels seen so far: the
-items of the observations in it and in earlier slices, and the labels whose running count has reached
-\code{min_label} by then (an observation whose label reaches \code{min_label} only later is unlabelled in its
-slice). So no slice depends on later data: a fit of the first weeks is the start of a fit of a longer
-period, bit for bit, and \code{\link[=lineage_update]{lineage_update()}} can continue a fit exactly. Held-out \code{ahead} scores, too,
-then use nothing from later slices. The default strength of the label accuracy prior (\code{label_beta} per
-label) and the default mass of a card pool (\code{beta} per item in the pool) follow the labels and items
-seen so far in the same way.
+Each lineage's item mix is smoothed by \code{beta} per item, and its label mix by
+\code{label_beta} per label. With \code{smoothing = "forward"} (the default), a slice
+counts only the items and labels seen so far: the items of the observations
+in it and in earlier slices, and the labels whose running count has reached
+\code{min_label} by then (an observation whose label reaches \code{min_label} only
+later is unlabelled in its slice). So no slice depends on later data: a fit
+of the first weeks is the start of a fit of a longer period, bit for bit, and
+\code{\link[=lineage_update]{lineage_update()}} can continue a fit exactly. Held-out \code{ahead} scores, too,
+then use nothing from later slices. The default strength of the label
+accuracy prior (\code{label_beta} per label) and the default mass of a card pool
+(\code{beta} per item in the pool) follow the labels and items seen so far in the
+same way.
 
-With \code{smoothing = "all"}, every slice is smoothed over all the data's items and labels, as in the
-paper's JavaScript, which it reproduces to the last draw. An item first seen late in the data then
-changes the earlier slices a little, so such a fit cannot be continued. The two give the same fit when
+With \code{smoothing = "all"}, every slice is smoothed over all the data's items
+and labels, as in the paper's JavaScript, which it reproduces to the last
+draw. An item first seen late in the data then changes the earlier slices a
+little, so such a fit cannot be continued. The two give the same fit when
 every item and label is seen in the first slice.
 }
 
 \section{Weights}{
 
-All domain knowledge enters through weights; with none, every copy of every item counts 1.
-\code{item_weights} lowers (or raises) the weight of named items. Use it for items found in most
-observations whatever their lineage, which otherwise dominate the counts without telling lineages
-apart: lands in a card game, or a near-universal dependency. \code{part_weights} does the same for
-parts. The paper's setup for a card game is
-\code{item_weights = setNames(rep(0.3, length(lands)), lands)} and \code{part_weights = c(side = 0.55)}.
+All domain knowledge enters through weights; with none, every copy of every
+item counts 1. \code{item_weights} lowers (or raises) the weight of named items.
+Use it for items found in most observations whatever their lineage, which
+otherwise dominate the counts without telling lineages apart: lands in a card
+game, or a near-universal dependency. \code{part_weights} does the same for parts.
+The paper's setup for a card game is \code{item_weights = setNames(rep(0.3, length(lands)), lands)} and \code{part_weights = c(side = 0.55)}.
 
-\code{obs_weights} weights whole observations, such as survey weights for respondents. An observation of
-weight \code{w} counts as \code{w} identical observations: in its lineage's size (the Chinese restaurant
-process), in its lineage's item mix and what that carries forward, and when it is placed (its items
-are scored as \code{w} copies, the weighted pseudo-likelihood used for survey data). Weights are rescaled
-to average 1 among the fitted observations of each slice, so a slice weighs as much as its number of
-observations and \code{alpha}, \code{carry} and \code{min_mass} keep their meaning; only relative weights within a
-slice matter. Labels are not weighted: a respondent's label counts once whatever its weight.
-Held-out observations are scored unweighted. With weights, \code{obs}, \code{clusters} and \code{\link[=lineages]{lineages()}} get a
-\code{weight} column and \code{\link[=lineage_shares]{lineage_shares()}} gives weighted shares. Without \code{obs_weights}, or with all
+\code{obs_weights} weights whole observations, such as survey weights for
+respondents. An observation of weight \code{w} counts as \code{w} identical
+observations: in its lineage's size (the Chinese restaurant process), in its
+lineage's item mix and what that carries forward, and when it is placed (its
+items are scored as \code{w} copies, the weighted pseudo-likelihood used for
+survey data). Weights are rescaled to average 1 among the fitted observations
+of each slice, so a slice weighs as much as its number of observations and
+\code{alpha}, \code{carry} and \code{min_mass} keep their meaning; only relative weights
+within a slice matter. Labels are not weighted: a respondent's label counts
+once whatever its weight. Held-out observations are scored unweighted. With
+weights, \code{obs}, \code{clusters} and \code{\link[=lineages]{lineages()}} get a \code{weight} column and
+\code{\link[=lineage_shares]{lineage_shares()}} gives weighted shares. Without \code{obs_weights}, or with all
 weights equal, the fit is the same as without, bit for bit.
 }
 
 \section{Labels}{
 
-Observations often come with an external label that is right most of the time: a community deck
-name, an antivirus family name. With \code{label}, the label is modelled as a second, noisy observation of
-the cluster (a categorical with Dirichlet smoothing \code{label_beta}, its log likelihood multiplied by
-\code{label_weight}). Labels also set where the sampler starts in each slice: observations that share a
-label are first placed together, in the carried cluster that fits them best or in a new one. The
-Gibbs sweeps can then move any of them. With \code{group_start = FALSE}, every slice after the first places
-its observations one at a time instead, each drawn from its conditional given the clusters so far (the
-first slice still starts with one cluster per label). One observation rarely outweighs a large carried
-cluster, so this seldom opens a lineage for a new deck in its first week; it is there to measure what
-the grouped placement adds.
+Observations often come with an external label that is right most of the
+time: a community deck name, an antivirus family name. With \code{label}, the
+label is modelled as a second, noisy observation of the cluster (a
+categorical with Dirichlet smoothing \code{label_beta}, its log likelihood
+multiplied by \code{label_weight}). Labels also set where the sampler starts in
+each slice: observations that share a label are first placed together, in the
+carried cluster that fits them best or in a new one. The Gibbs sweeps can
+then move any of them. With \code{group_start = FALSE}, every slice after the
+first places its observations one at a time instead, each drawn from its
+conditional given the clusters so far (the first slice still starts with one
+cluster per label). One observation rarely outweighs a large carried cluster,
+so this seldom opens a lineage for a new deck in its first week; it is there
+to measure what the grouped placement adds.
 }
 
 \section{Label accuracy}{
 
-The flat name prior (\code{label_beta}) says nothing about how often names are right. If you can measure that
-on a calibration period with known truth (with \code{\link[=label_accuracy]{label_accuracy()}}), \code{label_accuracy} builds it into the
-prior: each lineage has an \emph{own} name, and its name mix is Dirichlet with mean \code{p} on the own name and
-\code{(1 - p) / (L - 1)} on each of the other \code{L} names, and total \code{label_strength}, which says how closely
-each lineage keeps to that accuracy. The own name is not fixed by hand: it is a latent variable, equally
-likely to be any name for a new lineage, summed out of the marginal, so its weight follows the names a
-lineage collects, and a lineage that is renamed moves to its new name. A single accuracy predicts a new
-lineage's first name with probability \code{1 / L}, as the flat prior does. \code{label_accuracy} can also give
-each name its own accuracy (a named vector, its unnamed entry the accuracy of the rest); the time spent
-on names grows with the number of distinct accuracies, so keep that small. Accuracy measured in one
-period may not hold in another: with \code{label_accuracy_half_life}, the accuracy of the slice starting on
-day \code{t} is pulled towards \code{1 / L} (names carry no information) by \verb{0.5^(|t - date| / half_life)}, from
-\code{label_accuracy_date}. At \code{1 / L} the prior is the flat one with \code{label_beta = label_strength / L}.
-\code{label_weight} still tempers the names' likelihood. With \code{label_accuracy = NULL} (the default) fits are
-bit for bit as without it.
+The flat name prior (\code{label_beta}) says nothing about how often names are
+right. If you can measure that on a calibration period with known truth (with
+\code{\link[=label_accuracy]{label_accuracy()}}), \code{label_accuracy} builds it into the prior: each lineage
+has an \emph{own} name, and its name mix is Dirichlet with mean \code{p} on the own
+name and \code{(1 - p) / (L - 1)} on each of the other \code{L} names, and total
+\code{label_strength}, which says how closely each lineage keeps to that accuracy.
+The own name is not fixed by hand: it is a latent variable, equally likely to
+be any name for a new lineage, summed out of the marginal, so its weight
+follows the names a lineage collects, and a lineage that is renamed moves to
+its new name. A single accuracy predicts a new lineage's first name with
+probability \code{1 / L}, as the flat prior does. \code{label_accuracy} can also give
+each name its own accuracy (a named vector, its unnamed entry the accuracy of
+the rest); the time spent on names grows with the number of distinct
+accuracies, so keep that small. Accuracy measured in one period may not hold
+in another: with \code{label_accuracy_half_life}, the accuracy of the slice
+starting on day \code{t} is pulled towards \code{1 / L} (names carry no information) by
+\verb{0.5^(|t - date| / half_life)}, from \code{label_accuracy_date}. At \code{1 / L} the
+prior is the flat one with \code{label_beta = label_strength / L}. \code{label_weight}
+still tempers the names' likelihood. With \code{label_accuracy = NULL} (the
+default) fits are bit for bit as without it.
 }
 
 \section{Flux}{
 
-Some dates bring sudden change: a ban or a set release in a card game, an election, a major
-framework release. Lineages then change many items at once and a strong carried prior would cut them
-in two. For \code{flux_days} after each of \code{flux_dates}, the carry is \code{flux_carry} instead of \code{carry}.
+Some dates bring sudden change: a ban or a set release in a card game, an
+election, a major framework release. Lineages then change many items at once
+and a strong carried prior would cut them in two. For \code{flux_days} after each
+of \code{flux_dates}, the carry is \code{flux_carry} instead of \code{carry}.
 
-The dates can instead be found by the fit (\code{flux_detect}, the prior probability of a flux slice). Each
-slice after the first then has a hidden switch: on, its carry is \code{flux_carry}; off, \code{carry}. Given the
-slice's assignments, the switch depends only on how well the carried lineages' item mixes, at each
-strength, explain what their observations hold in this slice (their Dirichlet-multinomial marginals),
-so it is drawn after every sweep, starting on. The slice keeps its last draw (\code{flux} in \code{slices}) and
-the mean of the switch's conditional probability over the sweeps (\code{flux_p}). A run of flux slices is as
-long as the evidence makes it; nothing is fixed like \code{flux_days}. Held-out observations are scored
-ahead of their slice at \code{carry}, since the fit cannot know a shock is coming.
+The dates can instead be found by the fit (\code{flux_detect}, the prior
+probability of a flux slice). Each slice after the first then has a hidden
+switch: on, its carry is \code{flux_carry}; off, \code{carry}. Given the slice's
+assignments, the switch depends only on how well the carried lineages' item
+mixes, at each strength, explain what their observations hold in this slice
+(their Dirichlet-multinomial marginals), so it is drawn after every sweep,
+starting on. The slice keeps its last draw (\code{flux} in \code{slices}) and the mean
+of the switch's conditional probability over the sweeps (\code{flux_p}). A run of
+flux slices is as long as the evidence makes it; nothing is fixed like
+\code{flux_days}. Held-out observations are scored ahead of their slice at
+\code{carry}, since the fit cannot know a shock is coming.
 }
 
 \section{Merges}{
 
-Gibbs moves of single observations cannot join two clusters, so a lineage that the sampler has cut
-in two that run side by side stays cut. With \code{merge = TRUE}, after each slice the fit tests pairs of
-open lineages that have run side by side (observations in the same \code{merge_min_weeks} of the last
-\code{merge_window} slices, at least \code{merge_min_obs} each) and whose mean item counts have cosine
-\code{merge_cos} or more. On those observations it compares one cluster against two with the model's
-own terms (the partition prior, the item marginal with copies scaled by \code{merge_evidence}, and the
-label marginal); if one cluster wins by more than \code{merge_margin} on the log scale, the smaller lineage
-goes on as part of the bigger from the next slice. Merges are forward only: no observation is
-relabelled, and \code{lineage_raw} in \code{obs} keeps each observation's lineage from its own slice, while
-\code{lineage} follows the merges. Name guard: two lineages that both have \code{merge_names_min} observations
-in the window, most of them labelled, are never merged (\code{merge_names = "never"}), or only if their
-label shares overlap by at least \code{merge_names} (a number from 0 to 1); \code{merge_names = NULL} turns the
-guard off. Labels say whether two big, named lineages are one deck, and without the guard lineages
-that share a large common core (as Pokemon decks share trainer cards) can merge across decks.
+Gibbs moves of single observations cannot join two clusters, so a lineage
+that the sampler has cut in two that run side by side stays cut. With \code{merge = TRUE}, after each slice the fit tests pairs of open lineages that have run
+side by side (observations in the same \code{merge_min_weeks} of the last
+\code{merge_window} slices, at least \code{merge_min_obs} each) and whose mean item
+counts have cosine \code{merge_cos} or more. On those observations it compares one
+cluster against two with the model's own terms (the partition prior, the item
+marginal with copies scaled by \code{merge_evidence}, and the label marginal); if
+one cluster wins by more than \code{merge_margin} on the log scale, the smaller
+lineage goes on as part of the bigger from the next slice. Merges are forward
+only: no observation is relabelled, and \code{lineage_raw} in \code{obs} keeps each
+observation's lineage from its own slice, while \code{lineage} follows the merges.
+Name guard: two lineages that both have \code{merge_names_min} observations in the
+window, most of them labelled, are never merged (\code{merge_names = "never"}), or
+only if their label shares overlap by at least \code{merge_names} (a number from 0
+to 1); \code{merge_names = NULL} turns the guard off. Labels say whether two big,
+named lineages are one deck, and without the guard lineages that share a
+large common core (as Pokemon decks share trainer cards) can merge across
+decks.
 }
 
 \section{Changing item sets}{
 
-If the items that can be observed change over time (a survey that adds and drops questions), the
-carried mix of every lineage misses the new items, and a lineage fits the observations of a slice with
-new items worse than a newly opened one does. \code{carry_items = "asked"} rescales the carried mix over the
-items present in each slice and gives items seen for the first time the same prior in every lineage
-(see the argument).
+If the items that can be observed change over time (a survey that adds and
+drops questions), the carried mix of every lineage misses the new items, and
+a lineage fits the observations of a slice with new items worse than a newly
+opened one does. \code{carry_items = "asked"} rescales the carried mix over the
+items present in each slice and gives items seen for the first time the same
+prior in every lineage (see the argument).
 }
 
 \section{Split-merge}{
 
-Gibbs moves of single observations also rarely open a new cluster that a third of a lineage moves to
-at once. With \code{split_merge} above 0, each sweep is followed by that many split-merge proposals within
-the slice (Jain and Neal 2004, with a restricted Gibbs launch of \code{split_scans} scans): split a cluster
-in two, merge a cluster opened this slice into another, or reshuffle two clusters' observations. A
-share \code{split_near} of the pairs is drawn from each observation's 10 nearest observations in the slice.
-Finding those neighbours compares every pair of observations in the slice, which dominates a large
-one-slice fit. \code{options(lineagedp.threads = k)} spreads it over \code{k} threads (default 1); the neighbours,
-and so the fit, are the same for any \code{k}.
-Paper 1 reports the plain Gibbs fit and uses guarded split-merge (\code{split_merge = 20}) as a check on it.
+Gibbs moves of single observations also rarely open a new cluster that a
+third of a lineage moves to at once. With \code{split_merge} above 0, each sweep
+is followed by that many split-merge proposals within the slice (Jain and
+Neal 2004, with a restricted Gibbs launch of \code{split_scans} scans): split a
+cluster in two, merge a cluster opened this slice into another, or reshuffle
+two clusters' observations. A share \code{split_near} of the pairs is drawn from
+each observation's 10 nearest observations in the slice. Finding those
+neighbours compares every pair of observations in the slice, which dominates
+a large one-slice fit. \code{options(lineagedp.threads = k)} spreads it over \code{k}
+threads (default 1); the neighbours, and so the fit, are the same for any
+\code{k}. Paper 1 reports the plain Gibbs fit and uses guarded split-merge
+(\code{split_merge = 20}) as a check on it.
 
-Split guard: an unguarded sampler cuts a lineage with two builds into two lineages whenever the
-likelihood prefers it. With \code{split_guard} (on by default), a split is accepted only if both parts pass
-the signature test that promotes a variant to a lineage: each part has \code{sig} or more signature items
-held by a share \code{hi} or more of its observations and by at most \code{lo} of the other part's. An
-observation's signature items are its distinct items with a positive count, leaving out
-\code{split_guard_drop} and items in parts other than \code{split_guard_parts}; by default the items and parts
-given a weight below 1 (lands and the sideboard in the card-game setup). \code{split_guard = NULL} turns the
-guard off.
+Split guard: an unguarded sampler cuts a lineage with two builds into two
+lineages whenever the likelihood prefers it. With \code{split_guard} (on by
+default), a split is accepted only if both parts pass the signature test that
+promotes a variant to a lineage: each part has \code{sig} or more signature items
+held by a share \code{hi} or more of its observations and by at most \code{lo} of the
+other part's. An observation's signature items are its distinct items with a
+positive count, leaving out \code{split_guard_drop} and items in parts other than
+\code{split_guard_parts}; by default the items and parts given a weight below 1
+(lands and the sideboard in the card-game setup). \code{split_guard = NULL} turns
+the guard off.
 }
 
 \section{Restarts and greedy sweeps}{
 
-A Gibbs sampler that starts from different seeds can settle in different lineages, and split-merge moves
-rarely undo it once a slice's big clusters have formed. With \code{restarts} above 1, the whole fit is run
-that many times, restart \code{r} from seed \code{seed + 100000 (r - 1)} (so restart 1 is the fit at \code{seed}), and
-the run with the highest log joint, summed over slices, is kept, as an EM fit of a latent class model
-keeps its best of several random starts. Each slice's log joint is
-log p(items, lineages | earlier slices) at the end of its sweeps: the CRP prior given the carried masses
-and the Dirichlet-multinomial marginal of each lineage's items given its carried mix (with labels, their
-tempered marginal too), as in the split-merge acceptance ratio. It is in \code{slices$log_joint} of every fit.
-A fit with restarts costs \code{restarts} fits; \code{restarts} lists every run and the one kept.
+A Gibbs sampler that starts from different seeds can settle in different
+lineages, and split-merge moves rarely undo it once a slice's big clusters
+have formed. With \code{restarts} above 1, the whole fit is run that many times,
+restart \code{r} from seed \code{seed + 100000 (r - 1)} (so restart 1 is the fit at
+\code{seed}), and the run with the highest log joint, summed over slices, is kept,
+as an EM fit of a latent class model keeps its best of several random starts.
+Each slice's log joint is log p(items, lineages | earlier slices) at the end
+of its sweeps: the CRP prior given the carried masses and the
+Dirichlet-multinomial marginal of each lineage's items given its carried mix
+(with labels, their tempered marginal too), as in the split-merge acceptance
+ratio. It is in \code{slices$log_joint} of every fit. A fit with restarts costs
+\code{restarts} fits; \code{restarts} lists every run and the one kept.
 
-A Gibbs sweep places every observation by a draw, so an observation that fits two lineages about
-equally well lands in either, and two seeds disagree on it even when they found the same lineages.
-With \code{greedy} above 0, each slice's sampled sweeps are followed by that many greedy sweeps (iterated
-conditional modes), which move every observation to its most probable cluster, a new one included, and
-make no split-merge proposals. The slice then ends at a local mode of its log joint, the way a latent
-class model reports each observation's most probable class, and the next slice carries that mode.
-With restarts, the log joints compared are then those of modes rather than of single draws.
+A Gibbs sweep places every observation by a draw, so an observation that fits
+two lineages about equally well lands in either, and two seeds disagree on it
+even when they found the same lineages. With \code{greedy} above 0, each slice's
+sampled sweeps are followed by that many greedy sweeps (iterated conditional
+modes), which move every observation to its most probable cluster, a new one
+included, and make no split-merge proposals. The slice then ends at a local
+mode of its log joint, the way a latent class model reports each
+observation's most probable class, and the next slice carries that mode. With
+restarts, the log joints compared are then those of modes rather than of
+single draws.
 }
 
 \examples{
@@ -443,17 +529,20 @@ sim <- simulate_lineages(weeks = 8, obs_per_week = 30, seed = 1)
 fit <- lineage_fit(sim$data, date = sim$info$date, label = sim$info$label)
 fit
 
-# The simulated data comes with weights in the card-game style (low-weight items, a secondary part):
+# The simulated data comes with weights in the card-game style (low-weight
+# items, a secondary part):
 fit <- lineage_fit(
-  sim$data, sim$info$date, sim$info$label,
+  sim$data,
+  sim$info$date,
+  sim$info$label,
   item_weights = sim$item_weights,
   part_weights = sim$part_weights
 )
 lineages(fit)
 }
 \seealso{
-\code{\link[=lineage_update]{lineage_update()}} to add later observations to a fit,
-\code{\link[=lineages]{lineages()}} and \code{\link[=lineage_shares]{lineage_shares()}} to summarise a fit, \code{\link[=plot.lineage_fit]{plot.lineage_fit()}} to draw it,
-\code{\link[=lineage_seeds]{lineage_seeds()}} to check it against other seeds, \code{\link[=lineage_variants]{lineage_variants()}} to split lineages into variants,
-\code{\link[=simulate_lineages]{simulate_lineages()}} for test data.
+\code{\link[=lineage_update]{lineage_update()}} to add later observations to a fit, \code{\link[=lineages]{lineages()}}
+and \code{\link[=lineage_shares]{lineage_shares()}} to summarise a fit, \code{\link[=plot.lineage_fit]{plot.lineage_fit()}} to draw it,
+\code{\link[=lineage_seeds]{lineage_seeds()}} to check it against other seeds, \code{\link[=lineage_variants]{lineage_variants()}} to
+split lineages into variants, \code{\link[=simulate_lineages]{simulate_lineages()}} for test data.
 }

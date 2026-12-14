@@ -1,25 +1,30 @@
-// Variants: a second Dirichlet process run inside each lineage, pooled over time.
+// Variants: a second Dirichlet process run inside each lineage, pooled over
+// time.
 //
-// Port of splitBuilds in the JavaScript (dpcluster.js), kept literal for the same reason as the temporal
-// sampler: same generator, same lgamma, same order of operations, so a seed gives the JavaScript's variants.
+// Port of splitBuilds in the JavaScript (dpcluster.js), kept literal for the
+// same reason as the temporal sampler: same generator, same lgamma, same order
+// of operations, so a seed gives the JavaScript's variants.
 //
-// Within one lineage, each variant's item mix has prior Dirichlet(c * m), where m is the lineage's own pooled
-// item mix (smoothed with eps). So variants are variations on the lineage rather than free clusters: an
-// item the lineage never plays is unlikely in any of its variants, and c (`tight`) sets how far a variant may
-// stray from the lineage. The lineages themselves are fixed; observations only move between variants.
+// Within one lineage, each variant's item mix has prior Dirichlet(c * m), where
+// m is the lineage's own pooled item mix (smoothed with eps). So variants are
+// variations on the lineage rather than free clusters: an item the lineage
+// never plays is unlikely in any of its variants, and c (`tight`) sets how far
+// a variant may stray from the lineage. The lineages themselves are fixed;
+// observations only move between variants.
 
 #include "common.h"
 
 namespace {
 
-// Clusters as the JavaScript's clusters(): freed slots go on a stack and are reused (last freed, first
-// reused). The reuse order decides the order candidates are scored in, which decides the draws, so it
-// has to match.
+// Clusters as the JavaScript's clusters(): freed slots go on a stack and are
+// reused (last freed, first reused). The reuse order decides the order
+// candidates are scored in, which decides the draws, so it has to match.
 struct Variants {
   int V;
   std::vector<std::vector<double>> count;  // per variant: token counts
   std::vector<double> total;               // per variant: sum of count
-  std::vector<double> size;                // per variant: number of observations
+  // per variant: number of observations
+  std::vector<double> size;
   std::vector<int> free;
 
   explicit Variants(int V) : V(V) {}
@@ -46,18 +51,21 @@ struct Variants {
 
 }  // namespace
 
-// groups: each lineage's members (0-based observation indices, in observation order). Returns, per
-// lineage, its variants as vectors of observation indices: biggest first, variants under min_size folded into
-// the biggest. A lineage that doesn't split comes back as one variant.
+// groups: each lineage's members (0-based observation indices, in observation
+// order). Returns, per lineage, its variants as vectors of observation indices:
+// biggest first, variants under min_size folded into the biggest. A lineage
+// that doesn't split comes back as one variant.
 // [[Rcpp::export]]
-List split_variants_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVector row_x, int n,
-                      List groups, double alpha, double tight, int init, int sweeps, int min_size,
-                      double seed) {
+List split_variants_cpp(IntegerVector row_obs, CharacterVector row_key,
+                        NumericVector row_x, int n, List groups, double alpha,
+                        double tight, int init, int sweeps, int min_size,
+                        double seed) {
   int V = 0;
   const std::vector<Obs> obs = tokenise(row_obs, row_key, row_x, n, V);
   const double c = tight;
   const double eps = 0.01;
-  Mulberry rng(static_cast<uint32_t>(seed));  // one stream across all lineages, in the order given
+  // one stream across all lineages, in the order given
+  Mulberry rng(static_cast<uint32_t>(seed));
 
   List out(groups.size());
   for (R_xlen_t gi = 0; gi < groups.size(); gi++) {
@@ -65,15 +73,16 @@ List split_variants_cpp(IntegerVector row_obs, CharacterVector row_key, NumericV
     const std::vector<int> mem(mem_r.begin(), mem_r.end());
     const int m = static_cast<int>(mem.size());
 
-    // Start with about one variant per 2 * min_size observations, at most `init`. Too small to split: done,
-    // and no random numbers are used.
+    // Start with about one variant per 2 * min_size observations, at most
+    // `init`. Too small to split: done, and no random numbers are used.
     const int K0 = std::max(1, std::min(init, m / std::max(2, min_size)));
     if (K0 < 2) {
       out[gi] = List::create(wrap(mem));
       continue;
     }
 
-    // The lineage's pooled mix, smoothed and scaled to total c: the prior every variant shares.
+    // The lineage's pooled mix, smoothed and scaled to total c: the prior every
+    // variant shares.
     std::vector<double> base(V, 0.0);
     double tot = 0;
     for (int i : mem) {
@@ -93,7 +102,8 @@ List split_variants_cpp(IntegerVector row_obs, CharacterVector row_key, NumericV
       B.add(zb[q], obs[mem[q]], 1);
     }
 
-    // Log marginal likelihood of observation o in variant k, and alone in a new variant.
+    // Log marginal likelihood of observation o in variant k, and alone in a new
+    // variant.
     auto ll = [&](int k, const Obs& o) {
       const std::vector<double>& a = B.count[k];
       double s = lgam(B.total[k] + c) - lgam(B.total[k] + o.total + c);
@@ -146,8 +156,9 @@ List split_variants_cpp(IntegerVector row_obs, CharacterVector row_key, NumericV
       }
     }
 
-    // Collect the variants in order of first appearance, then biggest first (a stable sort, as in the
-    // JavaScript). Variants smaller than min_size are too small to report and go into the biggest.
+    // Collect the variants in order of first appearance, then biggest first (a
+    // stable sort, as in the JavaScript). Variants smaller than min_size are
+    // too small to report and go into the biggest.
     std::unordered_map<int, int> slot;
     std::vector<std::vector<int>> found;
     for (int q = 0; q < m; q++) {
@@ -173,7 +184,8 @@ List split_variants_cpp(IntegerVector row_obs, CharacterVector row_key, NumericV
       continue;
     }
     for (const std::vector<int>& g : found) {
-      if (static_cast<int>(g.size()) < min_size) kept[0].insert(kept[0].end(), g.begin(), g.end());
+      if (static_cast<int>(g.size()) < min_size)
+        kept[0].insert(kept[0].end(), g.begin(), g.end());
     }
 
     List res(kept.size());

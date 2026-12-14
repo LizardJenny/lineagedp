@@ -16,65 +16,74 @@ lineage_outcomes(
 \arguments{
 \item{fit}{A \code{lineage_fit}.}
 
-\item{outcome}{The outcome of each observation, laid out like \code{date} in \code{\link[=lineage_fit]{lineage_fit()}}: named by
-observation id or in the order of \code{fit$obs}. Logical, numeric, text or a factor; see the Outcomes
-section. \code{NA} leaves an observation out.}
+\item{outcome}{The outcome of each observation, laid out like \code{date} in
+\code{\link[=lineage_fit]{lineage_fit()}}: named by observation id or in the order of \code{fit$obs}.
+Logical, numeric, text or a factor; see the Outcomes section. \code{NA} leaves
+an observation out.}
 
-\item{weights}{Optional non-negative weight of each observation, laid out like \code{outcome}, or one number
-for all. Observations with weight 0 are left out. By default, the fit's \code{obs_weights} if it has
-them, otherwise 1 each.}
+\item{weights}{Optional non-negative weight of each observation, laid out
+like \code{outcome}, or one number for all. Observations with weight 0 are left
+out. By default, the fit's \code{obs_weights} if it has them, otherwise 1 each.}
 
-\item{by}{\code{"slice"} for one estimate per lineage per slice, or \code{"lineage"} for one per lineage over the
-whole fit.}
+\item{by}{\code{"slice"} for one estimate per lineage per slice, or \code{"lineage"}
+for one per lineage over the whole fit.}
 
 \item{level}{Confidence level of the intervals.}
 
-\item{min_n}{Cells (a lineage in a slice, or a lineage) with fewer observations are left out.}
+\item{min_n}{Cells (a lineage in a slice, or a lineage) with fewer
+observations are left out.}
 }
 \value{
-A data frame of class \code{lineage_outcomes}, one row per cell (and per category, for a choice):
-\code{slice} and \code{from} (with \code{by = "slice"}), \code{lineage}, \code{label} (the lineage's most common label, as in
-\code{\link[=lineages]{lineages()}}), \code{category} (for a choice), \code{n} (observations counted), \code{weight} (their total weight),
-\code{n_eff} (effective sample size), \code{estimate}, \code{lower} and \code{upper}. Rows run from the biggest lineage
-to the smallest, then by slice. The attribute \code{overall} holds the same summary over all fitted
-observations pooled, for comparison. Held-out observations have no lineage and are left out of
-both.
+A data frame of class \code{lineage_outcomes}, one row per cell (and per
+category, for a choice): \code{slice} and \code{from} (with \code{by = "slice"}),
+\code{lineage}, \code{label} (the lineage's most common label, as in \code{\link[=lineages]{lineages()}}),
+\code{category} (for a choice), \code{n} (observations counted), \code{weight} (their
+total weight), \code{n_eff} (effective sample size), \code{estimate}, \code{lower} and
+\code{upper}. Rows run from the biggest lineage to the smallest, then by slice.
+The attribute \code{overall} holds the same summary over all fitted observations
+pooled, for comparison. Held-out observations have no lineage and are left
+out of both.
 }
 \description{
-How an outcome of the observations differs between lineages and over time: the win rate of each
-archetype week by week, the vote choice of each group of survey respondents, the detection rate of each
-malware family. The outcome is not used to fit the lineages, only summarised over them, so this works
-on any fit.
+How an outcome of the observations differs between lineages and over time:
+the win rate of each archetype week by week, the vote choice of each group of
+survey respondents, the detection rate of each malware family. The outcome is
+not used to fit the lineages, only summarised over them, so this works on any
+fit.
 }
 \section{Outcomes}{
 
 The kind of summary follows the kind of \code{outcome}:
 \describe{
-\item{A rate}{\code{TRUE}/\code{FALSE}, or numbers that are all 0 or 1 (won or lost, voted or not): the
-weighted share of 1s, with a Wilson interval.}
-\item{A mean}{Any other numbers (a match win share, a turnout score): the weighted mean, with an
-interval from its linearised standard error and a t quantile. When every outcome is between 0 and
-1, the interval is kept between 0 and 1.}
-\item{A choice}{Text or a factor (the party a respondent votes for): one row per category in each
-cell, holding that category's weighted share, with a Wilson interval. The shares of a cell sum to 1.
-A factor keeps its levels and their order, unused levels included.}
-}
+\item{A rate}{\code{TRUE}/\code{FALSE}, or numbers that are all 0 or 1 (won or lost,
+voted or not): the weighted share of 1s, with a Wilson interval.}
+\item{A mean}{Any other numbers (a match win share, a turnout score): the
+weighted mean, with an interval from its linearised standard error and a
+t quantile. When every outcome is between 0 and 1, the interval is kept
+between 0 and 1.}
+\item{A choice}{Text or a factor (the party a respondent votes for): one
+row per category in each cell, holding that category's weighted share,
+with a Wilson interval. The shares of a cell sum to 1. A factor keeps its
+levels and their order, unused levels included.} }
 
-For a win rate over games played, give each observation (each deck) its share of games won as
-\code{outcome} and its number of games as \code{weights}: the estimate is then the lineage's wins over its games.
+For a win rate over games played, give each observation (each deck) its share
+of games won as \code{outcome} and its number of games as \code{weights}: the estimate
+is then the lineage's wins over its games.
 }
 
 \section{Weights}{
 
-\code{weights} are per observation, such as survey weights or games played. Estimates are weighted means and
-shares. Intervals use the effective sample size (Kish), \code{sum(w)^2 / sum(w^2)}, so uneven weights
-widen them; with no weights it is the number of observations.
+\code{weights} are per observation, such as survey weights or games played.
+Estimates are weighted means and shares. Intervals use the effective sample
+size (Kish), \code{sum(w)^2 / sum(w^2)}, so uneven weights widen them; with no
+weights it is the number of observations.
 
-Without \code{weights}, a fit made with \code{obs_weights} (see \code{\link[=lineage_fit]{lineage_fit()}}) uses its own weights,
-\code{fit$obs$weight}. Those are rescaled to average 1 within each slice, so each slice counts as its number
-of observations: for estimates pooled over slices (\code{by = "lineage"}) across survey waves with weights on
-different scales, pass the raw survey weights as \code{weights} instead. Use \code{weights = 1} to count every
-observation once.
+Without \code{weights}, a fit made with \code{obs_weights} (see \code{\link[=lineage_fit]{lineage_fit()}}) uses
+its own weights, \code{fit$obs$weight}. Those are rescaled to average 1 within
+each slice, so each slice counts as its number of observations: for estimates
+pooled over slices (\code{by = "lineage"}) across survey waves with weights on
+different scales, pass the raw survey weights as \code{weights} instead. Use
+\code{weights = 1} to count every observation once.
 }
 
 \examples{
@@ -95,5 +104,6 @@ w <- stats::runif(nrow(sim$info), 0.5, 2)
 head(lineage_outcomes(fit, vote, weights = w, by = "lineage"))
 }
 \seealso{
-\code{\link[=plot.lineage_outcomes]{plot.lineage_outcomes()}} to draw them, \code{\link[=lineage_shares]{lineage_shares()}} for how big each lineage is.
+\code{\link[=plot.lineage_outcomes]{plot.lineage_outcomes()}} to draw them, \code{\link[=lineage_shares]{lineage_shares()}} for how
+big each lineage is.
 }

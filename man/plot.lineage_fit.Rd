@@ -23,24 +23,27 @@
 
 \item{type}{The view; see the Views section.}
 
-\item{data}{The data the fit was made from, as for \code{\link[=lineage_fit]{lineage_fit()}}; needed for \code{"signature"}, \code{"drift"}
-and \code{"clusters"}, optional for \code{"timeline"} and \code{"flow"}.}
+\item{data}{The data the fit was made from, as for \code{\link[=lineage_fit]{lineage_fit()}}; needed
+for \code{"signature"}, \code{"drift"} and \code{"clusters"}, optional for \code{"timeline"}
+and \code{"flow"}.}
 
-\item{variants}{A \code{lineage_variants}, for \code{"variants"} (needed), and \code{"signature"} and \code{"clusters"} (optional).}
+\item{variants}{A \code{lineage_variants}, for \code{"variants"} (needed), and
+\code{"signature"} and \code{"clusters"} (optional).}
 
-\item{lineage}{A lineage id, for \code{"variants"}, \code{"drift"}, and \code{"signature"} and \code{"clusters"} with \code{variants}. By default,
-the biggest lineage; for the views of variants, the biggest lineage split into more than one.}
+\item{lineage}{A lineage id, for \code{"variants"}, \code{"drift"}, and \code{"signature"}
+and \code{"clusters"} with \code{variants}. By default, the biggest lineage; for the
+views of variants, the biggest lineage split into more than one.}
 
-\item{top}{Lineages to draw (\code{"shares"}, \code{"timeline"}, \code{"flow"}, \code{"signature"}, \code{"clusters"}), or items
-(\code{"drift"}).}
+\item{top}{Lineages to draw (\code{"shares"}, \code{"timeline"}, \code{"flow"},
+\code{"signature"}, \code{"clusters"}), or items (\code{"drift"}).}
 
 \item{style}{\code{"lines"} or \code{"stacked"}, for \code{"shares"}.}
 
-\item{col}{Optional colours, one per lineage or variant drawn (for \code{"flow"}, from the bottom band up,
-not counting "other").}
+\item{col}{Optional colours, one per lineage or variant drawn (for \code{"flow"},
+from the bottom band up, not counting "other").}
 
-\item{min_n}{Smallest lineage counted as one, for \code{"timeline"}, \code{"flow"}, \code{"signature"} and
-\code{"diagnostics"}.}
+\item{min_n}{Smallest lineage counted as one, for \code{"timeline"}, \code{"flow"},
+\code{"signature"} and \code{"diagnostics"}.}
 
 \item{...}{Passed on to the main plotting call.}
 }
@@ -48,50 +51,69 @@ not counting "other").}
 \code{x}, invisibly.
 }
 \description{
-Draws one of several views of a \code{lineage_fit} with base graphics. \code{\link[=autoplot.lineage_fit]{autoplot.lineage_fit()}} draws the
-same views with ggplot2.
+Draws one of several views of a \code{lineage_fit} with base graphics.
+\code{\link[=autoplot.lineage_fit]{autoplot.lineage_fit()}} draws the same views with ggplot2.
 }
 \section{Views}{
 
 \describe{
-\item{\code{"shares"}}{Each lineage's share of each slice's observations, for the \code{top} biggest
-(\code{style = "lines"}, the default, or \code{"stacked"}, where the rest are pooled as "other"). Flux
-slices are marked on the time axis.}
-\item{\code{"timeline"}}{One row per lineage (the \code{top} biggest): a bar over the slices it has
-observations in, with births, splits (an arrow from the parent), offshoots (a dotted arrow from the
-lineage it looks like), merges, returns and deaths marked, as found by \code{\link[=lineage_events]{lineage_events()}}. Splits
-are the sampler's own (with \code{split_merge}); offshoots are inferred. \code{data} is optional; with it,
-offshoots are found by item mix.}
-\item{\code{"flow"}}{The births, splits, merges and deaths of lineages as a flow: each of the \code{top}
-biggest lineages is a band as wide as its observations in each slice (their summed weights, and the
-heaviest lineages, for a fit with \code{obs_weights}), stacked by descent, so a
-lineage that split or branched off from another grows out of its parent's edge and a lineage that
-dies narrows to nothing. The rest are pooled as "other" at the bottom. Births, splits, offshoots,
-returns and deaths are marked where the band starts or ends, and merges are dashed arrows into the
-lineage joined (from \code{\link[=lineage_events]{lineage_events()}}). \code{data} is optional, as for \code{"timeline"}.}
-\item{\code{"variants"}}{The share of each variant (build) of one lineage in each slice, stacked. Needs
-\code{variants} from \code{\link[=lineage_variants]{lineage_variants()}}.}
-\item{\code{"signature"}}{The signature items of the \code{top} biggest lineages (or, with \code{variants}, of the
-variants of \code{lineage}): the share of the group's observations holding each item, against the share
-of the others'. Needs \code{data}. See \code{\link[=signature_items]{signature_items()}}.}
-\item{\code{"drift"}}{One lineage's item mix slice by slice as a heat map, its biggest items, with its
-distance from its first slice below. Needs \code{data}. See \code{\link[=item_drift]{item_drift()}}.}
-\item{\code{"diagnostics"}}{Four panels per slice: observations, lineages with observations (and new
-ones), the share of observations in the biggest lineage and in lineages smaller than \code{min_n}, and
-the held-out log predictive scores if the fit has a \code{holdout}. See \code{\link[=slice_diagnostics]{slice_diagnostics()}}.}
-\item{\code{"clusters"}}{A map of the observations, one point each, placed by item mix and coloured by
-lineage (the \code{top} biggest), or with \code{variants} by variant within \code{lineage}. Needs \code{data}; pass
-\code{slices} (through \code{...}) to map a window. See \code{\link[=cluster_map]{cluster_map()}}.}
-\item{\code{"labels"}}{A heat map of the lineages against the labels of their observations: which labels a
-lineage takes in and which it cuts in two. Pass \code{labels} (through \code{...}) for labels the fit didn't
-see. See \code{\link[=plot_labels]{plot_labels()}}.}
-}
+\item{\code{"shares"}}{Each lineage's share of each slice's observations, for
+the \code{top} biggest (\code{style = "lines"}, the default, or \code{"stacked"}, where
+the rest are pooled as "other"). Flux slices are marked on the time
+axis.}
+\item{\code{"timeline"}}{One row per lineage (the \code{top} biggest): a bar over the
+slices it has observations in, with births, splits (an arrow from the
+parent), offshoots (a dotted arrow from the lineage it looks like),
+merges, returns and deaths marked, as found by \code{\link[=lineage_events]{lineage_events()}}. Splits
+are the sampler's own (with \code{split_merge}); offshoots are inferred.
+\code{data} is optional; with it, offshoots are found by item mix.}
+\item{\code{"flow"}}{The births, splits, merges and deaths of lineages as a
+flow: each of the \code{top} biggest lineages is a band as wide as its
+observations in each slice (their summed weights, and the heaviest
+lineages, for a fit with \code{obs_weights}), stacked by descent, so a lineage
+that split or branched off from another grows out of its parent's edge
+and a lineage that dies narrows to nothing. The rest are pooled as
+"other" at the bottom. Births, splits, offshoots, returns and deaths are
+marked where the band starts or ends, and merges are dashed arrows into
+the lineage joined (from \code{\link[=lineage_events]{lineage_events()}}). \code{data} is optional, as for
+\code{"timeline"}.}
+\item{\code{"variants"}}{The share of each variant (build) of one lineage in
+each slice, stacked. Needs \code{variants} from \code{\link[=lineage_variants]{lineage_variants()}}.}
+\item{\code{"signature"}}{The signature items of the \code{top} biggest lineages (or,
+with \code{variants}, of the variants of \code{lineage}): the share of the group's
+observations holding each item, against the share of the others'. Needs
+\code{data}. See \code{\link[=signature_items]{signature_items()}}.}
+\item{\code{"drift"}}{One lineage's item mix slice by slice as a heat map, its
+biggest items, with its distance from its first slice below. Needs
+\code{data}. See \code{\link[=item_drift]{item_drift()}}.}
+\item{\code{"diagnostics"}}{Four panels per slice: observations, lineages with
+observations (and new ones), the share of observations in the biggest
+lineage and in lineages smaller than \code{min_n}, and the held-out log
+predictive scores if the fit has a \code{holdout}. See \code{\link[=slice_diagnostics]{slice_diagnostics()}}.}
+\item{\code{"clusters"}}{A map of the observations, one point each, placed by
+item mix and coloured by lineage (the \code{top} biggest), or with \code{variants}
+by variant within \code{lineage}. Needs \code{data}; pass \code{slices} (through \code{...})
+to map a window. See \code{\link[=cluster_map]{cluster_map()}}.}
+\item{\code{"labels"}}{A heat map of the lineages against the labels of their
+observations: which labels a lineage takes in and which it cuts in two.
+Pass \code{labels} (through \code{...}) for labels the fit didn't see. See
+\code{\link[=plot_labels]{plot_labels()}}.} }
 }
 
 \examples{
-sim <- simulate_lineages(weeks = 12, obs_per_week = 40, offshoots = 6, seed = 1)
-fit <- lineage_fit(sim$data, sim$info$date, sim$info$label,
-                   item_weights = sim$item_weights, part_weights = sim$part_weights)
+sim <- simulate_lineages(
+  weeks = 12,
+  obs_per_week = 40,
+  offshoots = 6,
+  seed = 1
+)
+fit <- lineage_fit(
+  sim$data,
+  sim$info$date,
+  sim$info$label,
+  item_weights = sim$item_weights,
+  part_weights = sim$part_weights
+)
 plot(fit)
 plot(fit, style = "stacked")
 plot(fit, "timeline", data = sim$data)
@@ -105,6 +127,7 @@ v <- lineage_variants(fit, sim$data, sim$item_weights, sim$part_weights)
 plot(fit, "variants", variants = v)
 }
 \seealso{
-\code{\link[=autoplot.lineage_fit]{autoplot.lineage_fit()}}, \code{\link[=lineage_events]{lineage_events()}}, \code{\link[=signature_items]{signature_items()}}, \code{\link[=item_drift]{item_drift()}},
-\code{\link[=variant_shares]{variant_shares()}}, \code{\link[=slice_diagnostics]{slice_diagnostics()}}, \code{\link[=cluster_map]{cluster_map()}}, \code{\link[=plot_seeds]{plot_seeds()}}.
+\code{\link[=autoplot.lineage_fit]{autoplot.lineage_fit()}}, \code{\link[=lineage_events]{lineage_events()}}, \code{\link[=signature_items]{signature_items()}},
+\code{\link[=item_drift]{item_drift()}}, \code{\link[=variant_shares]{variant_shares()}}, \code{\link[=slice_diagnostics]{slice_diagnostics()}}, \code{\link[=cluster_map]{cluster_map()}},
+\code{\link[=plot_seeds]{plot_seeds()}}.
 }

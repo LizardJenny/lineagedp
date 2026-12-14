@@ -1,8 +1,16 @@
-# Restarts: every fit reports each slice's log joint, and restarts keep the run where it is highest.
+# Restarts: every fit reports each slice's log joint, and restarts keep the run
+# where it is highest.
 
 test_that("log_joint is the DP mixture's log joint on a single slice", {
   sim <- simulate_lineages(weeks = 1, obs_per_week = 60, seed = 4)
-  fit <- lineage_fit(sim$data, sim$info$date, slice_days = 7, alpha = 2, beta = 0.05, seed = 3)
+  fit <- lineage_fit(
+    sim$data,
+    sim$info$date,
+    slice_days = 7,
+    alpha = 2,
+    beta = 0.05,
+    seed = 3
+  )
   expect_identical(nrow(fit$slices), 1L)
   d <- sim$data
   d$key <- paste(if (is.null(d$part)) "" else d$part, d$item)
@@ -10,12 +18,19 @@ test_that("log_joint is the DP mixture's log joint on a single slice", {
   z <- fit$obs$lineage[match(d$obs, fit$obs$obs)]
   n_k <- table(fit$obs$lineage)
   n <- sum(n_k)
-  alpha <- 2; b <- 0.05
-  prior <- length(n_k) * log(alpha) + sum(lgamma(n_k)) - sum(log(alpha + 0:(n - 1)))
+  alpha <- 2
+  b <- 0.05
+  prior <- length(n_k) *
+    log(alpha) +
+    sum(lgamma(n_k)) -
+    sum(log(alpha + 0:(n - 1)))
   lik <- 0
   for (k in names(n_k)) {
     cnt <- tapply(d$count[z == as.integer(k)], d$key[z == as.integer(k)], sum)
-    lik <- lik + lgamma(V * b) - lgamma(sum(cnt) + V * b) + sum(lgamma(cnt + b) - lgamma(b))
+    lik <- lik +
+      lgamma(V * b) -
+      lgamma(sum(cnt) + V * b) +
+      sum(lgamma(cnt + b) - lgamma(b))
   }
   expect_equal(fit$slices$log_joint, prior + lik, tolerance = 1e-8)
 })
@@ -49,11 +64,15 @@ test_that("restarts is checked", {
 test_that("greedy sweeps end each slice at a local mode of its log joint", {
   sim <- simulate_lineages(weeks = 4, obs_per_week = 40, seed = 6)
   base <- lineage_fit(sim$data, sim$info$date, seed = 2, beta = 0.5)
-  expect_identical(lineage_fit(sim$data, sim$info$date, seed = 2, beta = 0.5, greedy = 0)$obs, base$obs)
+  expect_identical(
+    lineage_fit(sim$data, sim$info$date, seed = 2, beta = 0.5, greedy = 0)$obs,
+    base$obs
+  )
   g1 <- lineage_fit(sim$data, sim$info$date, seed = 2, beta = 0.5, greedy = 1)
   g2 <- lineage_fit(sim$data, sim$info$date, seed = 2, beta = 0.5, greedy = 20)
-  # Greedy moves never lower a slice's log joint, given the slices before it; on the first slice, which
-  # has none, the greedy fit is at least as good as the sampled one it starts from.
+  # Greedy moves never lower a slice's log joint, given the slices before it; on
+  # the first slice, which has none, the greedy fit is at least as good as the
+  # sampled one it starts from.
   expect_gte(g1$slices$log_joint[1], base$slices$log_joint[1])
   expect_gte(g2$slices$log_joint[1], g1$slices$log_joint[1])
   # At a mode, one more greedy sweep moves nothing.
