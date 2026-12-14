@@ -13,6 +13,12 @@
 #'     lineage it looks like), merges, returns and deaths marked, as found by [lineage_events()]. Splits
 #'     are the sampler's own (with `split_merge`); offshoots are inferred. `data` is optional; with it,
 #'     offshoots are found by item mix.}
+#'   \item{`"flow"`}{The births, splits, merges and deaths of lineages as a flow: each of the `top`
+#'     biggest lineages is a band as wide as its observations in each slice, stacked by descent, so a
+#'     lineage that split or branched off from another grows out of its parent's edge and a lineage that
+#'     dies narrows to nothing. The rest are pooled as "other" at the bottom. Births, splits, offshoots,
+#'     returns and deaths are marked where the band starts or ends, and merges are dashed arrows into the
+#'     lineage joined (from [lineage_events()]). `data` is optional, as for `"timeline"`.}
 #'   \item{`"variants"`}{The share of each variant (build) of one lineage in each slice, stacked. Needs
 #'     `variants` from [lineage_variants()].}
 #'   \item{`"signature"`}{The signature items of the `top` biggest lineages (or, with `variants`, of the
@@ -34,14 +40,17 @@
 #' @param x A `lineage_fit`.
 #' @param type The view; see the Views section.
 #' @param data The data the fit was made from, as for [lineage_fit()]; needed for `"signature"`, `"drift"`
-#'   and `"clusters"`, optional for `"timeline"`.
+#'   and `"clusters"`, optional for `"timeline"` and `"flow"`.
 #' @param variants A `lineage_variants`, for `"variants"` (needed), and `"signature"` and `"clusters"` (optional).
 #' @param lineage A lineage id, for `"variants"`, `"drift"`, and `"signature"` and `"clusters"` with `variants`. By default,
 #'   the biggest lineage; for the views of variants, the biggest lineage split into more than one.
-#' @param top Lineages to draw (`"shares"`, `"timeline"`, `"signature"`, `"clusters"`), or items (`"drift"`).
+#' @param top Lineages to draw (`"shares"`, `"timeline"`, `"flow"`, `"signature"`, `"clusters"`), or items
+#'   (`"drift"`).
 #' @param style `"lines"` or `"stacked"`, for `"shares"`.
-#' @param col Optional colours, one per lineage or variant drawn.
-#' @param min_n Smallest lineage counted as one, for `"timeline"`, `"signature"` and `"diagnostics"`.
+#' @param col Optional colours, one per lineage or variant drawn (for `"flow"`, from the bottom band up,
+#'   not counting "other").
+#' @param min_n Smallest lineage counted as one, for `"timeline"`, `"flow"`, `"signature"` and
+#'   `"diagnostics"`.
 #' @param ... Passed on to the main plotting call.
 #'
 #' @return `x`, invisibly.
@@ -56,6 +65,7 @@
 #' plot(fit)
 #' plot(fit, style = "stacked")
 #' plot(fit, "timeline", data = sim$data)
+#' plot(fit, "flow", data = sim$data)
 #' plot(fit, "signature", data = sim$data, top = 4)
 #' plot(fit, "drift", data = sim$data)
 #' plot(fit, "diagnostics")
@@ -65,7 +75,7 @@
 #' plot(fit, "variants", variants = v)
 #' @export
 plot.lineage_fit <- function(x,
-                             type = c("shares", "timeline", "variants", "signature", "drift", "diagnostics", "clusters", "labels"),
+                             type = c("shares", "timeline", "flow", "variants", "signature", "drift", "diagnostics", "clusters", "labels"),
                              data = NULL,
                              variants = NULL,
                              lineage = NULL,
@@ -79,6 +89,7 @@ plot.lineage_fit <- function(x,
   switch(type,
     shares = plot_shares(x, top = top %||% 8, style = style, col = col, ...),
     timeline = plot_timeline(x, data = data, top = top %||% 15, col = col, min_n = min_n, ...),
+    flow = plot_flow(x, data = data, top = top %||% 12, col = col, min_n = min_n, ...),
     variants = plot_variants(x, variants = need(variants, "variants", type),
                              lineage = lineage %||% biggest_split(x, variants), col = col, ...),
     signature = plot_signature(x, data = need(data, "data", type), variants = variants, lineage = lineage,

@@ -96,7 +96,46 @@ test_that("merges of a fit come out as merge events, and the timeline draws them
   expect_setequal(paste(m$slice, m$lineage, m$other),
                   paste(merged$merges$slice, merged$merges$merged, merged$merges$into))
   expect_identical(draws(plot(merged, "timeline", min_n = 1)), merged)
+
+  # The flow draws each merge between two drawn lineages as one link, and marks it rather than a death.
+  fl <- flow_table(merged, NULL, top = 1000, min_n = 1)
+  drawn <- m$lineage %in% fl$groups$lineage & m$other %in% fl$groups$lineage
+  expect_equal(nrow(fl$links), sum(drawn))
+  expect_equal(sum(fl$marks$event == "merge"), nrow(m))
+  expect_identical(draws(plot(merged, "flow", min_n = 1)), merged)
   expect_match(capture.output(print(summary(merged))), "merges", all = FALSE)
+})
+
+test_that("the flow stacks every observation and grows new lineages out of their parents", {
+  fl <- flow_table(fit_p, sim_p$data, top = 1000, min_n = 5)
+  n_slices <- nrow(fit_p$slices)
+  b <- fl$bands
+  expect_equal(b$ymax - b$ymin, b$n)
+  expect_equal(nrow(b), n_slices * nrow(fl$groups))
+
+  # Each slice's bands stack up to its fitted observations, and the lineages are the fit's big ones.
+  fitted <- fit_p$obs$slice[!is.na(fit_p$obs$lineage)]
+  expect_equal(unname(as.vector(tapply(b$ymax, b$slice, max))),
+               as.numeric(table(factor(fitted, levels = seq_len(n_slices)))))
+  expect_setequal(stats::na.omit(fl$groups$lineage), lineages(fit_p, min_n = 5)$lineage)
+  expect_false(anyNA(fl$groups$lineage[-1]))  # "other", if any, is the bottom band
+
+  # A lineage that branched off sits above its parent, and every mark of a start or a death is on its
+  # band's edge where the band has no width.
+  ev <- lineage_events(fit_p, sim_p$data)
+  off <- ev[ev$event == "offshoot", ]
+  expect_gt(nrow(off), 0)
+  at <- function(l) match(as.character(l), fl$groups$group)
+  expect_true(all(at(off$lineage) > at(off$other)))
+  edge <- fl$marks[fl$marks$event != "merge", ]
+  expect_gt(nrow(edge), 0)
+  width <- b$n[match(paste(edge$lineage, edge$slice), paste(b$group, b$slice))]
+  expect_equal(width, rep(0, nrow(edge)))
+
+  # Only the `top` biggest get bands of their own.
+  small <- flow_table(fit_p, sim_p$data, top = 3, min_n = 5)
+  expect_setequal(stats::na.omit(small$groups$lineage), utils::head(lineages(fit_p, min_n = 5)$lineage, 3))
+  expect_true(all(small$marks$lineage %in% small$groups$lineage))
 })
 
 test_that("signature items set a lineage apart and leave out low-weight items and parts", {
@@ -151,6 +190,7 @@ test_that("slice diagnostics add up", {
 
 test_that("every view draws with base graphics", {
   for (args in list(list(), list(style = "stacked"), list("timeline"), list("timeline", data = sim_p$data),
+                    list("flow"), list("flow", data = sim_p$data, top = 4),
                     list("variants", variants = var_p), list("signature", data = sim_p$data),
                     list("signature", data = sim_p$data, variants = var_p),
                     list("drift", data = sim_p$data), list("diagnostics"))) {
@@ -165,6 +205,7 @@ test_that("every view draws with base graphics", {
 test_that("every view builds with ggplot2", {
   skip_if_not_installed("ggplot2")
   for (args in list(list(), list(style = "stacked"), list("timeline", data = sim_p$data),
+                    list("flow", data = sim_p$data), list("flow", top = 3),
                     list("variants", variants = var_p), list("signature", data = sim_p$data),
                     list("signature", data = sim_p$data, variants = var_p),
                     list("drift", data = sim_p$data), list("diagnostics"))) {

@@ -1,5 +1,11 @@
 # lineagedp (development version)
 
+* `plot(fit, "flow")` and `autoplot(fit, "flow")` draw the births, splits, merges and deaths of lineages
+  as a flow over time. Each of the `top` biggest lineages is a band as wide as its observations in each
+  slice, stacked by descent, so a split or offshoot grows out of its parent's edge and a dying lineage
+  narrows to nothing; the rest are pooled as "other". Events from `lineage_events()` are marked on the
+  bands, and merges are dashed arrows into the lineage joined.
+
 * `lineage_fit()` takes survey weights for observations through `obs_weights`: an observation of weight `w`
   counts as `w` identical observations in its lineage's size, item mix and carry, and in its own placement
   (the weighted pseudo-likelihood). Weights are rescaled to average 1 within each slice, and labels and
@@ -35,6 +41,11 @@
 * `predict(fit, newdata, date)` scores observations dated after a fit against the lineages it ended with,
   without fitting them: each one's most probable lineage, the probability of a new lineage, and its log
   predictive probability (the held-out `ahead` score).
+
+* New `lineage_outcomes()` summarises an outcome of the observations by lineage, slice by slice or over the
+  whole fit: a rate for 0/1 outcomes (win rate), a mean for other numbers, or the share of each category for
+  text (vote choice), with intervals and optional per-observation weights (survey weights, games played).
+  `plot()` and `autoplot()` draw it, with the pooled outcome of all observations for comparison.
 
 * `lineage_fit()`: a flux date now marks the slice that holds it when `slice_days` is not a whole number
   (whole-day slices are unchanged). `sweeps` must be a finite whole number (`Inf` used to run no sweeps), and
