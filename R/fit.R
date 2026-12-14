@@ -52,6 +52,17 @@
 #' parts. The paper's setup for a card game is
 #' `item_weights = setNames(rep(0.3, length(lands)), lands)` and `part_weights = c(side = 0.55)`.
 #'
+#' `obs_weights` weights whole observations, such as survey weights for respondents. An observation of
+#' weight `w` counts as `w` identical observations: in its lineage's size (the Chinese restaurant
+#' process), in its lineage's item mix and what that carries forward, and when it is placed (its items
+#' are scored as `w` copies, the weighted pseudo-likelihood used for survey data). Weights are rescaled
+#' to average 1 among the fitted observations of each slice, so a slice weighs as much as its number of
+#' observations and `alpha`, `carry` and `min_mass` keep their meaning; only relative weights within a
+#' slice matter. Labels are not weighted: a respondent's label counts once whatever its weight.
+#' Held-out observations are scored unweighted. With weights, `obs`, `clusters` and [lineages()] get a
+#' `weight` column and [lineage_shares()] gives weighted shares. Without `obs_weights`, or with all
+#' weights equal, the fit is the same as without, bit for bit.
+#'
 #' @section Labels:
 #' Observations often come with an external label that is right most of the time: a community deck
 #' name, an antivirus family name. With `label`, the label is modelled as a second, noisy observation of
@@ -170,6 +181,8 @@
 #'   named count 1. A weight of 0 drops the item.
 #' @param part_weights Optional named vector: copies in each named part count this much. Parts not
 #'   named count 1.
+#' @param obs_weights Optional positive weight per observation (survey weights): named by observation
+#'   id, or unnamed in the order observations first appear in `data`. See the Weights section.
 #' @param carry Strength of the carried item mix as a prior, in weighted copies.
 #' @param flux_dates Optional dates of sudden change; see the Flux section.
 #' @param flux_carry The carry in the `flux_days` days after a flux date.
@@ -268,13 +281,15 @@
 #' @return An object of class `lineage_fit`, a list with:
 #' \describe{
 #'   \item{`obs`}{One row per observation: `obs`, `date`, `label`, `slice` and `lineage` (an integer
-#'     id, numbered in order of first appearance; `NA` for held-out observations).}
+#'     id, numbered in order of first appearance; `NA` for held-out observations); with `obs_weights`,
+#'     also `weight` (the weight used, rescaled within its slice).}
 #'   \item{`slices`}{One row per slice: `slice`, `from` (its first day), `n` (observations fitted) and
 #'     `flux` (whether the weaker carry applied); with `flux_detect`, also `flux_p` (the switch's mean
 #'     conditional probability of flux over the slice's sweeps); and `log_joint`, the slice's log joint at
 #'     the end of its sweeps (see the Restarts section).}
 #'   \item{`clusters`}{One row per lineage and slice it has observations in: `slice`, `lineage`, `n`
-#'     and `carried` (its decayed mass coming into the slice).}
+#'     and `carried` (its decayed mass coming into the slice); with `obs_weights`, also `weight` (the
+#'     summed weights of its `n` observations).}
 #'   \item{`merges`}{With `merge = TRUE`, one row per merge: `slice` (the first slice the two go on as
 #'     one), `merged` (the lineage that joined), `into`, `cos` and `log_bf`. `NULL` otherwise.}
 #'   \item{`split_merge`}{With `split_merge` above 0, one row per kind of proposal (`split`, `merge`,
@@ -318,6 +333,7 @@ lineage_fit <- function(data,
                         label = NULL,
                         item_weights = NULL,
                         part_weights = NULL,
+                        obs_weights = NULL,
                         carry = 500,
                         flux_dates = NULL,
                         flux_carry = 300,
@@ -380,6 +396,7 @@ lineage_fit <- function(data,
                label = label,
                item_weights = item_weights,
                part_weights = part_weights,
+               obs_weights = obs_weights,
                carry = carry,
                flux_dates = flux_dates,
                flux_carry = flux_carry,
@@ -459,6 +476,7 @@ fit_temporal <- function(data,
                          label = NULL,
                          item_weights = NULL,
                          part_weights = NULL,
+                         obs_weights = NULL,
                          carry = 500,
                          flux_dates = NULL,
                          flux_carry = 300,
@@ -509,7 +527,8 @@ fit_temporal <- function(data,
                          keep_state = TRUE) {
   # The model's settings as given, for lineage_update() to continue the fit with.
   model_args <- mget(setdiff(names(formals(sys.function())),
-                             c("data", "date", "label", "holdout", "verbose", "previous", "keep_state")))
+                             c("data", "date", "label", "obs_weights", "holdout", "verbose", "previous",
+                               "keep_state")))
   # previous: a fit to continue (lineage_update()); its state says where it stopped.
   res <- if (is.null(previous)) NULL else previous$state
 
@@ -793,6 +812,25 @@ fit_temporal <- function(data,
     stop("every row of `data` has weight 0: check `count`, `item_weights` and `part_weights`", call. = FALSE)
   }
 
+  # Observation weights, rescaled to average 1 among each slice's fitted observations. The rows of a
+  # fitted observation are scaled by its weight (it counts as that many copies); held-out rows are not.
+  # Without weights nothing here runs, so x is untouched.
+  w_obs <- NULL
+  if (!is.null(res) && isTRUE(previous$params$obs_weights) && is.null(obs_weights)) {
+    stop("`fit` was fitted with `obs_weights`: give `obs_weights` for the new observations too", call. = FALSE)
+  }
+  if (!is.null(obs_weights)) {
+    w_obs <- per_obs(obs_weights, ids, "obs_weights")
+    if (!(is.numeric(w_obs) && all(is.finite(w_obs)) && all(w_obs > 0))) {
+      stop("`obs_weights` must be positive numbers", call. = FALSE)
+    }
+    w_obs <- rescale_obs_weights(as.numeric(w_obs), floor((as.numeric(dates) - t0) / slice_days),
+                                 if (length(held)) !held else rep(TRUE, n))
+    row_i <- match(as.character(data$obs), ids)
+    fit_row <- if (length(held)) !held[row_i] else rep(TRUE, length(row_i))
+    x[fit_row] <- x[fit_row] * w_obs[row_i[fit_row]]
+  }
+
   # The sampler only needs to know which rows are the same token, so part and item are pasted with a
   # separator that will not occur in either.
   token <- paste(part, item, sep = "\r")
@@ -909,6 +947,7 @@ fit_temporal <- function(data,
     pool_ptr = pool$ptr,
     pool_idx = pool$idx,
     pool_mass = pool$mass,
+    obs_w = if (is.null(w_obs)) numeric(0) else w_obs,
     carry_asked = as.integer(carry_items == "asked"),
     verbose = as.integer(isTRUE(verbose)),
     resume_in = if (is.null(res)) NULL else res$sampler,
@@ -973,6 +1012,7 @@ fit_temporal <- function(data,
     stringsAsFactors = FALSE
   )
   if (merge) obs_table$lineage_raw <- z_raw
+  if (!is.null(w_obs)) obs_table$weight <- w_obs
   slice_table <- data.frame(
     slice = new_slices,
     from = first_day + (new_slices - 1) * slice_days,
@@ -991,6 +1031,7 @@ fit_temporal <- function(data,
     n = out$cl_n,
     carried = out$cl_carried
   )
+  if (!is.null(w_obs)) cluster_table$weight <- out$cl_w
   sm_table <- NULL
   split_table <- NULL
   if (split_merge > 0) {
@@ -1045,6 +1086,7 @@ fit_temporal <- function(data,
     group_start = group_start,
     item_weights = item_weights,
     part_weights = part_weights,
+    obs_weights = !is.null(w_obs),
     min_mass = min_mass,
     sweeps = sweeps,
     greedy = greedy,
@@ -1097,6 +1139,11 @@ fit_temporal <- function(data,
 join_fits <- function(old, new) {
   out <- new
   obs_old <- old$obs
+  # Observation weights given from this update on: the earlier observations counted 1 each.
+  if (isTRUE(new$params$obs_weights) && !isTRUE(old$params$obs_weights)) {
+    obs_old$weight <- 1
+    old$clusters$weight <- as.numeric(old$clusters$n)
+  }
   if (!is.null(new$merges)) {
     # Merges in the new slices can rename earlier observations' lineages, as in one fit of everything.
     alias <- seq_len(max(c(obs_old$lineage_raw, new$obs$lineage_raw, new$merges$into), na.rm = TRUE))
@@ -1119,6 +1166,7 @@ join_fits <- function(old, new) {
   out$params$seed <- old$params$seed
   if (!is.null(old$params$restarts)) out$params$restarts <- old$params$restarts
   out$params$updates <- c(old$params$updates, max(new$slices$slice))
+  out$params$obs_weights <- isTRUE(old$params$obs_weights) || isTRUE(new$params$obs_weights)
   out
 }
 
@@ -1135,6 +1183,19 @@ per_obs <- function(x, ids, what) {
          "or be named by observation id", call. = FALSE)
   }
   unname(x)
+}
+
+# Observation weights scaled to average 1 over the fitted observations of each slice (`fitted`: TRUE for
+# those not held out). A slice with no fitted observation is scaled over all of its own. Weights all equal
+# within a slice come out exactly 1.
+rescale_obs_weights <- function(w, slice, fitted) {
+  for (s in unique(slice)) {
+    in_s <- slice == s
+    base <- if (any(in_s & fitted)) w[in_s & fitted] else w[in_s]
+    # Dividing by the first of equal weights, not their mean, makes them exactly 1 (a mean can round).
+    w[in_s] <- w[in_s] / if (all(base == base[1])) base[1] else mean(base)
+  }
+  w
 }
 
 # The split guard's settings as c(sig, hi, lo), or NULL for no guard.
