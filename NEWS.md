@@ -1,5 +1,11 @@
 # lineagedp (development version)
 
+* `plot(fit, "flow")` and `autoplot(fit, "flow")` draw the births, splits, merges and deaths of lineages
+  as a flow over time. Each of the `top` biggest lineages is a band as wide as its observations in each
+  slice, stacked by descent, so a split or offshoot grows out of its parent's edge and a dying lineage
+  narrows to nothing; the rest are pooled as "other". Events from `lineage_events()` are marked on the
+  bands, and merges are dashed arrows into the lineage joined.
+
 * **Forward smoothing is the new default, and fits change.** `lineage_fit(smoothing = "forward")` smooths
   each slice over only the items and labels seen so far: `beta` per token of the observations of that slice
   and earlier ones, and `label_beta` per label whose running count has reached `min_label` by then (an

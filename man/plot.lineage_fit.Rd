@@ -6,7 +6,7 @@
 \usage{
 \method{plot}{lineage_fit}(
   x,
-  type = c("shares", "timeline", "variants", "signature", "drift", "diagnostics",
+  type = c("shares", "timeline", "flow", "variants", "signature", "drift", "diagnostics",
     "clusters", "labels"),
   data = NULL,
   variants = NULL,
@@ -24,20 +24,23 @@
 \item{type}{The view; see the Views section.}
 
 \item{data}{The data the fit was made from, as for \code{\link[=lineage_fit]{lineage_fit()}}; needed for \code{"signature"}, \code{"drift"}
-and \code{"clusters"}, optional for \code{"timeline"}.}
+and \code{"clusters"}, optional for \code{"timeline"} and \code{"flow"}.}
 
 \item{variants}{A \code{lineage_variants}, for \code{"variants"} (needed), and \code{"signature"} and \code{"clusters"} (optional).}
 
 \item{lineage}{A lineage id, for \code{"variants"}, \code{"drift"}, and \code{"signature"} and \code{"clusters"} with \code{variants}. By default,
 the biggest lineage; for the views of variants, the biggest lineage split into more than one.}
 
-\item{top}{Lineages to draw (\code{"shares"}, \code{"timeline"}, \code{"signature"}, \code{"clusters"}), or items (\code{"drift"}).}
+\item{top}{Lineages to draw (\code{"shares"}, \code{"timeline"}, \code{"flow"}, \code{"signature"}, \code{"clusters"}), or items
+(\code{"drift"}).}
 
 \item{style}{\code{"lines"} or \code{"stacked"}, for \code{"shares"}.}
 
-\item{col}{Optional colours, one per lineage or variant drawn.}
+\item{col}{Optional colours, one per lineage or variant drawn (for \code{"flow"}, from the bottom band up,
+not counting "other").}
 
-\item{min_n}{Smallest lineage counted as one, for \code{"timeline"}, \code{"signature"} and \code{"diagnostics"}.}
+\item{min_n}{Smallest lineage counted as one, for \code{"timeline"}, \code{"flow"}, \code{"signature"} and
+\code{"diagnostics"}.}
 
 \item{...}{Passed on to the main plotting call.}
 }
@@ -59,6 +62,12 @@ observations in, with births, splits (an arrow from the parent), offshoots (a do
 lineage it looks like), merges, returns and deaths marked, as found by \code{\link[=lineage_events]{lineage_events()}}. Splits
 are the sampler's own (with \code{split_merge}); offshoots are inferred. \code{data} is optional; with it,
 offshoots are found by item mix.}
+\item{\code{"flow"}}{The births, splits, merges and deaths of lineages as a flow: each of the \code{top}
+biggest lineages is a band as wide as its observations in each slice, stacked by descent, so a
+lineage that split or branched off from another grows out of its parent's edge and a lineage that
+dies narrows to nothing. The rest are pooled as "other" at the bottom. Births, splits, offshoots,
+returns and deaths are marked where the band starts or ends, and merges are dashed arrows into the
+lineage joined (from \code{\link[=lineage_events]{lineage_events()}}). \code{data} is optional, as for \code{"timeline"}.}
 \item{\code{"variants"}}{The share of each variant (build) of one lineage in each slice, stacked. Needs
 \code{variants} from \code{\link[=lineage_variants]{lineage_variants()}}.}
 \item{\code{"signature"}}{The signature items of the \code{top} biggest lineages (or, with \code{variants}, of the
@@ -85,6 +94,7 @@ fit <- lineage_fit(sim$data, sim$info$date, sim$info$label,
 plot(fit)
 plot(fit, style = "stacked")
 plot(fit, "timeline", data = sim$data)
+plot(fit, "flow", data = sim$data)
 plot(fit, "signature", data = sim$data, top = 4)
 plot(fit, "drift", data = sim$data)
 plot(fit, "diagnostics")
