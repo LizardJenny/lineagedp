@@ -1,5 +1,10 @@
 # lineagedp (development version)
 
+* New `lineage_outcomes()` summarises an outcome of the observations by lineage, slice by slice or over the
+  whole fit: a rate for 0/1 outcomes (win rate), a mean for other numbers, or the share of each category for
+  text (vote choice), with intervals and optional per-observation weights (survey weights, games played).
+  `plot()` and `autoplot()` draw it, with the pooled outcome of all observations for comparison.
+
 * `lineage_fit()`: a flux date now marks the slice that holds it when `slice_days` is not a whole number
   (whole-day slices are unchanged). `sweeps` must be a finite whole number (`Inf` used to run no sweeps), and
   `restarts` whose seeds would pass 2^32 stop before the first run instead of partway through.
