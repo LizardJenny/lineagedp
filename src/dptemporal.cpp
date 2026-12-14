@@ -521,7 +521,13 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
   // lgam of a token's count in a cluster (plus beta, and the observation's count when scoring), by
   // argument: as observations go out of a cluster and back in, the same counts come back, and clusters
   // share counts. Exact: see LgamTable.
-  LgamTable lgt_table;
+  // Its size follows the vocabulary (Speed, 14 Dec 2026): 8 slots per token, from 2^14 to 2^16. A fit of a
+  // large vocabulary has many more (cluster, count) arguments in play than 2^14 slots held, and a small one
+  // (a lineage's variants) keeps its table in cache. The size changes only which values are kept, never a
+  // value, so fits are the same bit for bit.
+  int table_bits = 14;
+  while (table_bits < 16 && (1 << table_bits) < 8 * V) table_bits++;
+  LgamTable lgt_table(table_bits);
 
   // Label-accuracy prior: per cluster, the names it has held (in order of first use) and a cache of its
   // marginal's pieces, refreshed when its name counts or the slice's prior change.
@@ -906,11 +912,14 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
     return mx + std::log(a) - std::log(W);
   };
 
-  // lgam by argument, for the arguments that repeat across the clusters of one draw (clusters with the same
-  // same total, such as the one-observation clusters of a first slice). Exact: a stored value is used only
-  // for the same double argument.
-  LgamTable lgam_lik_table(16);
-  auto lgam_with = [&](double x) { return lgam_lik_table.get(x); };
+  // lgam by argument, for the arguments that repeat across the clusters of one draw (clusters with the
+  // same total, such as the one-observation clusters of a first slice). A value the draw's small cache does
+  // not hold is looked up in a table kept for the whole fit (Speed, 14 Dec 2026): a cluster whose total
+  // has not changed since an earlier draw of an observation of the same total needs no new lgam. Exact: a
+  // stored value is used only for the same double argument.
+  LgamCache lgam_cache;
+  LgamTable lgam_lik_table(table_bits);
+  auto lgam_with = [&](double x) { return lgam_cache.get(x, &lgam_lik_table); };
 
   // Draw a cluster for observation i (already removed from its old one). Returns a new cluster's index
   // if the draw is "new".
@@ -950,6 +959,7 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
       }
     }
 
+    lgam_cache.clear();
     int c = 0;
     for (int k : ks) {
       Cluster& cl = K[k];
