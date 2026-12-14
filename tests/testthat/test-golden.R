@@ -1,9 +1,11 @@
 skip_if_not_installed("jsonlite")
 
 fit_golden <- function(g, label = g$name, ...) {
+  # smoothing = "all" is the JavaScript's model (the whole data's items and labels in every slice).
   lineage_fit(g$data, g$date, label = label,
               item_weights = g$item_weights,
               part_weights = g$part_weights,
+              smoothing = "all",
               ...)
 }
 

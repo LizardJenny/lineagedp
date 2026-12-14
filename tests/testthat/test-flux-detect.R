@@ -43,7 +43,7 @@ test_that("flux_prior and flux_temper: defaults change nothing, a flat per-slice
 test_that("flux_pool: every item always in, with mass beta x V, is the default switch; a pool changes only the switch", {
   sim <- simulate_lineages(weeks = 26, flux_week = 13, flux_items = 6, seed = 1)
   f <- function(...) lineage_fit(sim$data, sim$info$date, sim$info$label, part_weights = sim$part_weights,
-                                 carry = 500, flux_carry = 125, flux_detect = 0.02, seed = 1, ...)
+                                 carry = 500, flux_carry = 125, flux_detect = 0.02, seed = 1, smoothing = "all", ...)
   a <- f()
   items <- unique(as.character(sim$data$item))
   V <- length(unique(paste(sim$data$part, sim$data$item)[sim$data$count > 0]))

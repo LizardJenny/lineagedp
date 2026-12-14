@@ -54,6 +54,7 @@ lineage_fit(
   split_guard_parts = NULL,
   split_guard_drop = NULL,
   carry_items = c("all", "asked"),
+  smoothing = c("forward", "all"),
   verbose = FALSE
 )
 }
@@ -138,7 +139,8 @@ to 1, a named vector of per-name shares with one unnamed entry for all other nam
 \code{\link[=label_accuracy]{label_accuracy()}}. \code{NULL} uses the flat prior.}
 
 \item{label_strength}{Total of the Dirichlet name prior with \code{label_accuracy}. \code{NULL}: the strength
-estimated by \code{\link[=label_accuracy]{label_accuracy()}} if it is given, else \code{L * label_beta} (the flat prior's total).}
+estimated by \code{\link[=label_accuracy]{label_accuracy()}} if it is given, else \code{L * label_beta} (the flat prior's total), with
+\code{L} the labels in use (in each slice, with forward smoothing).}
 
 \item{label_accuracy_half_life}{Half-life in days of the accuracy's pull towards \code{1 / L}, away from
 \code{label_accuracy_date}. \code{Inf} (the default): no drift.}
@@ -146,7 +148,8 @@ estimated by \code{\link[=label_accuracy]{label_accuracy()}} if it is given, els
 \item{label_accuracy_date}{The date the accuracy holds on (for example the end of the calibration
 period). \code{NULL}: the start of the first slice.}
 
-\item{min_label}{A label needs at least this many observations to be used.}
+\item{min_label}{A label needs at least this many observations to be used (with forward smoothing,
+this many so far: it is used from the slice its running count reaches \code{min_label}).}
 
 \item{group_start}{Place each slice's observations that share a label together, as a group, before the
 sweeps (the default). \code{FALSE} places them one at a time after the first slice (see the Labels section).}
@@ -198,6 +201,11 @@ the first time has no carried weight in any lineage, so it counts as evidence fo
 items no longer asked keep prior weight no observation can use. The pooled mix comes from the fitted
 observations only, but held-out observations scored \code{ahead} then know which items the slice asks.}
 
+\item{smoothing}{\code{"forward"} (the default): each slice's item and label smoothing counts only the items
+and labels seen so far, so no slice depends on later data and the fit can be continued with
+\code{\link[=lineage_update]{lineage_update()}}. \code{"all"}: every slice is smoothed over the whole data's items and labels, the
+paper's model (see the Forward smoothing section).}
+
 \item{verbose}{Print a line after each slice is fitted, to follow a long fit: the slice, its
 observations, the lineages used in it, the lineages still open (carried) and the time elapsed.
 Printing does not change the fit: a verbose fit is the same, to the last draw, as a quiet one.}
@@ -224,9 +232,13 @@ cluster kept no observations). \code{NULL} otherwise. Without split-merge the sa
 lineage: every new lineage is opened from the base measure, with no parent.}
 \item{\code{restarts}}{With \code{restarts} above 1, one row per run: \code{restart}, \code{seed}, \code{log_joint} (summed
 over slices) and \code{chosen}. \code{NULL} otherwise.}
+\item{\code{runs}}{With \code{restarts} above 1, every run's fit, for \code{\link[=lineage_update]{lineage_update()}} to continue them all.}
 \item{\code{heldout}}{With \code{holdout}, one row per held-out observation: \code{obs}, and its log predictive
 probability \code{ahead} (before its slice is fitted, as a forecast) and \code{within} (after).}
 \item{\code{params}}{The settings, the labels used, the vocabulary size and the per-slice decay.}
+\item{\code{state}}{The state the sampler ended in, for \code{\link[=lineage_update]{lineage_update()}} to continue the fit with later
+observations and for \code{\link[=predict.lineage_fit]{predict.lineage_fit()}}: the lineages still open with their carried item and
+label counts, the random number generator and the vocabulary. Keeping it changes no result.}
 }
 }
 \description{
@@ -260,6 +272,24 @@ Rescaling the carried counts to a fixed total, rather than letting them decay, i
 choice. It makes a lineage's item mix equally firm whether it has 5 or 500 observations behind it,
 so a big lineage cannot absorb everything near it and a small one is not forgotten after a quiet
 week.
+}
+
+\section{Forward smoothing}{
+
+Each lineage's item mix is smoothed by \code{beta} per item, and its label mix by \code{label_beta} per label.
+With \code{smoothing = "forward"} (the default), a slice counts only the items and labels seen so far: the
+items of the observations in it and in earlier slices, and the labels whose running count has reached
+\code{min_label} by then (an observation whose label reaches \code{min_label} only later is unlabelled in its
+slice). So no slice depends on later data: a fit of the first weeks is the start of a fit of a longer
+period, bit for bit, and \code{\link[=lineage_update]{lineage_update()}} can continue a fit exactly. Held-out \code{ahead} scores, too,
+then use nothing from later slices. The default strength of the label accuracy prior (\code{label_beta} per
+label) and the default mass of a card pool (\code{beta} per item in the pool) follow the labels and items
+seen so far in the same way.
+
+With \code{smoothing = "all"}, every slice is smoothed over all the data's items and labels, as in the
+paper's JavaScript, which it reproduces to the last draw. An item first seen late in the data then
+changes the earlier slices a little, so such a fit cannot be continued. The two give the same fit when
+every item and label is seen in the first slice.
 }
 
 \section{Weights}{
@@ -405,6 +435,7 @@ fit <- lineage_fit(
 lineages(fit)
 }
 \seealso{
+\code{\link[=lineage_update]{lineage_update()}} to add later observations to a fit,
 \code{\link[=lineages]{lineages()}} and \code{\link[=lineage_shares]{lineage_shares()}} to summarise a fit, \code{\link[=plot.lineage_fit]{plot.lineage_fit()}} to draw it,
 \code{\link[=lineage_seeds]{lineage_seeds()}} to check it against other seeds, \code{\link[=lineage_variants]{lineage_variants()}} to split lineages into variants,
 \code{\link[=simulate_lineages]{simulate_lineages()}} for test data.

@@ -3,7 +3,7 @@ skip_if_not_installed("jsonlite")
 
 fit_merge <- function(g, ...) {
   lineage_fit(g$data, g$date, label = g$name, item_weights = g$item_weights,
-              part_weights = g$part_weights, merge = TRUE, ...)
+              part_weights = g$part_weights, merge = TRUE, smoothing = "all", ...)
 }
 
 renumber <- function(z, slice) {
@@ -60,7 +60,8 @@ test_that("a label-overlap guard and other settings match", {
 
 test_that("merges are off by default and leave the fit unchanged", {
   g <- read_golden("merge-off")
-  plain <- lineage_fit(g$data, g$date, label = g$name, item_weights = g$item_weights, part_weights = g$part_weights)
+  plain <- lineage_fit(g$data, g$date, label = g$name, item_weights = g$item_weights, part_weights = g$part_weights,
+                       smoothing = "all")
   expect_null(plain$merges)
   expect_null(plain$obs$lineage_raw)
   # Up to the first merge the fit with merges is the plain fit.

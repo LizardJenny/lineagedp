@@ -260,7 +260,7 @@ temporal_variants <- function(members, obs_rows, token, x, days, alpha, carry, b
     row_obs = local - 1L,
     row_key = token[rows],
     row_x = x[rows],
-    n = n,
+    n_in = n,
     y = rep(-1L, n),
     L = 0L,
     day = days[members],
