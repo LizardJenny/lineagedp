@@ -3,19 +3,54 @@ print.lineage_fit <- function(x, ...) {
   p <- x$params
   n_lineages <- length(unique(stats::na.omit(x$obs$lineage)))
 
-  cat("Temporal DP fit:", nrow(x$obs), "observations in", nrow(x$slices), "slices of",
-      p$slice_days, "days,", n_lineages, "lineages\n")
+  cat(
+    "Temporal DP fit:",
+    nrow(x$obs),
+    "observations in",
+    nrow(x$slices),
+    "slices of",
+    p$slice_days,
+    "days,",
+    n_lineages,
+    "lineages\n"
+  )
 
   flux_note <- ""
   if (any(x$slices$flux)) {
-    flux_note <- paste0("(", p$flux_carry, " in ", sum(x$slices$flux), " flux slices)")
+    flux_note <- paste0(
+      "(",
+      p$flux_carry,
+      " in ",
+      sum(x$slices$flux),
+      " flux slices)"
+    )
   }
-  label_note <- if (length(p$labels_used) > 0) paste(length(p$labels_used), "used") else "not used"
-  cat("  carry", p$carry, flux_note, "| labels", label_note, "| seed", p$seed, "\n")
+  label_note <- if (length(p$labels_used) > 0) {
+    paste(length(p$labels_used), "used")
+  } else {
+    "not used"
+  }
+  cat(
+    "  carry",
+    p$carry,
+    flux_note,
+    "| labels",
+    label_note,
+    "| seed",
+    p$seed,
+    "\n"
+  )
 
   if (!is.null(x$heldout)) {
-    cat("  held out:", nrow(x$heldout), "observations, mean log predictive ahead",
-        round(mean(x$heldout$ahead), 2), "within", round(mean(x$heldout$within), 2), "\n")
+    cat(
+      "  held out:",
+      nrow(x$heldout),
+      "observations, mean log predictive ahead",
+      round(mean(x$heldout$ahead), 2),
+      "within",
+      round(mean(x$heldout$within), 2),
+      "\n"
+    )
   }
   invisible(x)
 }
@@ -25,11 +60,12 @@ print.lineage_fit <- function(x, ...) {
 #' @param fit A `lineage_fit`.
 #' @param min_n Lineages with fewer observations are left out.
 #'
-#' @return A data frame with one row per lineage, biggest first: `lineage`, `n` (its observations),
-#'   `first` and `last` (dates of its first and last observation), `slices` (how many slices it has
-#'   observations in) and `label` (its most common label, if labels were given). A fit with
-#'   `obs_weights` also gets `weight`, the summed weights of its observations. Rows are still ordered,
-#'   and `min_n` still applied, by `n`.
+#' @return A data frame with one row per lineage, biggest first: `lineage`, `n`
+#'   (its observations), `first` and `last` (dates of its first and last
+#'   observation), `slices` (how many slices it has observations in) and `label`
+#'   (its most common label, if labels were given). A fit with `obs_weights`
+#'   also gets `weight`, the summed weights of its observations. Rows are still
+#'   ordered, and `min_n` still applied, by `n`.
 #'
 #' @examples
 #' sim <- simulate_lineages(weeks = 8, obs_per_week = 30)
@@ -42,26 +78,43 @@ lineages <- function(fit, min_n = 1) {
 
   if (nrow(fitted) == 0) {
     return(data.frame(
-      lineage = integer(), n = integer(),
-      first = as.Date(character()), last = as.Date(character()),
-      slices = integer(), label = character()
+      lineage = integer(),
+      n = integer(),
+      first = as.Date(character()),
+      last = as.Date(character()),
+      slices = integer(),
+      label = character()
     ))
   }
 
   one_row <- function(g) {
-    labs <- unlist(strsplit(g$label[!is.na(g$label) & g$label != ""], "|", fixed = TRUE))
+    labs <- unlist(strsplit(
+      g$label[!is.na(g$label) & g$label != ""],
+      "|",
+      fixed = TRUE
+    ))
     data.frame(
       lineage = g$lineage[1],
       n = nrow(g),
       first = min(g$date),
       last = max(g$date),
       slices = length(unique(g$slice)),
-      label = if (length(labs) > 0) names(which.max(table(labs))) else NA_character_,
+      label = if (length(labs) > 0) {
+        names(which.max(table(labs)))
+      } else {
+        NA_character_
+      },
       stringsAsFactors = FALSE
     )
   }
   out <- do.call(rbind, lapply(split(fitted, fitted$lineage), one_row))
-  if (!is.null(fitted[["weight"]])) out$weight <- as.numeric(tapply(fitted[["weight"]], fitted$lineage, sum)[as.character(out$lineage)])
+  if (!is.null(fitted[["weight"]])) {
+    out$weight <- as.numeric(tapply(
+      fitted[["weight"]],
+      fitted$lineage,
+      sum
+    )[as.character(out$lineage)])
+  }
 
   out <- out[out$n >= min_n, ]
   out <- out[order(-out$n, out$lineage), ]
@@ -73,9 +126,10 @@ lineages <- function(fit, min_n = 1) {
 #'
 #' @param fit A `lineage_fit`.
 #'
-#' @return A matrix with one row per slice and one column per lineage: the lineage's share of the
-#'   slice's fitted observations (of their summed weights, for a fit with `obs_weights`). Row names are
-#'   the slices' first days. Empty slices are all zero.
+#' @return A matrix with one row per slice and one column per lineage: the
+#'   lineage's share of the slice's fitted observations (of their summed
+#'   weights, for a fit with `obs_weights`). Row names are the slices' first
+#'   days. Empty slices are all zero.
 #'
 #' @examples
 #' sim <- simulate_lineages(weeks = 8, obs_per_week = 30)
@@ -92,21 +146,31 @@ lineage_shares <- function(fit) {
     counts <- table(sl, fitted$lineage)
     shares <- unclass(counts) / pmax(1, rowSums(counts))
   } else {
-    counts <- tapply(fitted[["weight"]], list(sl, factor(fitted$lineage)), sum, default = 0)
+    counts <- tapply(
+      fitted[["weight"]],
+      list(sl, factor(fitted$lineage)),
+      sum,
+      default = 0
+    )
     shares <- counts / ifelse(rowSums(counts) > 0, rowSums(counts), 1)
   }
-  dimnames(shares) <- list(slice = as.character(fit$slices$from), lineage = colnames(counts))
+  dimnames(shares) <- list(
+    slice = as.character(fit$slices$from),
+    lineage = colnames(counts)
+  )
   shares
 }
 
 #' Adjusted Rand index of two labellings
 #'
-#' Agreement between two partitions of the same items, corrected for chance (Hubert and Arabie, 1985).
+#' Agreement between two partitions of the same items, corrected for chance
+#' (Hubert and Arabie, 1985).
 #'
-#' @param a,b Two vectors of labels for the same items. Items with `NA` in either are left out.
+#' @param a,b Two vectors of labels for the same items. Items with `NA` in
+#'   either are left out.
 #'
-#' @return The adjusted Rand index: 1 for the same grouping, about 0 for no better than chance. `NA`
-#'   with fewer than two items.
+#' @return The adjusted Rand index: 1 for the same grouping, about 0 for no
+#'   better than chance. `NA` with fewer than two items.
 #'
 #' @examples
 #' adjusted_rand(c(1, 1, 2, 2), c("x", "x", "y", "y"))
@@ -118,30 +182,35 @@ adjusted_rand <- function(a, b) {
 
   pairs <- function(x) sum(x * (x - 1) / 2)
   n <- sum(tab)
-  if (n < 2) return(NA_real_)
+  if (n < 2) {
+    return(NA_real_)
+  }
 
   both <- pairs(tab)
   in_a <- pairs(rowSums(tab))
   in_b <- pairs(colSums(tab))
   expected <- in_a * in_b / (n * (n - 1) / 2)
 
-  # Both labellings trivial (everything together, or everything apart): call it perfect agreement
-  # rather than 0/0.
-  if (in_a == in_b && in_a == expected) return(1)
+  # Both labellings trivial (everything together, or everything apart): call it
+  # perfect agreement rather than 0/0.
+  if (in_a == in_b && in_a == expected) {
+    return(1)
+  }
 
   (both - expected) / ((in_a + in_b) / 2 - expected)
 }
 
 #' Refit with several seeds and measure their agreement
 #'
-#' A fit is one run of a Gibbs sampler, so it depends on the seed. High agreement between seeds means
-#' the lineages are a feature of the data rather than of one run.
+#' A fit is one run of a Gibbs sampler, so it depends on the seed. High
+#' agreement between seeds means the lineages are a feature of the data rather
+#' than of one run.
 #'
 #' @param ... Arguments for [lineage_fit()], other than `seed`.
 #' @param seeds The seeds.
 #'
-#' @return A list with `fits` (one `lineage_fit` per seed) and `agreement` (the matrix of adjusted Rand
-#'   indices between the seeds' lineages).
+#' @return A list with `fits` (one `lineage_fit` per seed) and `agreement` (the
+#'   matrix of adjusted Rand indices between the seeds' lineages).
 #'
 #' @examples
 #' sim <- simulate_lineages(weeks = 6, obs_per_week = 20)
@@ -168,18 +237,20 @@ lineage_seeds <- function(..., seeds = 1:10) {
 
 #' Item mixes and the Hellinger distance between them
 #'
-#' `item_mix()` pools observations into item mixes: each item's share of the weighted copies, the scale
-#' the model works on. `hellinger()` measures how far apart two mixes are, from 0 (the same) to 1 (no
-#' item in common). Together they are handy for checking what a lineage holds, or how much it moved
+#' `item_mix()` pools observations into item mixes: each item's share of the
+#' weighted copies, the scale the model works on. `hellinger()` measures how far
+#' apart two mixes are, from 0 (the same) to 1 (no item in common). Together
+#' they are handy for checking what a lineage holds, or how much it moved
 #' between two dates.
 #'
 #' @param data A long data frame as for [lineage_fit()].
-#' @param group Optional group of each row (for example the lineage of the row's observation): one mix
-#'   per group. One entry per row of `data`.
+#' @param group Optional group of each row (for example the lineage of the row's
+#'   observation): one mix per group. One entry per row of `data`.
 #' @param item_weights,part_weights As for [lineage_fit()].
 #'
-#' @return `item_mix()`: a matrix with one row per group and one column per item (`"part: item"` when
-#'   `data` has a `part` column), rows summing to 1. `hellinger()`: a number.
+#' @return `item_mix()`: a matrix with one row per group and one column per item
+#'   (`"part: item"` when `data` has a `part` column), rows summing to 1.
+#'   `hellinger()`: a number.
 #'
 #' @examples
 #' sim <- simulate_lineages(weeks = 4, obs_per_week = 20)
@@ -187,26 +258,39 @@ lineage_seeds <- function(..., seeds = 1:10) {
 #' m <- item_mix(sim$data, truth, sim$item_weights, sim$part_weights)
 #' hellinger(m[1, ], m[2, ])
 #' @export
-item_mix <- function(data, group = NULL, item_weights = NULL, part_weights = NULL) {
+item_mix <- function(
+  data,
+  group = NULL,
+  item_weights = NULL,
+  part_weights = NULL
+) {
   item_weights <- check_weights(item_weights, "item_weights")
   part_weights <- check_weights(part_weights, "part_weights")
   x <- row_weights(data, item_weights, part_weights)
 
   key <- as.character(data$item)
-  if ("part" %in% names(data)) key <- paste(data$part, data$item, sep = ": ")
+  if ("part" %in% names(data)) {
+    key <- paste(data$part, data$item, sep = ": ")
+  }
 
-  if (is.null(group)) group <- rep("all", nrow(data))
+  if (is.null(group)) {
+    group <- rep("all", nrow(data))
+  }
   stopifnot(length(group) == nrow(data))
 
-  # As tapply(x, list(group = as.character(group), item = key), sum, default = 0), without a call to sum()
-  # per cell: the same factors (levels, so the same rows and columns), and each cell's values added in data
-  # order as sum() adds them (cell_sums_cpp), so every number is the one tapply gives.
+  # As tapply(x, list(group = as.character(group), item = key), sum, default =
+  # 0), without a call to sum() per cell: the same factors (levels, so the same
+  # rows and columns), and each cell's values added in data order as sum() adds
+  # them (cell_sums_cpp), so every number is the one tapply gives.
   g <- factor(as.character(group))
   k <- factor(key)
   ng <- nlevels(g)
   cell <- as.integer(g) + ng * (as.integer(k) - 1L)
-  m <- array(cell_sums_cpp(cell, as.numeric(x), as.double(ng) * nlevels(k)), dim = c(ng, nlevels(k)),
-             dimnames = list(group = levels(g), item = levels(k)))
+  m <- array(
+    cell_sums_cpp(cell, as.numeric(x), as.double(ng) * nlevels(k)),
+    dim = c(ng, nlevels(k)),
+    dimnames = list(group = levels(g), item = levels(k))
+  )
   m / rowSums(m)
 }
 
@@ -215,7 +299,8 @@ item_mix <- function(data, group = NULL, item_weights = NULL, part_weights = NUL
 #' @export
 hellinger <- function(p, q) {
   stopifnot(length(p) == length(q))
-  # Equal to sqrt(1 - sum(sqrt(p * q))) for mixes that each sum to 1, but exactly 0 when p and q are the
-  # same: that form can leave a rounding residue of about 1e-16 under the square root (1.5e-8 after it).
+  # Equal to sqrt(1 - sum(sqrt(p * q))) for mixes that each sum to 1, but
+  # exactly 0 when p and q are the same: that form can leave a rounding residue
+  # of about 1e-16 under the square root (1.5e-8 after it).
   sqrt(0.5 * sum((sqrt(p) - sqrt(q))^2))
 }

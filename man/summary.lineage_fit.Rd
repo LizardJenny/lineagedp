@@ -20,14 +20,17 @@
 \arguments{
 \item{object}{A \code{lineage_fit}.}
 
-\item{data}{Optional: the data the fit was made from, as for \code{\link[=lineage_fit]{lineage_fit()}}. With it, the summary
-lists each top lineage's signature items, and offshoots are found by item mix.}
+\item{data}{Optional: the data the fit was made from, as for \code{\link[=lineage_fit]{lineage_fit()}}.
+With it, the summary lists each top lineage's signature items, and
+offshoots are found by item mix.}
 
-\item{variants}{Optional \code{lineage_variants} from \code{\link[=lineage_variants]{lineage_variants()}}, for the variant counts.}
+\item{variants}{Optional \code{lineage_variants} from \code{\link[=lineage_variants]{lineage_variants()}}, for
+the variant counts.}
 
 \item{top}{Lineages to list.}
 
-\item{min_n}{Lineages with fewer observations are counted as small and get no events.}
+\item{min_n}{Lineages with fewer observations are counted as small and get no
+events.}
 
 \item{items}{Signature items listed per lineage.}
 
@@ -36,22 +39,34 @@ lists each top lineage's signature items, and offshoots are found by item mix.}
 \item{x}{A \code{summary.lineage_fit}.}
 }
 \value{
-An object of class \code{summary.lineage_fit}, a list with \code{overview} (a named list of counts and
-dates), \code{events} (from \code{\link[=lineage_events]{lineage_events()}}), \code{event_counts}, \code{top} (a data frame of the \code{top}
-biggest lineages: \code{lineage}, \code{label}, \code{n}, \code{share} of all fitted observations, \code{peak} share in one
-slice, \code{first}, \code{last}, \code{variants} and \code{signature}), \code{settings} (a named list) and \code{diagnostics} (a
-named list). Its print method shows them.
+An object of class \code{summary.lineage_fit}, a list with \code{overview} (a
+named list of counts and dates), \code{events} (from \code{\link[=lineage_events]{lineage_events()}}),
+\code{event_counts}, \code{top} (a data frame of the \code{top} biggest lineages:
+\code{lineage}, \code{label}, \code{n}, \code{share} of all fitted observations, \code{peak} share
+in one slice, \code{first}, \code{last}, \code{variants} and \code{signature}), \code{settings} (a
+named list) and \code{diagnostics} (a named list). Its print method shows them.
 }
 \description{
-What a fit found, in one place: how many lineages (and variants), the events of their history
-(births, splits, offshoots, merges, returns and deaths, from \code{\link[=lineage_events]{lineage_events()}}; splits are the sampler's
-own, offshoots are inferred), the biggest lineages with their
-signature items, the settings used and some diagnostics.
+What a fit found, in one place: how many lineages (and variants), the events
+of their history (births, splits, offshoots, merges, returns and deaths, from
+\code{\link[=lineage_events]{lineage_events()}}; splits are the sampler's own, offshoots are inferred),
+the biggest lineages with their signature items, the settings used and some
+diagnostics.
 }
 \examples{
-sim <- simulate_lineages(weeks = 12, obs_per_week = 40, offshoots = 6, seed = 1)
-fit <- lineage_fit(sim$data, sim$info$date, sim$info$label,
-                   item_weights = sim$item_weights, part_weights = sim$part_weights)
+sim <- simulate_lineages(
+  weeks = 12,
+  obs_per_week = 40,
+  offshoots = 6,
+  seed = 1
+)
+fit <- lineage_fit(
+  sim$data,
+  sim$info$date,
+  sim$info$label,
+  item_weights = sim$item_weights,
+  part_weights = sim$part_weights
+)
 summary(fit)
 summary(fit, data = sim$data)
 }

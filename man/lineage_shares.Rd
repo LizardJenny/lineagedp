@@ -10,9 +10,10 @@ lineage_shares(fit)
 \item{fit}{A \code{lineage_fit}.}
 }
 \value{
-A matrix with one row per slice and one column per lineage: the lineage's share of the
-slice's fitted observations (of their summed weights, for a fit with \code{obs_weights}). Row names are
-the slices' first days. Empty slices are all zero.
+A matrix with one row per slice and one column per lineage: the
+lineage's share of the slice's fitted observations (of their summed
+weights, for a fit with \code{obs_weights}). Row names are the slices' first
+days. Empty slices are all zero.
 }
 \description{
 Share of each lineage in each slice

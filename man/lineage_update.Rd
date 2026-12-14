@@ -18,57 +18,67 @@ lineage_update(
 )
 }
 \arguments{
-\item{fit}{A fit from \code{\link[=lineage_fit]{lineage_fit()}} with forward smoothing (or from \code{lineage_update()}). Fits made
-before \code{lineage_update()} was added, and baselines from \code{\link[=lineage_baseline]{lineage_baseline()}}, keep no state and cannot
-be continued.}
+\item{fit}{A fit from \code{\link[=lineage_fit]{lineage_fit()}} with forward smoothing (or from
+\code{lineage_update()}). Fits made before \code{lineage_update()} was added, and
+baselines from \code{\link[=lineage_baseline]{lineage_baseline()}}, keep no state and cannot be continued.}
 
-\item{data}{The new observations, in the same long form as for \code{\link[=lineage_fit]{lineage_fit()}}, with ids not used in
-\code{fit}.}
+\item{data}{The new observations, in the same long form as for
+\code{\link[=lineage_fit]{lineage_fit()}}, with ids not used in \code{fit}.}
 
 \item{date, label, holdout}{As for \code{\link[=lineage_fit]{lineage_fit()}}, for the new observations.}
 
-\item{obs_weights}{Weights of the new observations, as for \code{\link[=lineage_fit]{lineage_fit()}}; needed if \code{fit} had them.
-They are rescaled within each new slice, as in one fit of everything, so the update is still that fit
-bit for bit. Given only here, the fit's earlier observations count 1 each.}
-
 \item{flux_dates}{More dates of sudden change, added to the fit's.}
 
-\item{flux_prior}{More per-slice flux priors (with \code{flux_detect}), added to the fit's.}
+\item{flux_prior}{More per-slice flux priors (with \code{flux_detect}), added to
+the fit's.}
 
-\item{flux_pool}{More rows of the card pool (with \code{flux_detect} and a pool), added to the fit's.}
+\item{flux_pool}{More rows of the card pool (with \code{flux_detect} and a pool),
+added to the fit's.}
 
 \item{verbose}{Print a line after each new slice.}
+
+\item{obs_weights}{Weights of the new observations, as for \code{\link[=lineage_fit]{lineage_fit()}};
+needed if \code{fit} had them. They are rescaled within each new slice, as in
+one fit of everything, so the update is still that fit bit for bit. Given
+only here, the fit's earlier observations count 1 each.}
 }
 \value{
-A \code{lineage_fit} with the earlier observations and slices followed by the new ones (in the
-order they were added; one fit of everything lists observations in the data's order). Lineage ids go
-on from the fit's. With \code{merge = TRUE}, a merge in the new slices renames the merged lineage in
-earlier slices too, as it does in one fit. \code{params$updates} gives the last slice after each update.
+A \code{lineage_fit} with the earlier observations and slices followed by
+the new ones (in the order they were added; one fit of everything lists
+observations in the data's order). Lineage ids go on from the fit's. With
+\code{merge = TRUE}, a merge in the new slices renames the merged lineage in
+earlier slices too, as it does in one fit. \code{params$updates} gives the last
+slice after each update.
 }
 \description{
-Continues a fit of \code{\link[=lineage_fit]{lineage_fit()}} with observations dated after the slices it covers, such as the next
-week of decklists or a new wave of a survey, without refitting the earlier slices. The fit keeps the
-state its sampler ended in (the lineages still open, their carried item and label counts, and the
-random number generator), and \code{lineage_update()} starts the sampler again from there, with the fit's
-settings.
+Continues a fit of \code{\link[=lineage_fit]{lineage_fit()}} with observations dated after the slices
+it covers, such as the next week of decklists or a new wave of a survey,
+without refitting the earlier slices. The fit keeps the state its sampler
+ended in (the lineages still open, their carried item and label counts, and
+the random number generator), and \code{lineage_update()} starts the sampler again
+from there, with the fit's settings.
 }
 \section{Same as one fit of everything}{
 
-With forward smoothing (\code{smoothing = "forward"}, the default of \code{\link[=lineage_fit]{lineage_fit()}}), no slice of a fit
-depends on later data, and the fit keeps the state its sampler ended in exactly. So a fit continued with
-\code{lineage_update()} is, bit for bit, the fit of all the observations at once with the same settings and
-seed: the same lineages, slice tables, held-out scores, merges, splits and state, whether or not the new
-observations bring new items or new labels, and however many updates it takes. A fit with \code{restarts}
-keeps every run, and the update continues each one and keeps the best over all the slices, as one fit
-with restarts does.
+With forward smoothing (\code{smoothing = "forward"}, the default of
+\code{\link[=lineage_fit]{lineage_fit()}}), no slice of a fit depends on later data, and the fit keeps
+the state its sampler ended in exactly. So a fit continued with
+\code{lineage_update()} is, bit for bit, the fit of all the observations at once
+with the same settings and seed: the same lineages, slice tables, held-out
+scores, merges, splits and state, whether or not the new observations bring
+new items or new labels, and however many updates it takes. A fit with
+\code{restarts} keeps every run, and the update continues each one and keeps the
+best over all the slices, as one fit with restarts does.
 
-Fits with \code{smoothing = "all"} (the paper's model, which smooths every slice over all the data's items
-and labels) cannot be continued: later data changes their earlier slices. New observations must be
-dated after the fit's last slice; to add observations to slices already fitted, refit with all the data.
+Fits with \code{smoothing = "all"} (the paper's model, which smooths every slice
+over all the data's items and labels) cannot be continued: later data changes
+their earlier slices. New observations must be dated after the fit's last
+slice; to add observations to slices already fitted, refit with all the data.
 
-The new observations' slices are fitted with the fit's settings (\code{carry}, \code{alpha}, \code{sweeps},
-\code{split_merge}, \code{merge} and so on). New flux dates, per-slice flux priors and card pools for the new
-slices can be given here; the earlier ones still hold.
+The new observations' slices are fitted with the fit's settings (\code{carry},
+\code{alpha}, \code{sweeps}, \code{split_merge}, \code{merge} and so on). New flux dates,
+per-slice flux priors and card pools for the new slices can be given here;
+the earlier ones still hold.
 }
 
 \examples{
@@ -77,10 +87,15 @@ early <- sim$info$date < as.Date(sim$info$date[1]) + 56
 old <- sim$data[sim$data$obs \%in\% sim$info$obs[early], ]
 new <- sim$data[sim$data$obs \%in\% sim$info$obs[!early], ]
 
-fit <- lineage_fit(old, date = setNames(sim$info$date, sim$info$obs), origin = sim$info$date[1])
+fit <- lineage_fit(
+  old,
+  date = setNames(sim$info$date, sim$info$obs),
+  origin = sim$info$date[1]
+)
 fit <- lineage_update(fit, new, date = setNames(sim$info$date, sim$info$obs))
 lineages(fit)
 }
 \seealso{
-\code{\link[=predict.lineage_fit]{predict.lineage_fit()}} to place new observations in the fit's lineages without fitting them.
+\code{\link[=predict.lineage_fit]{predict.lineage_fit()}} to place new observations in the fit's
+lineages without fitting them.
 }

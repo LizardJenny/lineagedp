@@ -31,234 +31,295 @@ lineage_tune(
 \arguments{
 \item{data}{A long data frame as for \code{\link[=lineage_fit]{lineage_fit()}}.}
 
-\item{date, label}{The dates and optional labels of the observations, as for \code{\link[=lineage_fit]{lineage_fit()}}. For
-variants, \code{date} can be left out when \code{fit} is a \code{lineage_fit}, and \code{label} is not used.}
+\item{date, label}{The dates and optional labels of the observations, as for
+\code{\link[=lineage_fit]{lineage_fit()}}. For variants, \code{date} can be left out when \code{fit} is a
+\code{lineage_fit}, and \code{label} is not used.}
 
-\item{...}{Other arguments of the model, held fixed across configurations (for example \code{item_weights},
-\code{part_weights}, \code{flux_dates} or \code{sweeps}). A setting given here and also in \code{space} is tuned, and the
-value given here is the one configuration 0 uses.}
+\item{...}{Other arguments of the model, held fixed across configurations
+(for example \code{item_weights}, \code{part_weights}, \code{flux_dates} or \code{sweeps}). A
+setting given here and also in \code{space} is tuned, and the value given here
+is the one configuration 0 uses.}
 
-\item{model}{\code{"fit"} to tune \code{\link[=lineage_fit]{lineage_fit()}}, \code{"variants"} to tune \code{\link[=lineage_variants]{lineage_variants()}} inside the
-lineages of \code{fit}, \code{"tree"} to tune \code{\link[=lineage_tree]{lineage_tree()}} inside them, or \code{"baseline"} to tune
-\code{\link[=lineage_baseline]{lineage_baseline()}}; give its \code{method} in \code{...} (see the Baselines section). For trees the default
-criteria are \code{"heldout"} (the held-out observations are placed in the tree and scored, see
-\code{\link[=lineage_tree]{lineage_tree()}}; their lineage comes from \code{fit}) and \code{"stability"} (agreement of the trees' paths
-within each lineage, as for variants); the count column is \code{nodes}, the nodes below the lineages
-with 5 or more observations. \code{"ncrp"} tunes \code{\link[=lineage_ncrp]{lineage_ncrp()}}; see the Trees of unknown depth section.}
+\item{model}{\code{"fit"} to tune \code{\link[=lineage_fit]{lineage_fit()}}, \code{"variants"} to tune
+\code{\link[=lineage_variants]{lineage_variants()}} inside the lineages of \code{fit}, \code{"tree"} to tune
+\code{\link[=lineage_tree]{lineage_tree()}} inside them, or \code{"baseline"} to tune \code{\link[=lineage_baseline]{lineage_baseline()}};
+give its \code{method} in \code{...} (see the Baselines section). For trees the
+default criteria are \code{"heldout"} (the held-out observations are placed in
+the tree and scored, see \code{\link[=lineage_tree]{lineage_tree()}}; their lineage comes from \code{fit})
+and \code{"stability"} (agreement of the trees' paths within each lineage, as
+for variants); the count column is \code{nodes}, the nodes below the lineages
+with 5 or more observations. \code{"ncrp"} tunes \code{\link[=lineage_ncrp]{lineage_ncrp()}}; see the Trees
+of unknown depth section.}
 
-\item{fit}{For \code{model = "variants"} or \code{"tree"}: the \code{lineage_fit} (or data frame with \code{obs} and
-\code{lineage}) whose lineages are split. It can also be a list of them, one per seed in \code{seeds}: seed
-\code{k} then splits fit \code{k}, and \code{"stability"} compares whole paths (lineage and builds) across the
-fits, so it also counts the noise that comes from refitting the lineages. With one fit, stability
-only compares the splits of that fit within each lineage, which can overstate how stable the
-builds are once the lineages are refitted with another seed.}
+\item{fit}{For \code{model = "variants"} or \code{"tree"}: the \code{lineage_fit} (or data
+frame with \code{obs} and \code{lineage}) whose lineages are split. It can also be a
+list of them, one per seed in \code{seeds}: seed \code{k} then splits fit \code{k}, and
+\code{"stability"} compares whole paths (lineage and builds) across the fits, so
+it also counts the noise that comes from refitting the lineages. With one
+fit, stability only compares the splits of that fit within each lineage,
+which can overstate how stable the builds are once the lineages are
+refitted with another seed.}
 
-\item{depth}{For \code{model = "ncrp"}: the depth at which trees are cut before they are compared by
-\code{"stability"}, \code{"halves"} and \code{"labels"} (see \code{\link[=ncrp_cut]{ncrp_cut()}}). \code{NULL} (the default) or \code{Inf} compares
-whole paths.}
+\item{depth}{For \code{model = "ncrp"}: the depth at which trees are cut before
+they are compared by \code{"stability"}, \code{"halves"} and \code{"labels"} (see
+\code{\link[=ncrp_cut]{ncrp_cut()}}). \code{NULL} (the default) or \code{Inf} compares whole paths.}
 
-\item{space}{The settings to tune: a named list of value vectors and \code{\link[=tune_range]{tune_range()}}s. \code{NULL} uses
-\code{\link[=tune_space]{tune_space()}}.}
+\item{space}{The settings to tune: a named list of value vectors and
+\code{\link[=tune_range]{tune_range()}}s. \code{NULL} uses \code{\link[=tune_space]{tune_space()}}.}
 
 \item{search}{\code{"random"} or \code{"grid"}; see the Search section.}
 
-\item{n}{Random search: number of configurations drawn (besides configuration 0).}
+\item{n}{Random search: number of configurations drawn (besides configuration
+0).}
 
 \item{grid_points}{Grid search: values taken from each \code{\link[=tune_range]{tune_range()}}.}
 
-\item{criteria}{What to score each fit by: a character vector of \code{"heldout"}, \code{"stability"}, \code{"halves"}
-and \code{"labels"}, or a named list that can also hold functions. \code{NULL} picks the defaults (see the
-Criteria section).}
+\item{criteria}{What to score each fit by: a character vector of \code{"heldout"},
+\code{"stability"}, \code{"halves"} and \code{"labels"}, or a named list that can also
+hold functions. \code{NULL} picks the defaults (see the Criteria section).}
 
-\item{truth}{Optional reference labels for the \code{"labels"} criterion, laid out like \code{date}. \code{NA} and \code{""}
-count as unknown.}
+\item{truth}{Optional reference labels for the \code{"labels"} criterion, laid out
+like \code{date}. \code{NA} and \code{""} count as unknown.}
 
-\item{holdout}{For \code{"heldout"}: the share of observations held out (drawn with \code{seed}), or a logical vector
-laid out like \code{date}.}
+\item{holdout}{For \code{"heldout"}: the share of observations held out (drawn
+with \code{seed}), or a logical vector laid out like \code{date}.}
 
-\item{heldout_type}{\code{"ahead"} (scored before the observation's slice is fitted) or \code{"within"}.}
+\item{heldout_type}{\code{"ahead"} (scored before the observation's slice is
+fitted) or \code{"within"}.}
 
-\item{seeds}{Seeds of the sampler; every configuration is fitted with each. \code{"stability"} needs two or
-more.}
+\item{seeds}{Seeds of the sampler; every configuration is fitted with each.
+\code{"stability"} needs two or more.}
 
-\item{select}{How to pick the recommended configuration: \code{"balanced"}, \code{"first"} or a function; see
-the recommendation section.}
+\item{select}{How to pick the recommended configuration: \code{"balanced"},
+\code{"first"} or a function; see the recommendation section.}
 
 \item{cores}{Fits run at once; see the Parallel fits section.}
 
-\item{backend}{\code{"auto"}, \code{"future"}, \code{"multicore"}, \code{"cluster"} or \code{"sequential"}.}
+\item{backend}{\code{"auto"}, \code{"future"}, \code{"multicore"}, \code{"cluster"} or
+\code{"sequential"}.}
 
-\item{seed}{Seed for drawing the configurations, the held-out observations and the halves. The global
-random number stream is left as it was.}
+\item{seed}{Seed for drawing the configurations, the held-out observations
+and the halves. The global random number stream is left as it was.}
 
-\item{verbose}{Report progress: a line saying how many fits will be run, then one line per fit
-that finishes, with the fits done out of the total, the time elapsed and a rough estimate of the
-time left (the time so far per fit done, times the fits left). With \code{backend = "multicore"} and
-\code{"sequential"} each fit is reported as it finishes. With \code{"cluster"} and \code{"future"} the fits are
-handed out in batches of one per worker and reported batch by batch, so a fast fit can wait on a
-slow one in its batch. Messages go through \code{\link[=message]{message()}}, so \code{\link[=suppressMessages]{suppressMessages()}} silences them.
-Progress never changes the results.}
+\item{verbose}{Report progress: a line saying how many fits will be run, then
+one line per fit that finishes, with the fits done out of the total, the
+time elapsed and a rough estimate of the time left (the time so far per fit
+done, times the fits left). With \code{backend = "multicore"} and \code{"sequential"}
+each fit is reported as it finishes. With \code{"cluster"} and \code{"future"} the
+fits are handed out in batches of one per worker and reported batch by
+batch, so a fast fit can wait on a slow one in its batch. Messages go
+through \code{\link[=message]{message()}}, so \code{\link[=suppressMessages]{suppressMessages()}} silences them. Progress never
+changes the results.}
 }
 \value{
 An object of class \code{lineage_tune}, a list with:
 \describe{
-\item{\code{results}}{One row per configuration: \code{config} (0 for the current settings), one column per tuned
-setting, one per criterion, \code{lineages} (or \code{variants} or \code{nodes}; for \code{"ncrp"} both \code{lineages} and
-\code{nodes}), \code{pareto} (on the Pareto front), \code{score} (the mean percentile
-rank used by \code{select = "balanced"}), \code{seconds} (summed over its fits) and \code{error} (the first error any
-of its fits gave, if one failed).}
-\item{\code{by_seed}}{One row per configuration, seed and criterion: \code{config}, \code{seed}, \code{criterion} and \code{value},
-the criterion for that seed alone (for \code{"stability"}, the seed's mean agreement with the other seeds),
-so the spread between seeds shows how much of a difference between configurations is noise.
-Configurations that failed have no rows.}
-\item{\code{recommended}}{The arguments given in \code{...} with the recommended settings in place, a named list
-ready for \code{\link[=do.call]{do.call()}} with the model (see the examples).}
+\item{\code{results}}{One row per configuration: \code{config} (0 for the current
+settings), one column per tuned setting, one per criterion, \code{lineages}
+(or \code{variants} or \code{nodes}; for \code{"ncrp"} both \code{lineages} and \code{nodes}),
+\code{pareto} (on the Pareto front), \code{score} (the mean percentile rank used by
+\code{select = "balanced"}), \code{seconds} (summed over its fits) and \code{error} (the
+first error any of its fits gave, if one failed).}
+\item{\code{by_seed}}{One row per configuration, seed and criterion: \code{config},
+\code{seed}, \code{criterion} and \code{value}, the criterion for that seed alone (for
+\code{"stability"}, the seed's mean agreement with the other seeds), so the
+spread between seeds shows how much of a difference between
+configurations is noise. Configurations that failed have no rows.}
+\item{\code{recommended}}{The arguments given in \code{...} with the recommended
+settings in place, a named list ready for \code{\link[=do.call]{do.call()}} with the model (see
+the examples).}
 \item{\code{best}}{The row of \code{results} recommended.}
-\item{\code{criteria}, \code{space}, \code{model}, \code{search}, \code{seeds}, \code{select}, \code{depth}}{The settings of the search.}
+\item{\code{criteria}, \code{space}, \code{model}, \code{search}, \code{seeds}, \code{select},
+\code{depth}}{The settings of the search.}
 }
 }
 \description{
-Fits a model at many settings and scores each fit by criteria that need no ground truth, then
-recommends a configuration. It works for the lineages (\code{\link[=lineage_fit]{lineage_fit()}}) and for the variants inside them
-(\code{\link[=lineage_variants]{lineage_variants()}}), on any data the two functions take.
+Fits a model at many settings and scores each fit by criteria that need no
+ground truth, then recommends a configuration. It works for the lineages
+(\code{\link[=lineage_fit]{lineage_fit()}}) and for the variants inside them (\code{\link[=lineage_variants]{lineage_variants()}}), on
+any data the two functions take.
 }
 \section{Search}{
 
-\code{space} says which settings to move and over what values. Each entry is named after an argument of the
-model (or one of the extra settings below) and is either a vector of values to try or a \code{\link[=tune_range]{tune_range()}}.
-With \code{search = "random"} (the default), \code{n} configurations are drawn at random from the whole space at
-once, so every setting moves together: a random joint search, which covers a space of many settings far
-better than a grid of the same size. A range is drawn uniformly (on the log scale if \code{log = TRUE}) and
-rounded to two significant figures; a vector of values is drawn from evenly. With \code{search = "grid"},
-every combination is fitted, and a range contributes \code{grid_points} evenly spaced values. The model's
-current settings (its defaults, or the values given in \code{...}) are always fitted too, as configuration 0,
-so each score can be read as a change from them.
+\code{space} says which settings to move and over what values. Each entry is named
+after an argument of the model (or one of the extra settings below) and is
+either a vector of values to try or a \code{\link[=tune_range]{tune_range()}}. With \code{search = "random"} (the default), \code{n} configurations are drawn at random from the
+whole space at once, so every setting moves together: a random joint search,
+which covers a space of many settings far better than a grid of the same
+size. A range is drawn uniformly (on the log scale if \code{log = TRUE}) and
+rounded to two significant figures; a vector of values is drawn from evenly.
+With \code{search = "grid"}, every combination is fitted, and a range contributes
+\code{grid_points} evenly spaced values. The model's current settings (its
+defaults, or the values given in \code{...}) are always fitted too, as
+configuration 0, so each score can be read as a change from them.
 
-\code{space = NULL} uses \code{\link[=tune_space]{tune_space()}}: for lineages, \code{alpha} from 1 to 10, \code{carry} from 100 to 2000,
-\code{half_life} from 3.5 to 14 days and \code{beta} from 0.01 to 0.1, all on the log scale, plus \code{label_weight}
-from 0 to 2 when there are labels and \code{flux_carry} from 100 to 500 when there are \code{flux_dates}. These are
-the ranges of the sensitivity analysis of Paper 1. There, on decklists, \code{alpha}, \code{label_weight} and the
-item and part weights barely mattered; \code{carry}, \code{beta}, the half-life and the tempering mattered at the
-ends of their ranges. For variants: \code{evidence} from 0.2 to 0.6, \code{alpha} from 0.1 to 2, \code{carry} from 100
-to 2000, \code{base} from 10 to 200 and \code{min_size} of 3, 5, 8 or 10. \code{evidence}, the tempering of the
-variants pass, is the setting that decides how readily a lineage is cut into variants.
+\code{space = NULL} uses \code{\link[=tune_space]{tune_space()}}: for lineages, \code{alpha} from 1 to 10,
+\code{carry} from 100 to 2000, \code{half_life} from 3.5 to 14 days and \code{beta} from
+0.01 to 0.1, all on the log scale, plus \code{label_weight} from 0 to 2 when there
+are labels and \code{flux_carry} from 100 to 500 when there are \code{flux_dates}.
+These are the ranges of the sensitivity analysis of Paper 1. There, on
+decklists, \code{alpha}, \code{label_weight} and the item and part weights barely
+mattered; \code{carry}, \code{beta}, the half-life and the tempering mattered at the
+ends of their ranges. For variants: \code{evidence} from 0.2 to 0.6, \code{alpha} from
+0.1 to 2, \code{carry} from 100 to 2000, \code{base} from 10 to 200 and \code{min_size} of
+3, 5, 8 or 10. \code{evidence}, the tempering of the variants pass, is the setting
+that decides how readily a lineage is cut into variants.
 
-Three extra settings can be tuned for lineages. \code{item_weight} gives every item named in \code{item_weights}
-that weight (for example the weight of lands), \code{part_weight} does the same for \code{part_weights} (for example
-the weight of the sideboard), and \code{evidence} multiplies every copy by a number, the tempering of the
-fit (1 by default; Paper 1 found values below 1 cost lineages).
+Three extra settings can be tuned for lineages. \code{item_weight} gives every
+item named in \code{item_weights} that weight (for example the weight of lands),
+\code{part_weight} does the same for \code{part_weights} (for example the weight of the
+sideboard), and \code{evidence} multiplies every copy by a number, the tempering
+of the fit (1 by default; Paper 1 found values below 1 cost lineages).
 }
 
 \section{Criteria}{
 
-Real data has no truth to score against, so the default criteria need none. Each is computed for every
-seed in \code{seeds} and averaged, and on each one higher is better.
+Real data has no truth to score against, so the default criteria need none.
+Each is computed for every seed in \code{seeds} and averaged, and on each one
+higher is better.
 \itemize{
-\item \code{"heldout"}: the mean log predictive probability of a fixed share \code{holdout} of the observations, left
-out of every fit (the same ones for every configuration). By default each is scored before its own
-slice is fitted, a forecast one slice ahead (\code{heldout_type = "ahead"}). It rewards a model that
-remembers each lineage's exact item mix, so on its own it favours a strong carry, little smoothing and
-more, finer lineages. Log predictives are only comparable between fits that count copies the same
-way, so it cannot be used when \code{item_weight}, \code{part_weight} or \code{evidence} is tuned. Lineages only.
-\item \code{"stability"}: agreement between the fits at different seeds (adjusted Rand index between every pair
-of seeds, averaged). A sampler that settles in the same lineages from any seed has found structure in
-the data, not in one run. It rewards coarser fits, so it pulls the other way from \code{"heldout"}. For
-variants it is the agreement within each lineage that either fit splits, weighted by size, and \code{NA}
-for a configuration that splits nothing, since agreeing on no split says nothing.
-\item \code{"halves"}: agreement of a fit to a random half of each slice's observations with the fit to all of
-them, on the half (one half per seed). This is the half-sample check of Paper 1; it costs a second fit
-per seed.
-\item \code{"labels"}: agreement (adjusted Rand index) with \code{truth}, reference labels you trust, such as hand
-labels of a sample. Labels passed as \code{label} also steer the fit, so scoring against them is circular;
-use labels that were not given to the fit where you can.
+\item \code{"heldout"}: the mean log predictive probability of a fixed share \code{holdout}
+of the observations, left out of every fit (the same ones for every
+configuration). By default each is scored before its own slice is fitted, a
+forecast one slice ahead (\code{heldout_type = "ahead"}). It rewards a model
+that remembers each lineage's exact item mix, so on its own it favours a
+strong carry, little smoothing and more, finer lineages. Log predictives
+are only comparable between fits that count copies the same way, so it
+cannot be used when \code{item_weight}, \code{part_weight} or \code{evidence} is tuned.
+Lineages only.
+\item \code{"stability"}: agreement between the fits at different seeds (adjusted Rand
+index between every pair of seeds, averaged). A sampler that settles in the
+same lineages from any seed has found structure in the data, not in one
+run. It rewards coarser fits, so it pulls the other way from \code{"heldout"}.
+For variants it is the agreement within each lineage that either fit
+splits, weighted by size, and \code{NA} for a configuration that splits nothing,
+since agreeing on no split says nothing.
+\item \code{"halves"}: agreement of a fit to a random half of each slice's
+observations with the fit to all of them, on the half (one half per seed).
+This is the half-sample check of Paper 1; it costs a second fit per seed.
+\item \code{"labels"}: agreement (adjusted Rand index) with \code{truth}, reference labels
+you trust, such as hand labels of a sample. Labels passed as \code{label} also
+steer the fit, so scoring against them is circular; use labels that were
+not given to the fit where you can.
 \item A function: any scoring function of your own, given in a named list such as
-\code{criteria = list("stability", spread = function(fit) ...)}. It is called with each fit (a
-\code{lineage_fit} or \code{lineage_variants}) and must return one number, higher better.
+\code{criteria = list("stability", spread = function(fit) ...)}. It is called
+with each fit (a \code{lineage_fit} or \code{lineage_variants}) and must return one
+number, higher better.
 }
 
-The default is \code{c("heldout", "stability")} for lineages and \code{"stability"} for variants, with
-\code{"labels"} added when \code{truth} is given. Every result also reports \code{lineages}, the number of lineages with
-5 or more observations (for variants, \code{variants}: the variants of 5 or more in the lineages that are
+The default is \code{c("heldout", "stability")} for lineages and \code{"stability"} for
+variants, with \code{"labels"} added when \code{truth} is given. Every result also
+reports \code{lineages}, the number of lineages with 5 or more observations (for
+variants, \code{variants}: the variants of 5 or more in the lineages that are
 split), as a check on what a criterion is rewarding.
 }
 
 \section{The recommendation}{
 
-With \code{select = "balanced"} (the default), the recommended configuration is the one, among those not
-beaten on every criterion at once (the Pareto front), with the best mean percentile rank over the
-criteria; ties go to the one closest to the current settings. Because \code{"heldout"} and \code{"stability"} pull
-in opposite directions, this picks a compromise rather than the extreme either prefers. With
-\code{select = "first"} it is the best on the first criterion, ties broken by the next. \code{select} can also be a
-function of the results table that returns a row number. Read the recommendation as a starting point:
-\code{summary()} shows which settings move the scores at all, and where a setting is flat, the current value
-is as good as any.
+With \code{select = "balanced"} (the default), the recommended configuration is
+the one, among those not beaten on every criterion at once (the Pareto
+front), with the best mean percentile rank over the criteria; ties go to the
+one closest to the current settings. Because \code{"heldout"} and \code{"stability"}
+pull in opposite directions, this picks a compromise rather than the extreme
+either prefers. With \code{select = "first"} it is the best on the first
+criterion, ties broken by the next. \code{select} can also be a function of the
+results table that returns a row number. Read the recommendation as a
+starting point: \code{summary()} shows which settings move the scores at all, and
+where a setting is flat, the current value is as good as any.
 }
 
 \section{Baselines}{
 
-With \code{model = "baseline"}, the model is \code{\link[=lineage_baseline]{lineage_baseline()}}, and its \code{method} (\code{"rcrp"}, the default,
-\code{"static"} or \code{"weekly"}) is given in \code{...} and held fixed: tune one method at a time, so that each is
-tuned the same way as \code{\link[=lineage_fit]{lineage_fit()}} and on the same criteria. The default spaces (\code{\link[=tune_space]{tune_space()}} with
-\code{model = "baseline"}) are \code{alpha} and \code{beta} over the same ranges as for lineages, plus \code{half_life} for
-\code{"rcrp"}, \code{link_threshold} from 0.2 to 0.6 and \code{memory} of 1, 2, 4 or 8 slices for \code{"weekly"}, and
-\code{label_weight} when there are labels; \code{evidence}, \code{item_weight} and \code{part_weight} can be added. The
-criteria are as for lineages. A static or weekly fit has no earlier slice to forecast from, so for them
-\code{"heldout"} always scores the held-out observations within their slice (\code{heldout_type = "within"}).
+With \code{model = "baseline"}, the model is \code{\link[=lineage_baseline]{lineage_baseline()}}, and its
+\code{method} (\code{"rcrp"}, the default, \code{"static"} or \code{"weekly"}) is given in \code{...}
+and held fixed: tune one method at a time, so that each is tuned the same way
+as \code{\link[=lineage_fit]{lineage_fit()}} and on the same criteria. The default spaces
+(\code{\link[=tune_space]{tune_space()}} with \code{model = "baseline"}) are \code{alpha} and \code{beta} over the
+same ranges as for lineages, plus \code{half_life} for \code{"rcrp"}, \code{link_threshold}
+from 0.2 to 0.6 and \code{memory} of 1, 2, 4 or 8 slices for \code{"weekly"}, and
+\code{label_weight} when there are labels; \code{evidence}, \code{item_weight} and
+\code{part_weight} can be added. The criteria are as for lineages. A static or
+weekly fit has no earlier slice to forecast from, so for them \code{"heldout"}
+always scores the held-out observations within their slice (\code{heldout_type = "within"}).
 }
 
 \section{Trees of unknown depth}{
 
-With \code{model = "ncrp"}, the model is \code{\link[=lineage_ncrp]{lineage_ncrp()}}, fitted to the data as \code{\link[=lineage_fit]{lineage_fit()}} is (with
-\code{date}, and with \code{label} as names that are paths). The default space (\code{\link[=tune_space]{tune_space()}} with
-\code{model = "ncrp"}) covers the tree prior and the time settings together: \code{gamma} from 1 to 10 (how readily
-a new top-level lineage opens), \code{lambda} from 0.2 to 2 (the factor on it for each level down), \code{stop}
-from 0.2 to 0.8 and \code{stop_strength} from 0.3 to 10 (how readily an observation stops at an inner node),
-\code{carry} from 100 to 2000, \code{half_life} from 3.5 to 14 days, \code{base} from 10 to 500 (how strongly a new child
-starts from its parent's mix) and \code{beta} from 0.01 to 0.1, on the log scale except \code{stop}, plus
-\code{label_weight} from 0 to 2 when there are labels. \code{item_weight}, \code{part_weight} and \code{evidence} can be added
-as for lineages, and so can any other argument of \code{\link[=lineage_ncrp]{lineage_ncrp()}} (for example \code{stop_carry},
+With \code{model = "ncrp"}, the model is \code{\link[=lineage_ncrp]{lineage_ncrp()}}, fitted to the data as
+\code{\link[=lineage_fit]{lineage_fit()}} is (with \code{date}, and with \code{label} as names that are paths).
+The default space (\code{\link[=tune_space]{tune_space()}} with \code{model = "ncrp"}) covers the tree
+prior and the time settings together: \code{gamma} from 1 to 10 (how readily a new
+top-level lineage opens), \code{lambda} from 0.2 to 2 (the factor on it for each
+level down), \code{stop} from 0.2 to 0.8 and \code{stop_strength} from 0.3 to 10 (how
+readily an observation stops at an inner node), \code{carry} from 100 to 2000,
+\code{half_life} from 3.5 to 14 days, \code{base} from 10 to 500 (how strongly a new
+child starts from its parent's mix) and \code{beta} from 0.01 to 0.1, on the log
+scale except \code{stop}, plus \code{label_weight} from 0 to 2 when there are labels.
+\code{item_weight}, \code{part_weight} and \code{evidence} can be added as for lineages, and
+so can any other argument of \code{\link[=lineage_ncrp]{lineage_ncrp()}} (for example \code{stop_carry},
 \code{split_merge} or \code{max_depth}).
 
-The criteria and their defaults are as for lineages. \code{"heldout"} is \code{\link[=lineage_ncrp]{lineage_ncrp()}}'s own held-out
-score: each held-out observation is walked down the tree, over every path the tree prior allows, and
-scored by the log predictive probability of its items (its name is not scored, so \code{label_weight} can be
-tuned with it). It is the counterweight to \code{"stability"}, which on its own rewards a tree that does not
-split. \code{"stability"}, \code{"halves"} and \code{"labels"} compare trees as flat partitions: by default the whole
-path of each observation, so two trees agree only where they agree at every level; give \code{depth} to
-compare them cut at that depth instead (with \code{depth = 1}, the top-level lineages only, which is what
-flat reference labels such as hand labels of deck names describe). Besides \code{lineages} (the top-level
-nodes holding 5 or more observations in their subtrees), the results report \code{nodes}, the nodes at any
-depth that do.
+The criteria and their defaults are as for lineages. \code{"heldout"} is
+\code{\link[=lineage_ncrp]{lineage_ncrp()}}'s own held-out score: each held-out observation is walked
+down the tree, over every path the tree prior allows, and scored by the log
+predictive probability of its items (its name is not scored, so
+\code{label_weight} can be tuned with it). It is the counterweight to
+\code{"stability"}, which on its own rewards a tree that does not split.
+\code{"stability"}, \code{"halves"} and \code{"labels"} compare trees as flat partitions: by
+default the whole path of each observation, so two trees agree only where
+they agree at every level; give \code{depth} to compare them cut at that depth
+instead (with \code{depth = 1}, the top-level lineages only, which is what flat
+reference labels such as hand labels of deck names describe). Besides
+\code{lineages} (the top-level nodes holding 5 or more observations in their
+subtrees), the results report \code{nodes}, the nodes at any depth that do.
 }
 
 \section{Parallel fits}{
 
-Every configuration and seed is a separate fit, and fits run in parallel. With \code{backend = "auto"}, the
-fits go through \pkg{future.apply} when a parallel \code{future::plan()} is set; otherwise \code{cores} above 1
-uses forked processes on Linux and macOS and a socket cluster on Windows. Each fit has its own seed and
-the configurations are drawn before any fit, so the results do not depend on the backend or the number
-of cores. Socket-cluster workers do not see your global variables, so a scoring function there must
-carry what it needs; the future backend finds globals itself.
+Every configuration and seed is a separate fit, and fits run in parallel.
+With \code{backend = "auto"}, the fits go through \pkg{future.apply} when a
+parallel \code{future::plan()} is set; otherwise \code{cores} above 1 uses forked
+processes on Linux and macOS and a socket cluster on Windows. Each fit has
+its own seed and the configurations are drawn before any fit, so the results
+do not depend on the backend or the number of cores. Socket-cluster workers
+do not see your global variables, so a scoring function there must carry what
+it needs; the future backend finds globals itself.
 }
 
 \examples{
 sim <- simulate_lineages(weeks = 8, obs_per_week = 30, seed = 1)
-tuned <- lineage_tune(sim$data, sim$info$date, sim$info$label,
-                      item_weights = sim$item_weights, part_weights = sim$part_weights,
-                      n = 6, seeds = 1:2)
+tuned <- lineage_tune(
+  sim$data,
+  sim$info$date,
+  sim$info$label,
+  item_weights = sim$item_weights,
+  part_weights = sim$part_weights,
+  n = 6,
+  seeds = 1:2
+)
 tuned
 summary(tuned)
 
 # A grid over two settings, scored also against labels kept out of the fit:
-tuned <- lineage_tune(sim$data, sim$info$date,
-                      space = list(carry = c(100, 500, 2000), beta = tune_range(0.01, 0.1, log = TRUE)),
-                      search = "grid", truth = sim$info$lineage)
+tuned <- lineage_tune(
+  sim$data,
+  sim$info$date,
+  space = list(
+    carry = c(100, 500, 2000),
+    beta = tune_range(0.01, 0.1, log = TRUE)
+  ),
+  search = "grid",
+  truth = sim$info$lineage
+)
 tuned$recommended
 
 # Refit with the recommendation:
-fit <- do.call(lineage_fit, c(list(sim$data, sim$info$date), tuned$recommended))
+fit <- do.call(
+  lineage_fit,
+  c(list(sim$data, sim$info$date), tuned$recommended)
+)
 }
 \seealso{
-\code{\link[=tune_space]{tune_space()}} and \code{\link[=tune_range]{tune_range()}} to set up the search; \code{\link[=summary.lineage_tune]{summary.lineage_tune()}} and
-\code{\link[=plot.lineage_tune]{plot.lineage_tune()}} to read the results.
+\code{\link[=tune_space]{tune_space()}} and \code{\link[=tune_range]{tune_range()}} to set up the search;
+\code{\link[=summary.lineage_tune]{summary.lineage_tune()}} and \code{\link[=plot.lineage_tune]{plot.lineage_tune()}} to read the results.
 }

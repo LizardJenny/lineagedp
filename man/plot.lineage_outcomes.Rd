@@ -36,7 +36,8 @@
 
 \item{lineages}{Lineage ids to draw, in place of the \code{top} biggest.}
 
-\item{categories}{For a choice, the categories to draw (one panel each); by default all.}
+\item{categories}{For a choice, the categories to draw (one panel each); by
+default all.}
 
 \item{intervals}{Draw the intervals?}
 
@@ -52,10 +53,11 @@
 \code{plot()}: \code{x}, invisibly. \code{autoplot()}: a ggplot object.
 }
 \description{
-Draws a \code{\link[=lineage_outcomes]{lineage_outcomes()}} table. With \code{by = "slice"}, one line per lineage over time (the \code{top}
-biggest), with its intervals as bars and the pooled outcome of all observations as a dashed line.
-With \code{by = "lineage"}, one point per lineage with its interval, the pooled outcome as a dashed line.
-For a choice, one panel per category. \code{autoplot()} draws the same with ggplot2.
+Draws a \code{\link[=lineage_outcomes]{lineage_outcomes()}} table. With \code{by = "slice"}, one line per lineage
+over time (the \code{top} biggest), with its intervals as bars and the pooled
+outcome of all observations as a dashed line. With \code{by = "lineage"}, one
+point per lineage with its interval, the pooled outcome as a dashed line. For
+a choice, one panel per category. \code{autoplot()} draws the same with ggplot2.
 }
 \examples{
 sim <- simulate_lineages(weeks = 10, obs_per_week = 40, seed = 1)

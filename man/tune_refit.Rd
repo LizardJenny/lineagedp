@@ -14,13 +14,14 @@ tune_refit(tuned, data, date, label = NULL, seed = 1)
 \item{seed}{Seed of both fits.}
 }
 \value{
-A named list of two \code{lineage_fit}s, \code{current} and \code{recommended} (the same fit twice when the
-current settings are the recommendation).
+A named list of two \code{lineage_fit}s, \code{current} and \code{recommended} (the
+same fit twice when the current settings are the recommendation).
 }
 \description{
-Fits \code{\link[=lineage_fit]{lineage_fit()}} at the current settings (configuration 0) and at the recommended ones of a
-\code{\link[=lineage_tune]{lineage_tune()}} run, on all the data, so the two can be compared with \code{\link[=plot_compare]{plot_compare()}}. Tempering
-(\code{evidence}) and tuned item or part weights are applied as in the run.
+Fits \code{\link[=lineage_fit]{lineage_fit()}} at the current settings (configuration 0) and at the
+recommended ones of a \code{\link[=lineage_tune]{lineage_tune()}} run, on all the data, so the two can
+be compared with \code{\link[=plot_compare]{plot_compare()}}. Tempering (\code{evidence}) and tuned item or
+part weights are applied as in the run.
 }
 \examples{
 sim <- simulate_lineages(weeks = 8, obs_per_week = 30, seed = 1)

@@ -12,13 +12,14 @@ ncrp_cut(fit, depth)
 \item{depth}{The depth to cut at.}
 }
 \value{
-\code{fit} with \code{obs$lineage} set to the path prefix at \code{depth}, as an integer id, and \code{obs$cut}
-the prefix itself.
+\code{fit} with \code{obs$lineage} set to the path prefix at \code{depth}, as an
+integer id, and \code{obs$cut} the prefix itself.
 }
 \description{
-Gives each observation the node it passes through at \code{depth} (or its own node, if it stops higher up),
-as a flat partition. The result has an \code{obs} table with a \code{lineage} column, so \code{\link[=adjusted_rand]{adjusted_rand()}} and
-the other summaries of a partition work on it.
+Gives each observation the node it passes through at \code{depth} (or its own
+node, if it stops higher up), as a flat partition. The result has an \code{obs}
+table with a \code{lineage} column, so \code{\link[=adjusted_rand]{adjusted_rand()}} and the other summaries
+of a partition work on it.
 }
 \examples{
 sim <- simulate_tree(weeks = 16, per_week = 100, seed = 2)

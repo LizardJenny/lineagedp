@@ -1,19 +1,33 @@
 sim <- simulate_lineages(weeks = 6, obs_per_week = 25, seed = 3)
 
 brute_assign <- function(cost) {
-  # Lowest total over every assignment of rows to distinct columns (rows <= columns).
+  # Lowest total over every assignment of rows to distinct columns (rows <=
+  # columns).
   perms <- function(v, k) {
-    if (k == 0) return(list(integer(0)))
+    if (k == 0) {
+      return(list(integer(0)))
+    }
     out <- list()
-    for (x in v) for (p in perms(setdiff(v, x), k - 1)) out[[length(out) + 1]] <- c(x, p)
+    for (x in v) {
+      for (p in perms(setdiff(v, x), k - 1)) {
+        out[[length(out) + 1]] <- c(x, p)
+      }
+    }
     out
   }
   ps <- perms(seq_len(ncol(cost)), nrow(cost))
-  min(vapply(ps, function(p) sum(cost[cbind(seq_len(nrow(cost)), p)]), numeric(1)))
+  min(vapply(
+    ps,
+    function(p) sum(cost[cbind(seq_len(nrow(cost)), p)]),
+    numeric(1)
+  ))
 }
 
 test_that("hungarian() finds the cheapest assignment", {
-  expect_equal(hungarian(matrix(c(4, 1, 3, 2, 0, 5, 3, 2, 2), 3, byrow = TRUE)), c(2L, 1L, 3L))
+  expect_equal(
+    hungarian(matrix(c(4, 1, 3, 2, 0, 5, 3, 2, 2), 3, byrow = TRUE)),
+    c(2L, 1L, 3L)
+  )
   set.seed(1)
   for (k in 1:20) {
     n <- sample(1:4, 1)
@@ -35,7 +49,11 @@ test_that("the C++ hungarian() is the R one step for step", {
   for (k in 1:300) {
     n <- sample(0:9, 1)
     m <- sample(0:9, 1)
-    cost <- matrix(if (k %% 3) stats::runif(n * m) else round(stats::runif(n * m), 1), n, m)  # ties too
+    cost <- matrix(
+      if (k %% 3) stats::runif(n * m) else round(stats::runif(n * m), 1),
+      n,
+      m
+    ) # ties too
     expect_identical(hungarian(cost), hungarian_r(cost))
   }
 })
@@ -52,27 +70,53 @@ test_that("the weekly's C++ mixes, centres and costs are the R ones bit for bit"
     list(tok = new$tok[e], val = new$val[e])
   })
   plain <- function(v) stats::setNames(as.vector(v), names(v))
-  for (i in seq_along(ids)) expect_identical(as_named(packed[[i]]), plain(old[[i]]))
+  for (i in seq_along(ids)) {
+    expect_identical(as_named(packed[[i]]), plain(old[[i]]))
+  }
   set.seed(3)
   clusters <- lapply(1:30, function(k) sample(length(ids), sample(1:25, 1)))
   centres <- weekly_centres_cpp(clusters, new$start, new$tok, new$val)
   centres_r <- lapply(clusters, function(m) mix_centre_r(old[m]))
-  for (k in seq_along(clusters)) expect_identical(as_named(centres[[k]]), plain(centres_r[[k]]))
+  for (k in seq_along(clusters)) {
+    expect_identical(as_named(centres[[k]]), plain(centres_r[[k]]))
+  }
   costs <- weekly_costs_cpp(centres[1:10], centres[11:30])
-  costs_r <- outer(1:10, 11:30, Vectorize(function(i, j) mix_distance_r(centres_r[[i]], centres_r[[j]])))
+  costs_r <- outer(
+    1:10,
+    11:30,
+    Vectorize(function(i, j) mix_distance_r(centres_r[[i]], centres_r[[j]]))
+  )
   expect_identical(costs, costs_r)
 })
 
-# The weekly's speed-ups (per-slice rows found once, the bookkeeping in C++) must not change a single link.
-# These were recorded with lineagedp before them (main at 36037fc).
+# The weekly's speed-ups (per-slice rows found once, the bookkeeping in C++)
+# must not change a single link. These were recorded with lineagedp before them
+# (main at 36037fc).
 test_that("weekly fits are bit for bit those from before the speed-ups", {
   skip_if_not_installed("jsonlite")
-  want <- jsonlite::read_json(test_path("recorded", "weekly-lineages.json"), simplifyVector = TRUE)
+  want <- jsonlite::read_json(
+    test_path("recorded", "weekly-lineages.json"),
+    simplifyVector = TRUE
+  )
   sim21 <- simulate_lineages(weeks = 8, obs_per_week = 60, seed = 21)
-  a <- lineage_baseline(sim21$data, sim21$info$date, sim21$info$label, method = "weekly",
-                        item_weights = sim21$item_weights, part_weights = sim21$part_weights, seed = 3)
-  b <- lineage_baseline(sim21$data, sim21$info$date, method = "weekly", memory = 2, link_threshold = 0.6,
-                        min_size = 3, seed = 4)
+  a <- lineage_baseline(
+    sim21$data,
+    sim21$info$date,
+    sim21$info$label,
+    method = "weekly",
+    item_weights = sim21$item_weights,
+    part_weights = sim21$part_weights,
+    seed = 3
+  )
+  b <- lineage_baseline(
+    sim21$data,
+    sim21$info$date,
+    method = "weekly",
+    memory = 2,
+    link_threshold = 0.6,
+    min_size = 3,
+    seed = 4
+  )
   expect_identical(a$obs$lineage, as.integer(want$a))
   expect_identical(b$obs$lineage, as.integer(want$b))
   expect_equal(a$links$distance, want$a_dist)
@@ -81,18 +125,41 @@ test_that("weekly fits are bit for bit those from before the speed-ups", {
 
 test_that("rcrp is the sampler with the decayed counts carried and no fixed carry", {
   f <- lineage_baseline(sim$data, sim$info$date, method = "rcrp", seed = 2)
-  g <- fit_temporal(sim$data, sim$info$date, carry = 0, flux_carry = 0, rho = 1, seed = 2)
+  g <- fit_temporal(
+    sim$data,
+    sim$info$date,
+    carry = 0,
+    flux_carry = 0,
+    rho = 1,
+    seed = 2
+  )
   expect_s3_class(f, "lineage_baseline")
   expect_s3_class(f, "lineage_fit")
   expect_equal(f$obs$lineage, g$obs$lineage)
   expect_equal(f$params$method, "rcrp")
   expect_equal(f$params$rho, 1)
   # The main model is unchanged by the port: rho = 0 is lineage_fit().
-  expect_equal(lineage_fit(sim$data, sim$info$date, seed = 2)$obs$lineage,
-               fit_temporal(sim$data, sim$info$date, seed = 2, rho = 0)$obs$lineage)
+  expect_equal(
+    lineage_fit(sim$data, sim$info$date, seed = 2)$obs$lineage,
+    fit_temporal(sim$data, sim$info$date, seed = 2, rho = 0)$obs$lineage
+  )
   # Same seed, same lineages; names and the name-grouped start pass through.
-  expect_equal(lineage_baseline(sim$data, sim$info$date, method = "rcrp", seed = 2)$obs$lineage, f$obs$lineage)
-  named <- lineage_baseline(sim$data, sim$info$date, sim$info$label, method = "rcrp", group_start = FALSE)
+  expect_equal(
+    lineage_baseline(
+      sim$data,
+      sim$info$date,
+      method = "rcrp",
+      seed = 2
+    )$obs$lineage,
+    f$obs$lineage
+  )
+  named <- lineage_baseline(
+    sim$data,
+    sim$info$date,
+    sim$info$label,
+    method = "rcrp",
+    group_start = FALSE
+  )
   expect_false(named$params$group_start)
   expect_true(length(named$params$labels_used) > 0)
 })
@@ -109,18 +176,33 @@ test_that("static fits every observation in one slice and reports them in weekly
   expect_equal(max(f$obs$slice), 6)
   expect_equal(sum(f$slices$n), nrow(f$obs))
   expect_equal(sum(f$clusters$n), nrow(f$obs))
-  expect_true(all(c("obs", "date", "label", "slice", "lineage") %in% names(f$obs)))
+  expect_true(all(
+    c("obs", "date", "label", "slice", "lineage") %in% names(f$obs)
+  ))
   expect_equal(nrow(lineages(f)), length(unique(f$obs$lineage)))
 })
 
 test_that("weekly links each slice's own fit", {
-  # min_size = 1: no rogue observations, so every slice's own clusters are linked whole.
-  f <- lineage_baseline(sim$data, sim$info$date, method = "weekly", seed = 5, min_size = 1)
+  # min_size = 1: no rogue observations, so every slice's own clusters are
+  # linked whole.
+  f <- lineage_baseline(
+    sim$data,
+    sim$info$date,
+    method = "weekly",
+    seed = 5,
+    min_size = 1
+  )
   ids <- f$obs$obs
   for (s in unique(f$obs$slice)) {
     keep <- f$obs$slice == s
-    own <- lineage_fit(sim$data[sim$data$obs %in% ids[keep], ], f$obs$date[keep], slice_days = 1000, seed = 5)
-    # Within a slice, the linked lineages are the slice's own clusters: two are never linked to one lineage.
+    own <- lineage_fit(
+      sim$data[sim$data$obs %in% ids[keep], ],
+      f$obs$date[keep],
+      slice_days = 1000,
+      seed = 5
+    )
+    # Within a slice, the linked lineages are the slice's own clusters: two are
+    # never linked to one lineage.
     expect_equal(adjusted_rand(f$obs$lineage[keep], own$obs$lineage), 1)
   }
   expect_equal(sort(unique(f$obs$lineage)), seq_len(max(f$obs$lineage)))
@@ -129,11 +211,23 @@ test_that("weekly links each slice's own fit", {
   expect_true(all(f5$links$n >= 5))
 
   # Threshold 0: nothing is linked, so every cluster opens a lineage of its own.
-  apart <- lineage_baseline(sim$data, sim$info$date, method = "weekly", seed = 5, link_threshold = 0)
+  apart <- lineage_baseline(
+    sim$data,
+    sim$info$date,
+    method = "weekly",
+    seed = 5,
+    link_threshold = 0
+  )
   expect_true(all(is.na(apart$links$distance)))
   expect_equal(length(unique(apart$links$lineage)), nrow(apart$links))
   # Clusters below min_size are rogue: one lineage per observation.
-  big <- lineage_baseline(sim$data, sim$info$date, method = "weekly", seed = 5, min_size = 1000)
+  big <- lineage_baseline(
+    sim$data,
+    sim$info$date,
+    method = "weekly",
+    seed = 5,
+    min_size = 1000
+  )
   expect_equal(length(unique(big$obs$lineage)), nrow(big$obs))
   expect_equal(nrow(big$links), 0)
 })
@@ -149,33 +243,84 @@ test_that("held-out observations are scored by every method", {
 })
 
 test_that("bad arguments are refused", {
-  expect_error(lineage_baseline(sim$data, sim$info$date, method = "weekly", link_threshold = 2), "link_threshold")
-  expect_error(lineage_baseline(sim$data, sim$info$date, method = "weekly", memory = 0), "memory")
+  expect_error(
+    lineage_baseline(
+      sim$data,
+      sim$info$date,
+      method = "weekly",
+      link_threshold = 2
+    ),
+    "link_threshold"
+  )
+  expect_error(
+    lineage_baseline(sim$data, sim$info$date, method = "weekly", memory = 0),
+    "memory"
+  )
   expect_error(lineage_baseline(sim$data, sim$info$date, method = "nope"))
 })
 
 test_that("lineage_tune() tunes each baseline", {
   for (m in c("rcrp", "static", "weekly")) {
-    tu <- lineage_tune(sim$data, sim$info$date, model = "baseline", method = m, n = 2, seeds = 1:2,
-                       truth = sim$info$lineage)
+    tu <- lineage_tune(
+      sim$data,
+      sim$info$date,
+      model = "baseline",
+      method = m,
+      n = 2,
+      seeds = 1:2,
+      truth = sim$info$lineage
+    )
     expect_s3_class(tu, "lineage_tune")
     expect_equal(tu$method, m)
     expect_true(all(is.na(tu$results$error)))
     expect_equal(names(tu$criteria), c("heldout", "stability", "labels"))
     expect_equal(tu$recommended$method, m)
-    expect_true(all(names(tune_space("baseline", labels = FALSE, method = m)) %in% names(tu$space)))
-    refit <- do.call(lineage_baseline, c(list(sim$data, sim$info$date), tu$recommended))
+    expect_true(all(
+      names(tune_space("baseline", labels = FALSE, method = m)) %in%
+        names(tu$space)
+    ))
+    refit <- do.call(
+      lineage_baseline,
+      c(list(sim$data, sim$info$date), tu$recommended)
+    )
     expect_s3_class(refit, "lineage_baseline")
     expect_output(print(tu), "lineage_baseline")
   }
-  expect_true("link_threshold" %in% names(tune_space("baseline", method = "weekly")))
+  expect_true(
+    "link_threshold" %in% names(tune_space("baseline", method = "weekly"))
+  )
   expect_true("half_life" %in% names(tune_space("baseline", method = "rcrp")))
-  expect_false("half_life" %in% names(tune_space("baseline", method = "static")))
-  expect_error(lineage_tune(sim$data, sim$info$date, model = "baseline", space = list(method = c("rcrp", "static"))),
-               "one baseline")
-  expect_error(lineage_tune(sim$data, sim$info$date, model = "baseline", method = "pooled"), "method")
-  # Tempering can be tuned for a baseline as for lineage_fit(), without the held-out score.
-  tu <- suppressWarnings(lineage_tune(sim$data, sim$info$date, model = "baseline", method = "static", n = 2,
-                                      space = list(evidence = c(0.5, 1)), criteria = "stability"))
+  expect_false(
+    "half_life" %in% names(tune_space("baseline", method = "static"))
+  )
+  expect_error(
+    lineage_tune(
+      sim$data,
+      sim$info$date,
+      model = "baseline",
+      space = list(method = c("rcrp", "static"))
+    ),
+    "one baseline"
+  )
+  expect_error(
+    lineage_tune(
+      sim$data,
+      sim$info$date,
+      model = "baseline",
+      method = "pooled"
+    ),
+    "method"
+  )
+  # Tempering can be tuned for a baseline as for lineage_fit(), without the
+  # held-out score.
+  tu <- suppressWarnings(lineage_tune(
+    sim$data,
+    sim$info$date,
+    model = "baseline",
+    method = "static",
+    n = 2,
+    space = list(evidence = c(0.5, 1)),
+    criteria = "stability"
+  ))
   expect_true(all(is.na(tu$results$error)))
 })

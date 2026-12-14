@@ -17,26 +17,32 @@ tune_space(
 \arguments{
 \item{lower, upper}{The ends of the range.}
 
-\item{log}{Draw on the log scale (for settings that act multiplicatively, such as a carry strength).}
+\item{log}{Draw on the log scale (for settings that act multiplicatively,
+such as a carry strength).}
 
 \item{integer}{Round draws to whole numbers.}
 
-\item{model}{\code{"fit"} for \code{\link[=lineage_fit]{lineage_fit()}}, \code{"variants"} for \code{\link[=lineage_variants]{lineage_variants()}}, \code{"tree"} for
-\code{\link[=lineage_tree]{lineage_tree()}}, \code{"baseline"} for \code{\link[=lineage_baseline]{lineage_baseline()}} or \code{"ncrp"} for \code{\link[=lineage_ncrp]{lineage_ncrp()}}.}
+\item{model}{\code{"fit"} for \code{\link[=lineage_fit]{lineage_fit()}}, \code{"variants"} for
+\code{\link[=lineage_variants]{lineage_variants()}}, \code{"tree"} for \code{\link[=lineage_tree]{lineage_tree()}}, \code{"baseline"} for
+\code{\link[=lineage_baseline]{lineage_baseline()}} or \code{"ncrp"} for \code{\link[=lineage_ncrp]{lineage_ncrp()}}.}
 
-\item{labels}{Include \code{label_weight} (lineages and \code{"ncrp"} only; set it when the fit has labels).}
+\item{labels}{Include \code{label_weight} (lineages and \code{"ncrp"} only; set it when
+the fit has labels).}
 
-\item{flux}{Include \code{flux_carry} (lineages only; set it when the fit has \code{flux_dates}).}
+\item{flux}{Include \code{flux_carry} (lineages only; set it when the fit has
+\code{flux_dates}).}
 
-\item{method}{For \code{model = "baseline"}: the baseline's method (see \code{\link[=lineage_tune]{lineage_tune()}}).}
+\item{method}{For \code{model = "baseline"}: the baseline's method (see
+\code{\link[=lineage_tune]{lineage_tune()}}).}
 }
 \value{
-\code{tune_range()}: an object of class \code{tune_range}. \code{tune_space()}: a named list of them.
+\code{tune_range()}: an object of class \code{tune_range}. \code{tune_space()}: a
+named list of them.
 }
 \description{
-\code{tune_range()} marks a setting to be drawn from a continuous range. \code{tune_space()} gives the default
-space of \code{\link[=lineage_tune]{lineage_tune()}}, taken from the sensitivity analysis of Paper 1; edit it to add or drop
-settings.
+\code{tune_range()} marks a setting to be drawn from a continuous range.
+\code{tune_space()} gives the default space of \code{\link[=lineage_tune]{lineage_tune()}}, taken from the
+sensitivity analysis of Paper 1; edit it to add or drop settings.
 }
 \examples{
 tune_space()

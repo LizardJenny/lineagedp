@@ -12,12 +12,13 @@ lineage_seeds(..., seeds = 1:10)
 \item{seeds}{The seeds.}
 }
 \value{
-A list with \code{fits} (one \code{lineage_fit} per seed) and \code{agreement} (the matrix of adjusted Rand
-indices between the seeds' lineages).
+A list with \code{fits} (one \code{lineage_fit} per seed) and \code{agreement} (the
+matrix of adjusted Rand indices between the seeds' lineages).
 }
 \description{
-A fit is one run of a Gibbs sampler, so it depends on the seed. High agreement between seeds means
-the lineages are a feature of the data rather than of one run.
+A fit is one run of a Gibbs sampler, so it depends on the seed. High
+agreement between seeds means the lineages are a feature of the data rather
+than of one run.
 }
 \examples{
 sim <- simulate_lineages(weeks = 6, obs_per_week = 20)

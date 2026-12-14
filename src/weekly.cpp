@@ -1,10 +1,13 @@
-// The weekly baseline's bookkeeping (R/baseline.R): each observation's item mix, a cluster's mix, the
-// Hellinger costs between clusters and lineages, and the Hungarian algorithm. These are exact ports of the
-// R code they replace: every sum adds the same numbers in the same order in long double, as R's sum() does,
-// and every other step is the same double arithmetic, so the links come out bit for bit as before.
+// The weekly baseline's bookkeeping (R/baseline.R): each observation's item
+// mix, a cluster's mix, the Hellinger costs between clusters and lineages, and
+// the Hungarian algorithm. These are exact ports of the R code they replace:
+// every sum adds the same numbers in the same order in long double, as R's
+// sum() does, and every other step is the same double arithmetic, so the links
+// come out bit for bit as before.
 //
-// A mix is a pair of vectors: `tok`, the ranks of its (part, item) tokens, increasing (the ranks are the
-// order R's sort() puts the tokens in, which is the order tapply() gave them), and `val`, the shares.
+// A mix is a pair of vectors: `tok`, the ranks of its (part, item) tokens,
+// increasing (the ranks are the order R's sort() puts the tokens in, which is
+// the order tapply() gave them), and `val`, the shares.
 
 #include <Rcpp.h>
 
@@ -15,11 +18,14 @@
 
 using namespace Rcpp;
 
-// Mixes of all observations, from rows sorted by observation then token rank (ties in the data's order):
-// rows of one (observation, token) are summed in order, sums of 0 or less dropped, and the rest divided by
-// their total. Returns the mixes packed: observation i's are entries start[i] to start[i + 1] - 1 (0-based).
+// Mixes of all observations, from rows sorted by observation then token rank
+// (ties in the data's order): rows of one (observation, token) are summed in
+// order, sums of 0 or less dropped, and the rest divided by their total.
+// Returns the mixes packed: observation i's are entries start[i] to start[i +
+// 1] - 1 (0-based).
 // [[Rcpp::export]]
-List weekly_obs_mixes_cpp(IntegerVector obs, IntegerVector tok, NumericVector x, int n_obs) {
+List weekly_obs_mixes_cpp(IntegerVector obs, IntegerVector tok, NumericVector x,
+                          int n_obs) {
   const R_xlen_t n = obs.size();
   std::vector<int> start(n_obs + 1, 0);
   std::vector<int> out_tok;
@@ -43,18 +49,24 @@ List weekly_obs_mixes_cpp(IntegerVector obs, IntegerVector tok, NumericVector x,
     long double total = 0.0L;
     for (std::size_t k = first; k < out_val.size(); ++k) total += out_val[k];
     const double td = static_cast<double>(total);
-    for (std::size_t k = first; k < out_val.size(); ++k) out_val[k] = out_val[k] / td;
-    start[o] = static_cast<int>(out_val.size());  // o is 1-based: start[o] ends observation o
+    for (std::size_t k = first; k < out_val.size(); ++k)
+      out_val[k] = out_val[k] / td;
+    // o is 1-based: start[o] ends observation o
+    start[o] = static_cast<int>(out_val.size());
   }
-  // Observations with no rows (or none kept) end where the one before them ended.
+  // Observations with no rows (or none kept) end where the one before them
+  // ended.
   for (int k = 1; k <= n_obs; ++k) start[k] = std::max(start[k], start[k - 1]);
-  return List::create(_["start"] = wrap(start), _["tok"] = wrap(out_tok), _["val"] = wrap(out_val));
+  return List::create(_["start"] = wrap(start), _["tok"] = wrap(out_tok),
+                      _["val"] = wrap(out_val));
 }
 
-// The mix of each cluster: its observations' mixes (in the order given) added up per token, in that order,
-// then divided by their total. `members`: a list of 1-based observation numbers per cluster.
+// The mix of each cluster: its observations' mixes (in the order given) added
+// up per token, in that order, then divided by their total. `members`: a list
+// of 1-based observation numbers per cluster.
 // [[Rcpp::export]]
-List weekly_centres_cpp(List members, IntegerVector start, IntegerVector tok, NumericVector val) {
+List weekly_centres_cpp(List members, IntegerVector start, IntegerVector tok,
+                        NumericVector val) {
   const int n_clusters = members.size();
   List out(n_clusters);
   std::vector<int> t_all;
@@ -73,7 +85,8 @@ List weekly_centres_cpp(List members, IntegerVector start, IntegerVector tok, Nu
     }
     idx.resize(t_all.size());
     std::iota(idx.begin(), idx.end(), 0);
-    std::stable_sort(idx.begin(), idx.end(), [&](int a, int b) { return t_all[a] < t_all[b]; });
+    std::stable_sort(idx.begin(), idx.end(),
+                     [&](int a, int b) { return t_all[a] < t_all[b]; });
     std::vector<int> ct;
     std::vector<double> cv;
     std::size_t i = 0;
@@ -93,7 +106,8 @@ List weekly_centres_cpp(List members, IntegerVector start, IntegerVector tok, Nu
   return out;
 }
 
-// Hellinger distances between each mix in `rows` and each in `cols` (1 if either is empty).
+// Hellinger distances between each mix in `rows` and each in `cols` (1 if
+// either is empty).
 // [[Rcpp::export]]
 NumericMatrix weekly_costs_cpp(List rows, List cols) {
   const int nr = rows.size(), nc = cols.size();
@@ -137,17 +151,20 @@ NumericMatrix weekly_costs_cpp(List rows, List cols) {
   return cost;
 }
 
-// Hungarian algorithm (Kuhn-Munkres) on a rectangular cost matrix: for each row, the column it is assigned
-// (0 if none). Step for step the R version (hungarian_r() in R/baseline.R).
+// Hungarian algorithm (Kuhn-Munkres) on a rectangular cost matrix: for each
+// row, the column it is assigned (0 if none). Step for step the R version
+// (hungarian_r() in R/baseline.R).
 // [[Rcpp::export]]
 IntegerVector weekly_hungarian_cpp(NumericMatrix cost) {
   const int n = cost.nrow(), m = cost.ncol();
   IntegerVector out(n);
   if (n == 0 || m == 0) return out;
   const int N = std::max(n, m);
-  std::vector<double> a(static_cast<std::size_t>(N) * N, 1e9 / 2);  // a[(i - 1) + (j - 1) * N], 1-based i, j
+  // a[(i - 1) + (j - 1) * N], 1-based i, j
+  std::vector<double> a(static_cast<std::size_t>(N) * N, 1e9 / 2);
   for (int j = 0; j < m; ++j)
-    for (int i = 0; i < n; ++i) a[i + static_cast<std::size_t>(j) * N] = cost(i, j);
+    for (int i = 0; i < n; ++i)
+      a[i + static_cast<std::size_t>(j) * N] = cost(i, j);
   std::vector<double> u(N + 1, 0.0), v(N + 1, 0.0), minv(N + 1);
   std::vector<int> p(N + 1, 0), way(N + 1, 0);
   std::vector<char> used(N + 1);
@@ -164,7 +181,8 @@ IntegerVector weekly_hungarian_cpp(NumericMatrix cost) {
       int j1 = 0;
       for (int j = 1; j <= N; ++j) {
         if (!used[j]) {
-          const double cur = a[(i0 - 1) + static_cast<std::size_t>(j - 1) * N] - u[i0] - v[j];
+          const double cur =
+              a[(i0 - 1) + static_cast<std::size_t>(j - 1) * N] - u[i0] - v[j];
           if (cur < minv[j]) {
             minv[j] = cur;
             way[j] = j0;

@@ -9,44 +9,55 @@
 \arguments{
 \item{object}{A fit from \code{\link[=lineage_fit]{lineage_fit()}} or \code{\link[=lineage_update]{lineage_update()}}.}
 
-\item{newdata}{New observations, in the same long form as for \code{\link[=lineage_fit]{lineage_fit()}}.}
+\item{newdata}{New observations, in the same long form as for
+\code{\link[=lineage_fit]{lineage_fit()}}.}
 
-\item{date}{Their dates, on or after the first day after the fit's last slice.}
+\item{date}{Their dates, on or after the first day after the fit's last
+slice.}
 
 \item{label}{Optional labels, as for \code{\link[=lineage_fit]{lineage_fit()}} (one per observation).}
 
-\item{type}{\code{"lineage"} for one row per observation, or \code{"prob"} for a matrix of probabilities with one
-row per observation and one column per open lineage, then \code{new}.}
+\item{type}{\code{"lineage"} for one row per observation, or \code{"prob"} for a matrix
+of probabilities with one row per observation and one column per open
+lineage, then \code{new}.}
 
 \item{...}{Not used.}
 }
 \value{
-With \code{type = "lineage"}, a data frame with \code{obs}, \code{date}, \code{slice}, \code{lineage} (the most probable
-lineage, \code{NA} if a new lineage is more probable than any), \code{prob} (its probability), \code{new} (the
-probability of a new lineage) and \code{log_pred} (the observation's log predictive probability, its items
-only, as \code{ahead} in \code{\link[=lineage_fit]{lineage_fit()}}).
+With \code{type = "lineage"}, a data frame with \code{obs}, \code{date}, \code{slice},
+\code{lineage} (the most probable lineage, \code{NA} if a new lineage is more
+probable than any), \code{prob} (its probability), \code{new} (the probability of a
+new lineage) and \code{log_pred} (the observation's log predictive probability,
+its items only, as \code{ahead} in \code{\link[=lineage_fit]{lineage_fit()}}).
 }
 \description{
-Scores new observations against the lineages a fit ended with, without fitting them or changing the
-fit: for each one, the probability of each lineage still open and of a new lineage, given the state
-the fit's sampler ended in. This is the "ahead" score of held-out observations in \code{\link[=lineage_fit]{lineage_fit()}}, for
-observations that come after the fit. To fit new observations and carry the lineages on, use
-\code{\link[=lineage_update]{lineage_update()}}.
+Scores new observations against the lineages a fit ended with, without
+fitting them or changing the fit: for each one, the probability of each
+lineage still open and of a new lineage, given the state the fit's sampler
+ended in. This is the "ahead" score of held-out observations in
+\code{\link[=lineage_fit]{lineage_fit()}}, for observations that come after the fit. To fit new
+observations and carry the lineages on, use \code{\link[=lineage_update]{lineage_update()}}.
 }
 \details{
-An observation dated \code{g} slices after the fit's last one sees each lineage's carried size decayed by
-\code{g} more slices (lineages that fall below \code{min_mass} are closed), and the carried item mixes rescaled to
-\code{carry} (\code{flux_carry} in a flux window of the fit's \code{flux_dates}). Each observation is scored on its own:
-new observations do not see each other, though with forward smoothing an item one of them brings counts
-as seen from its slice on. With \code{carry_items = "asked"}, the items asked in a slice are those of the new
-observations in it. Labels, if given, are scored with the flat label prior over the fit's labels (the
-label accuracy prior, if the fit has one, is not used); labels the fit does not use are ignored.
+An observation dated \code{g} slices after the fit's last one sees each lineage's
+carried size decayed by \code{g} more slices (lineages that fall below \code{min_mass}
+are closed), and the carried item mixes rescaled to \code{carry} (\code{flux_carry} in
+a flux window of the fit's \code{flux_dates}). Each observation is scored on its
+own: new observations do not see each other, though with forward smoothing an
+item one of them brings counts as seen from its slice on. With \code{carry_items = "asked"}, the items asked in a slice are those of the new observations in it.
+Labels, if given, are scored with the flat label prior over the fit's labels
+(the label accuracy prior, if the fit has one, is not used); labels the fit
+does not use are ignored.
 }
 \examples{
 sim <- simulate_lineages(weeks = 10, obs_per_week = 30, seed = 1)
 dates <- setNames(sim$info$date, sim$info$obs)
 early <- dates < as.Date(dates[1]) + 56
-fit <- lineage_fit(sim$data[sim$data$obs \%in\% names(dates)[early], ], dates, origin = dates[1])
+fit <- lineage_fit(
+  sim$data[sim$data$obs \%in\% names(dates)[early], ],
+  dates,
+  origin = dates[1]
+)
 new <- sim$data[sim$data$obs \%in\% names(dates)[!early], ]
 head(predict(fit, new, dates))
 }

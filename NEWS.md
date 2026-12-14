@@ -1,5 +1,15 @@
 # lineagedp (development version)
 
+* Code readability pass with no change in results. R follows the tidyverse style (formatted with air,
+  80 columns; `air.toml`), C++ the Google style (clang-format; `.clang-format`), and comments are
+  rewrapped to 80 columns. The longest functions are split into short helpers: `fit_temporal()` (argument
+  checks, per-observation inputs, labels, split-guard signatures, card pool, merges), `lineage_tune()`
+  (checks, held-out draws, halves, job arguments, scoring) and `lineage_tree()` (checks and the stop rule).
+  Small argument-check predicates are in `R/checks.R`. Checked with `identical()` on whole result objects
+  against the previous version (tuning fits on the shared simulated replicates, weekly baseline, variants,
+  trees, every exported function and plot, and the error messages of bad arguments), and the help pages
+  have the same text.
+
 * Faster with the same results, bit for bit: `lineage_fit()` about 22% less time on the tuning pass's
   configurations (24 fits of the shared simulated replicates, names and cards only, every flux setting, 4 at
   once: 220 s to 171 s), `lineage_tree()` 20-35% less, `lineage_variants()` 3-6% less, and `item_mix()`

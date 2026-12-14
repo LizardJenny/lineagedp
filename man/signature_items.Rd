@@ -33,53 +33,69 @@ variant_shares(fit, variants, lineage)
 
 \item{data}{The data the fit was made from, as for \code{\link[=lineage_fit]{lineage_fit()}}.}
 
-\item{variants}{Optional \code{lineage_variants} (from \code{\link[=lineage_variants]{lineage_variants()}}) for signature items of variants.}
+\item{variants}{Optional \code{lineage_variants} (from \code{\link[=lineage_variants]{lineage_variants()}}) for
+signature items of variants.}
 
-\item{top}{Items per group (\code{signature_items()}), or items in the returned mix (\code{item_drift()}, the
-items with the largest share at any slice).}
+\item{top}{Items per group (\code{signature_items()}), or items in the returned
+mix (\code{item_drift()}, the items with the largest share at any slice).}
 
-\item{lineages}{Optional lineage ids to keep. By default, every lineage with \code{min_n} or more observations.}
+\item{lineages}{Optional lineage ids to keep. By default, every lineage with
+\code{min_n} or more observations.}
 
 \item{min_n}{Smallest group (observations) to describe.}
 
-\item{item_weights, part_weights}{As for \code{\link[=lineage_fit]{lineage_fit()}}. By default, the fit's own.}
+\item{item_weights, part_weights}{As for \code{\link[=lineage_fit]{lineage_fit()}}. By default, the
+fit's own.}
 
 \item{lineage}{One lineage id.}
 }
 \value{
-\code{signature_items()}: a data frame with one row per group and item, best first within each group:
-\code{lineage}, \code{variant} (with \code{variants}), \code{item} (\code{"part: item"} when the items kept are in more than one part),
-\code{share} (of the group's observations holding it), \code{others} (of the other observations holding it) and
-\code{score} (\code{share - others}). Only items with a positive score are kept.
+\code{signature_items()}: a data frame with one row per group and item,
+best first within each group: \code{lineage}, \code{variant} (with \code{variants}),
+\code{item} (\code{"part: item"} when the items kept are in more than one part),
+\code{share} (of the group's observations holding it), \code{others} (of the other
+observations holding it) and \code{score} (\code{share - others}). Only items with a
+positive score are kept.
 
-\code{item_drift()}: a list with \code{mix} (a matrix with one row per slice the lineage has observations in and
-one column per item, the \code{top} items; rows are slices' first days), \code{from_first} and \code{from_last} (the
-Hellinger distances, over all items, per slice; \code{NA} for the first slice), and \code{n} (observations per
-slice).
+\code{item_drift()}: a list with \code{mix} (a matrix with one row per slice the
+lineage has observations in and one column per item, the \code{top} items; rows
+are slices' first days), \code{from_first} and \code{from_last} (the Hellinger
+distances, over all items, per slice; \code{NA} for the first slice), and \code{n}
+(observations per slice).
 
-\code{variant_shares()}: a matrix with one row per slice (row names are the slices' first days) and one column
-per variant of the lineage: the variant's share of the lineage's observations that slice (zero where
-the lineage has none). Attribute \code{n} holds the lineage's observations per slice.
+\code{variant_shares()}: a matrix with one row per slice (row names are the
+slices' first days) and one column per variant of the lineage: the
+variant's share of the lineage's observations that slice (zero where the
+lineage has none). Attribute \code{n} holds the lineage's observations per
+slice.
 }
 \description{
 Tables behind the item plots of a fit.
 }
 \details{
-\code{signature_items()} finds the items that set a group apart: held by many of its observations and few
-of the others'. Groups are lineages, or with \code{variants} the variants (builds) of each lineage, which
-are then set against the other variants of the same lineage. An item is \emph{held} by an observation if it
-has a positive count there; as in the split guard of \code{\link[=lineage_fit]{lineage_fit()}}, items and parts given a weight
-below 1 are left out, since they are in most observations whatever their lineage.
+\code{signature_items()} finds the items that set a group apart: held by many of
+its observations and few of the others'. Groups are lineages, or with
+\code{variants} the variants (builds) of each lineage, which are then set against
+the other variants of the same lineage. An item is \emph{held} by an observation
+if it has a positive count there; as in the split guard of \code{\link[=lineage_fit]{lineage_fit()}},
+items and parts given a weight below 1 are left out, since they are in most
+observations whatever their lineage.
 
-\code{item_drift()} follows one lineage's item mix (as \code{\link[=item_mix]{item_mix()}}) slice by slice, and its Hellinger
-distance from its first slice and from the slice before.
+\code{item_drift()} follows one lineage's item mix (as \code{\link[=item_mix]{item_mix()}}) slice by
+slice, and its Hellinger distance from its first slice and from the slice
+before.
 
 \code{variant_shares()} is the share of each variant in each slice of one lineage.
 }
 \examples{
 sim <- simulate_lineages(weeks = 10, obs_per_week = 40, seed = 3)
-fit <- lineage_fit(sim$data, sim$info$date, sim$info$label,
-                   item_weights = sim$item_weights, part_weights = sim$part_weights)
+fit <- lineage_fit(
+  sim$data,
+  sim$info$date,
+  sim$info$label,
+  item_weights = sim$item_weights,
+  part_weights = sim$part_weights
+)
 head(signature_items(fit, sim$data, top = 3))
 drift <- item_drift(fit, sim$data, lineage = lineages(fit)$lineage[1])
 round(drift$from_first, 2)

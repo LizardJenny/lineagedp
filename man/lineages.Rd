@@ -12,11 +12,12 @@ lineages(fit, min_n = 1)
 \item{min_n}{Lineages with fewer observations are left out.}
 }
 \value{
-A data frame with one row per lineage, biggest first: \code{lineage}, \code{n} (its observations),
-\code{first} and \code{last} (dates of its first and last observation), \code{slices} (how many slices it has
-observations in) and \code{label} (its most common label, if labels were given). A fit with
-\code{obs_weights} also gets \code{weight}, the summed weights of its observations. Rows are still ordered,
-and \code{min_n} still applied, by \code{n}.
+A data frame with one row per lineage, biggest first: \code{lineage}, \code{n}
+(its observations), \code{first} and \code{last} (dates of its first and last
+observation), \code{slices} (how many slices it has observations in) and \code{label}
+(its most common label, if labels were given). A fit with \code{obs_weights}
+also gets \code{weight}, the summed weights of its observations. Rows are still
+ordered, and \code{min_n} still applied, by \code{n}.
 }
 \description{
 Summarise the lineages of a fit

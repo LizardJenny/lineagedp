@@ -2,7 +2,8 @@
 % Please edit documentation in R/bhc.R
 \name{lineage_bhc}
 \alias{lineage_bhc}
-\title{Bayesian hierarchical clustering, inside each lineage or over all observations}
+\title{Bayesian hierarchical clustering, inside each lineage or over all
+observations}
 \usage{
 lineage_bhc(
   data,
@@ -25,12 +26,15 @@ lineage_bhc(
 )
 }
 \arguments{
-\item{data}{Data frame with columns \code{obs}, \code{item}, \code{count} and optionally \code{part}.}
+\item{data}{Data frame with columns \code{obs}, \code{item}, \code{count} and optionally
+\code{part}.}
 
-\item{date}{Dates, named by observation (or in the order of \code{unique(data$obs)}). Needed with \code{carry > 0}.}
+\item{date}{Dates, named by observation (or in the order of
+\code{unique(data$obs)}). Needed with \code{carry > 0}.}
 
-\item{fit}{Optional \code{\link[=lineage_fit]{lineage_fit()}} or data frame with \code{obs} and \code{lineage}: cluster inside each lineage,
-whose path then starts with the lineage. \code{NULL} clusters all observations together.}
+\item{fit}{Optional \code{\link[=lineage_fit]{lineage_fit()}} or data frame with \code{obs} and \code{lineage}:
+cluster inside each lineage, whose path then starts with the lineage.
+\code{NULL} clusters all observations together.}
 
 \item{item_weights, part_weights}{Named weight vectors, as in \code{\link[=lineage_fit]{lineage_fit()}}.}
 
@@ -40,89 +44,118 @@ whose path then starts with the lineage. \code{NULL} clusters all observations t
 
 \item{beta}{Smoothing of the pooled level mix m_f.}
 
-\item{levels}{Number of levels (copy counts 0 to \code{levels - 1}, higher counts capped), 2 to 8.}
+\item{levels}{Number of levels (copy counts 0 to \code{levels - 1}, higher counts
+capped), 2 to 8.}
 
-\item{carry, half_life, slice_days}{The temporal likelihood (see the section on time).}
+\item{carry, half_life, slice_days}{The temporal likelihood (see the section on
+time).}
 
 \item{rho}{Depth rule (see the section on depth).}
 
 \item{min_size}{Clusters smaller than this stay with their parent node.}
 
-\item{exact_max}{Largest group clustered exactly; a whole number of at least 2 x \code{min_size}.}
+\item{exact_max}{Largest group clustered exactly; a whole number of at least
+2 x \code{min_size}.}
 
-\item{holdout}{Optional logical vector by observation: left out of the tree, then placed and scored.}
+\item{holdout}{Optional logical vector by observation: left out of the tree,
+then placed and scored.}
 
 \item{seed}{Seed for randomized BHC.}
 }
 \value{
-An object of class \code{lineage_bhc}: \code{obs} (\code{obs}, \code{lineage}, \code{node}, \code{depth}, \code{path}, \code{cluster},
-\code{held_out}), \code{nodes} (\code{node}, \code{parent}, \code{group}, \code{depth}, \code{path}, \code{n}, \code{children}, \code{logr}, \code{strength}),
-\code{heldout} (\code{obs}, \code{node}, \code{score}, the log predictive under the cluster it is placed in, per
-observation), and \code{params}.
+An object of class \code{lineage_bhc}: \code{obs} (\code{obs}, \code{lineage}, \code{node},
+\code{depth}, \code{path}, \code{cluster}, \code{held_out}), \code{nodes} (\code{node}, \code{parent},
+\code{group}, \code{depth}, \code{path}, \code{n}, \code{children}, \code{logr}, \code{strength}), \code{heldout}
+(\code{obs}, \code{node}, \code{score}, the log predictive under the cluster it is placed
+in, per observation), and \code{params}.
 }
 \description{
-\code{lineage_bhc()} builds a tree bottom-up by Bayesian hierarchical clustering (BHC; Heller and
-Ghahramani 2005). Every merge k gets a posterior probability \code{r_k} that its observations form one
-cluster rather than the split the tree below it proposes. A tree is cut where \code{r_k} falls below 0.5, so
-each branch stops at its own depth with no labels involved.
+\code{lineage_bhc()} builds a tree bottom-up by Bayesian hierarchical clustering
+(BHC; Heller and Ghahramani 2005). Every merge k gets a posterior probability
+\code{r_k} that its observations form one cluster rather than the split the tree
+below it proposes. A tree is cut where \code{r_k} falls below 0.5, so each branch
+stops at its own depth with no labels involved.
 }
 \section{The likelihood}{
 
-An item is a feature, and an observation's \emph{level} for it is its copy count, capped at \code{levels - 1}
-(level 0: the observation lacks it). Features are independent. Within a cluster the levels of feature f
-are categorical with probabilities drawn from Dirichlet(\code{base} x m_f), where m_f is the feature's
-pooled level mix in the group being clustered (smoothed by \code{beta}). The prior is centred on the pooled
-mix, as \code{\link[=lineage_variants]{lineage_variants()}} centres a variant on its lineage, so only features that set a cluster apart
-count as evidence. Each feature's log marginal is multiplied by its weight (item weight x part weight).
+An item is a feature, and an observation's \emph{level} for it is its copy count,
+capped at \code{levels - 1} (level 0: the observation lacks it). Features are
+independent. Within a cluster the levels of feature f are categorical with
+probabilities drawn from Dirichlet(\code{base} x m_f), where m_f is the feature's
+pooled level mix in the group being clustered (smoothed by \code{beta}). The prior
+is centred on the pooled mix, as \code{\link[=lineage_variants]{lineage_variants()}} centres a variant on
+its lineage, so only features that set a cluster apart count as evidence.
+Each feature's log marginal is multiplied by its weight (item weight x part
+weight).
 }
 
 \section{Time}{
 
-With \code{carry > 0} the cluster's observations are taken slice by slice (\code{slice_days}), and slice t's levels
-have prior \code{base} x m_f + \code{carry} x h_f, where h_f is the cluster's own level mix of earlier slices,
-halved every \code{half_life} days and rescaled to total 1, as \code{\link[=lineage_fit]{lineage_fit()}} carries a lineage's mix. A
-cluster that drifts slowly then stays one cluster, while one that changes in a step splits. The
-likelihood is still a function of the set alone, so BHC is unchanged. With \code{carry = 0} dates are ignored.
+With \code{carry > 0} the cluster's observations are taken slice by slice
+(\code{slice_days}), and slice t's levels have prior \code{base} x m_f + \code{carry} x h_f,
+where h_f is the cluster's own level mix of earlier slices, halved every
+\code{half_life} days and rescaled to total 1, as \code{\link[=lineage_fit]{lineage_fit()}} carries a
+lineage's mix. A cluster that drifts slowly then stays one cluster, while one
+that changes in a step splits. The likelihood is still a function of the set
+alone, so BHC is unchanged. With \code{carry = 0} dates are ignored.
 }
 
 \section{Depth}{
 
-BHC trees are binary, so a group of several sibling branches comes out as a chain of binary splits. A
-split node's \emph{strength} is its log Bayes factor for the split, \verb{log p(D_i|T_i) + log p(D_j|T_j) - log f(D_k)}, per observation of its smaller side. A split child is folded into its parent's level when
-its strength is at least \code{rho} times the strength of the split that opened that level; a much weaker split
-starts a deeper level. With \code{rho = Inf} every split is its own level; with \code{rho = 0} the tree is flat.
+BHC trees are binary, so a group of several sibling branches comes out as a
+chain of binary splits. A split node's \emph{strength} is its log Bayes factor for
+the split, \verb{log p(D_i|T_i) + log p(D_j|T_j) - log f(D_k)}, per observation of
+its smaller side. A split child is folded into its parent's level when its
+strength is at least \code{rho} times the strength of the split that opened that
+level; a much weaker split starts a deeper level. With \code{rho = Inf} every
+split is its own level; with \code{rho = 0} the tree is flat.
 }
 
 \section{Large groups}{
 
-Exact BHC costs about n^2 likelihood evaluations. For a group larger than \code{exact_max}, randomized BHC
-(Heller and Ghahramani 2005b) is used: exact BHC on \code{exact_max} observations drawn at random, its top
-split extended to the rest by predictive likelihood, and both sides handled the same way. BHC's quantities
-are then computed exactly on the resulting tree.
-A set whose sample has no split with \code{min_size} observations on each side is clustered exactly if it holds
-at most 2 x \code{exact_max} observations, and is otherwise cut into two random halves, each handled the same way.
+Exact BHC costs about n^2 likelihood evaluations. For a group larger than
+\code{exact_max}, randomized BHC (Heller and Ghahramani 2005b) is used: exact BHC
+on \code{exact_max} observations drawn at random, its top split extended to the
+rest by predictive likelihood, and both sides handled the same way. BHC's
+quantities are then computed exactly on the resulting tree. A set whose
+sample has no split with \code{min_size} observations on each side is clustered
+exactly if it holds at most 2 x \code{exact_max} observations, and is otherwise
+cut into two random halves, each handled the same way.
 }
 
 \section{Speed}{
 
-Candidate merges are scored on \code{options(lineagedp.threads = k)} threads (default 1); the tree is the same
-for any \code{k}, bit for bit. With the temporal likelihood each cluster caches its running log f per slice,
-so a pair only recomputes the slices from the later cluster's first slice on (also bit for bit).
-\code{options(lineagedp.bhc_fast = TRUE)} also rearranges the temporal likelihood's terms (terms that cancel
-are dropped and lgamma differences of small counts are taken as log rising products). This is equal in
-exact arithmetic and changes log r only by rounding (about 1e-10 on MTGO Standard), at about 4x less
-time per thread. On 4,000 MTGO lists (randomized BHC, \code{exact_max = 1500}) the run went from 932 s to 185 s
-on 4 threads, and to 53 s with \code{lineagedp.bhc_fast}, with the same tree.
+Candidate merges are scored on \code{options(lineagedp.threads = k)} threads
+(default 1); the tree is the same for any \code{k}, bit for bit. With the temporal
+likelihood each cluster caches its running log f per slice, so a pair only
+recomputes the slices from the later cluster's first slice on (also bit for
+bit). \code{options(lineagedp.bhc_fast = TRUE)} also rearranges the temporal
+likelihood's terms (terms that cancel are dropped and lgamma differences of
+small counts are taken as log rising products). This is equal in exact
+arithmetic and changes log r only by rounding (about 1e-10 on MTGO Standard),
+at about 4x less time per thread. On 4,000 MTGO lists (randomized BHC,
+\code{exact_max = 1500}) the run went from 932 s to 185 s on 4 threads, and to 53
+s with \code{lineagedp.bhc_fast}, with the same tree.
 }
 
 \examples{
 sim <- simulate_lineages(weeks = 6, obs_per_week = 30, seed = 2)
-fit <- lineage_fit(sim$data, sim$info$date, item_weights = sim$item_weights,
-                   part_weights = sim$part_weights)
+fit <- lineage_fit(
+  sim$data,
+  sim$info$date,
+  item_weights = sim$item_weights,
+  part_weights = sim$part_weights
+)
 # Cluster inside each lineage of the fit, with the temporal likelihood.
-b <- lineage_bhc(sim$data, date = setNames(sim$info$date, sim$info$obs), fit = fit,
-                 item_weights = sim$item_weights, part_weights = sim$part_weights,
-                 carry = 5, min_size = 5)
+b <- lineage_bhc(
+  sim$data,
+  date = setNames(sim$info$date, sim$info$obs),
+  fit = fit,
+  item_weights = sim$item_weights,
+  part_weights = sim$part_weights,
+  carry = 5,
+  min_size = 5
+)
 b
 head(b$obs)
 }

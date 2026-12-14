@@ -1,16 +1,22 @@
 skip_if_not_installed("jsonlite")
 
 fit_golden <- function(g, label = g$name, ...) {
-  # smoothing = "all" is the JavaScript's model (the whole data's items and labels in every slice).
-  lineage_fit(g$data, g$date, label = label,
-              item_weights = g$item_weights,
-              part_weights = g$part_weights,
-              smoothing = "all",
-              ...)
+  # smoothing = "all" is the JavaScript's model (the whole data's items and
+  # labels in every slice).
+  lineage_fit(
+    g$data,
+    g$date,
+    label = label,
+    item_weights = g$item_weights,
+    part_weights = g$part_weights,
+    smoothing = "all",
+    ...
+  )
 }
 
 same_as_js <- function(fit, g) {
-  # The package numbers lineages in order of first appearance; renumber the JavaScript's the same way.
+  # The package numbers lineages in order of first appearance; renumber the
+  # JavaScript's the same way.
   z <- g$z
   z[z < 0] <- NA
   first <- unique(z[order(g$slice)])
@@ -44,12 +50,25 @@ test_that("held-out observations and their log predictive match", {
   fit <- fit_golden(g, seed = 7, holdout = hold)
   same_as_js(fit, g)
   expect_equal(fit$heldout$ahead, num(g$heldout$ahead)[hold], tolerance = 1e-9)
-  expect_equal(fit$heldout$within, num(g$heldout$within)[hold], tolerance = 1e-9)
+  expect_equal(
+    fit$heldout$within,
+    num(g$heldout$within)[hold],
+    tolerance = 1e-9
+  )
 })
 
 test_that("other settings match", {
   g <- read_golden("settings")
-  fit <- fit_golden(g, seed = 3, carry = 200, half_life = 10, alpha = 1.5, beta = 0.05, sweeps = 12,
-                    label_weight = 0.5, min_label = 3)
+  fit <- fit_golden(
+    g,
+    seed = 3,
+    carry = 200,
+    half_life = 10,
+    alpha = 1.5,
+    beta = 0.05,
+    sweeps = 12,
+    label_weight = 0.5,
+    min_label = 3
+  )
   same_as_js(fit, g)
 })

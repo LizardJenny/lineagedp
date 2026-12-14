@@ -7,45 +7,66 @@
 tree_consensus(trees, cut = 0.5, min_size = NULL)
 }
 \arguments{
-\item{trees}{A list of two or more \code{lineage_tree}s from \code{\link[=lineage_tree]{lineage_tree()}}, grown on the same fit (for
-example with \code{seed = 1:20}).}
+\item{trees}{A list of two or more \code{lineage_tree}s from \code{\link[=lineage_tree]{lineage_tree()}},
+grown on the same fit (for example with \code{seed = 1:20}).}
 
-\item{cut}{Share of runs (averaged over pairs, by average linkage) that must put two groups together for the
-consensus to keep them together.}
+\item{cut}{Share of runs (averaged over pairs, by average linkage) that must
+put two groups together for the consensus to keep them together.}
 
-\item{min_size}{Smallest consensus child. By default, the trees' own \code{min_size}.}
+\item{min_size}{Smallest consensus child. By default, the trees' own
+\code{min_size}.}
 }
 \value{
-A \code{tree_consensus}: a list with \code{obs} (a data frame with \code{obs}, \code{lineage}, \code{depth} and \code{path},
-laid out like a tree's \code{obs}), \code{runs} (the number of trees) and \code{params}. \code{\link[=tree_cut]{tree_cut()}} cuts it at any depth.
+A \code{tree_consensus}: a list with \code{obs} (a data frame with \code{obs},
+\code{lineage}, \code{depth} and \code{path}, laid out like a tree's \code{obs}), \code{runs} (the
+number of trees) and \code{params}. \code{\link[=tree_cut]{tree_cut()}} cuts it at any depth.
 }
 \description{
-One \code{\link[=lineage_tree]{lineage_tree()}} run is noisy below the lineage: a different \code{seed} can split a lineage differently,
-even though the lineage level (which comes from the fit) never moves. \code{tree_consensus()} combines many runs
-on the same fit into one tree.
+One \code{\link[=lineage_tree]{lineage_tree()}} run is noisy below the lineage: a different \code{seed} can
+split a lineage differently, even though the lineage level (which comes from
+the fit) never moves. \code{tree_consensus()} combines many runs on the same fit
+into one tree.
 }
 \section{How the consensus is cut}{
 
-Inside each lineage, the tree is cut from the top down. At depth \code{d}, two observations are counted together
-in a run when they share their depth-\code{d} node there. An observation that ends in an inner node shares that
-node with the node's other remaining observations. The \emph{co-association} of two observations is the share
-of runs that count them together. Each consensus node is split by average-linkage clustering on
-\code{1 - co-association}, cut at \code{1 - cut}, so with \code{cut = 0.5} two groups stay together when, on average, at
-least half the runs put their observations together. Groups under \code{min_size} stay with the node. A node with a single group left is not
-split. Each group is then split again, one level deeper, until no node splits or the runs' deepest level is
-reached. Children are numbered biggest first.
+Inside each lineage, the tree is cut from the top down. At depth \code{d}, two
+observations are counted together in a run when they share their depth-\code{d}
+node there. An observation that ends in an inner node shares that node with
+the node's other remaining observations. The \emph{co-association} of two
+observations is the share of runs that count them together. Each consensus
+node is split by average-linkage clustering on \code{1 - co-association}, cut at
+\code{1 - cut}, so with \code{cut = 0.5} two groups stay together when, on average, at
+least half the runs put their observations together. Groups under \code{min_size}
+stay with the node. A node with a single group left is not split. Each group
+is then split again, one level deeper, until no node splits or the runs'
+deepest level is reached. Children are numbered biggest first.
 
-Observations with the same node in every run are clustered as one item weighted by their number, which
-gives the same average linkage with far less memory. Ties are broken in a fixed order (observations and
-runs sorted), so the consensus does not depend on the order the trees or their observations come in.
+Observations with the same node in every run are clustered as one item
+weighted by their number, which gives the same average linkage with far less
+memory. Ties are broken in a fixed order (observations and runs sorted), so
+the consensus does not depend on the order the trees or their observations
+come in.
 }
 
 \examples{
 sim <- simulate_lineages(weeks = 10, obs_per_week = 40, seed = 3)
-fit <- lineage_fit(sim$data, sim$info$date, sim$info$label,
-                   item_weights = sim$item_weights, part_weights = sim$part_weights)
-trees <- lapply(1:3, function(s) lineage_tree(fit, sim$data, sim$item_weights, sim$part_weights,
-                                              max_depth = 2, seed = s))
+fit <- lineage_fit(
+  sim$data,
+  sim$info$date,
+  sim$info$label,
+  item_weights = sim$item_weights,
+  part_weights = sim$part_weights
+)
+trees <- lapply(1:3, function(s) {
+  lineage_tree(
+    fit,
+    sim$data,
+    sim$item_weights,
+    sim$part_weights,
+    max_depth = 2,
+    seed = s
+  )
+})
 cons <- tree_consensus(trees)
 head(tree_cut(cons, 1))
 }

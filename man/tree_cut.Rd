@@ -7,21 +7,29 @@
 tree_cut(tree, depth)
 }
 \arguments{
-\item{tree}{A \code{lineage_tree} from \code{\link[=lineage_tree]{lineage_tree()}}, or a \code{tree_consensus} from \code{\link[=tree_consensus]{tree_consensus()}}.}
+\item{tree}{A \code{lineage_tree} from \code{\link[=lineage_tree]{lineage_tree()}}, or a \code{tree_consensus}
+from \code{\link[=tree_consensus]{tree_consensus()}}.}
 
-\item{depth}{The depth to cut at (0 or more); \code{Inf} gives the node each observation ends in.}
+\item{depth}{The depth to cut at (0 or more); \code{Inf} gives the node each
+observation ends in.}
 }
 \value{
 A data frame with \code{obs} and \code{group} (a path such as \code{"12.2"}).
 }
 \description{
-The group of each observation at \code{depth}: the path of its node at that depth, or of the node it ends in
-when that is shallower. Depth 0 gives the lineages; depth 1 the first split, like \code{\link[=lineage_variants]{lineage_variants()}}.
+The group of each observation at \code{depth}: the path of its node at that depth,
+or of the node it ends in when that is shallower. Depth 0 gives the lineages;
+depth 1 the first split, like \code{\link[=lineage_variants]{lineage_variants()}}.
 }
 \examples{
 sim <- simulate_lineages(weeks = 16, obs_per_week = 40, seed = 1)
-fit <- lineage_fit(sim$data, sim$info$date, sim$info$label,
-                   item_weights = sim$item_weights, part_weights = sim$part_weights)
+fit <- lineage_fit(
+  sim$data,
+  sim$info$date,
+  sim$info$label,
+  item_weights = sim$item_weights,
+  part_weights = sim$part_weights
+)
 tree <- lineage_tree(fit, sim$data, sim$item_weights, sim$part_weights)
 # Depth 0 is the lineages, depth 1 the first split inside each.
 table(tree_cut(tree, 0)$group)
