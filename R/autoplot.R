@@ -16,6 +16,7 @@
 #'                      item_weights = sim$item_weights, part_weights = sim$part_weights)
 #'   ggplot2::autoplot(fit, style = "stacked")
 #'   ggplot2::autoplot(fit, "timeline", data = sim$data)
+#'   ggplot2::autoplot(fit, "flow", data = sim$data)
 #'   ggplot2::autoplot(fit, "signature", data = sim$data, top = 4)
 #'   ggplot2::autoplot(fit, "drift", data = sim$data)
 #'   ggplot2::autoplot(fit, "diagnostics")
@@ -23,7 +24,7 @@
 #' }
 #' @exportS3Method ggplot2::autoplot
 autoplot.lineage_fit <- function(object,
-                                 type = c("shares", "timeline", "variants", "signature", "drift", "diagnostics", "clusters"),
+                                 type = c("shares", "timeline", "flow", "variants", "signature", "drift", "diagnostics", "clusters"),
                                  data = NULL,
                                  variants = NULL,
                                  lineage = NULL,
@@ -41,6 +42,7 @@ autoplot.lineage_fit <- function(object,
   switch(type,
     shares = gg_shares(object, top %||% 8, style, col),
     timeline = gg_timeline(object, data, top %||% 15, col, min_n),
+    flow = gg_flow(object, data, top %||% 12, col, min_n),
     variants = gg_variants(object, need(variants, "variants", type), lineage %||% biggest_split(object, variants), col),
     signature = gg_signature(object, need(data, "data", type), variants, lineage, top %||% 4, min_n),
     drift = gg_drift(object, need(data, "data", type), lineage %||% biggest_lineage(object), top %||% 15),
