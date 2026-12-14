@@ -1,5 +1,10 @@
 # lineagedp (development version)
 
+* `lineage_baseline(method = "weekly")` is about three times faster (a full tuning replicate: about 30 s
+  to about 9 s), with the same fits bit for bit. Each slice's rows are found once, not searched for in
+  every slice, and the linking bookkeeping (item mixes, cluster mixes, Hellinger costs and the Hungarian
+  algorithm) is in C++, summing the same numbers in the same order as the R it replaces.
+
 * `lineage_outcomes()` uses a fit's `obs_weights` when no `weights` are given (`weights = 1` counts every
   observation once), and the flow view (`plot(fit, "flow")`, `autoplot(fit, "flow")`) draws bands as wide
   as their summed weights and picks the heaviest lineages. Fits without weights are unchanged.

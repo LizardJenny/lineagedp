@@ -30,6 +30,55 @@ test_that("hungarian() finds the cheapest assignment", {
   expect_equal(hungarian(matrix(numeric(0), 2, 0)), c(0L, 0L))
 })
 
+test_that("the C++ hungarian() is the R one step for step", {
+  set.seed(2)
+  for (k in 1:300) {
+    n <- sample(0:9, 1)
+    m <- sample(0:9, 1)
+    cost <- matrix(if (k %% 3) stats::runif(n * m) else round(stats::runif(n * m), 1), n, m)  # ties too
+    expect_identical(hungarian(cost), hungarian_r(cost))
+  }
+})
+
+test_that("the weekly's C++ mixes, centres and costs are the R ones bit for bit", {
+  data <- sim$data
+  ids <- unique(as.character(data$obs))
+  old <- obs_mixes_r(data, ids, sim$item_weights, sim$part_weights)
+  new <- obs_mixes(data, ids, sim$item_weights, sim$part_weights)
+  tokens <- sort(unique(paste(data$part, as.character(data$item), sep = "\r")))
+  as_named <- function(m) stats::setNames(m$val, tokens[m$tok])
+  packed <- lapply(seq_along(ids), function(i) {
+    e <- seq_len(new$start[i + 1] - new$start[i]) + new$start[i]
+    list(tok = new$tok[e], val = new$val[e])
+  })
+  plain <- function(v) stats::setNames(as.vector(v), names(v))
+  for (i in seq_along(ids)) expect_identical(as_named(packed[[i]]), plain(old[[i]]))
+  set.seed(3)
+  clusters <- lapply(1:30, function(k) sample(length(ids), sample(1:25, 1)))
+  centres <- weekly_centres_cpp(clusters, new$start, new$tok, new$val)
+  centres_r <- lapply(clusters, function(m) mix_centre_r(old[m]))
+  for (k in seq_along(clusters)) expect_identical(as_named(centres[[k]]), plain(centres_r[[k]]))
+  costs <- weekly_costs_cpp(centres[1:10], centres[11:30])
+  costs_r <- outer(1:10, 11:30, Vectorize(function(i, j) mix_distance_r(centres_r[[i]], centres_r[[j]])))
+  expect_identical(costs, costs_r)
+})
+
+# The weekly's speed-ups (per-slice rows found once, the bookkeeping in C++) must not change a single link.
+# These were recorded with lineagedp before them (main at 36037fc).
+test_that("weekly fits are bit for bit those from before the speed-ups", {
+  skip_if_not_installed("jsonlite")
+  want <- jsonlite::read_json(test_path("recorded", "weekly-lineages.json"), simplifyVector = TRUE)
+  sim21 <- simulate_lineages(weeks = 8, obs_per_week = 60, seed = 21)
+  a <- lineage_baseline(sim21$data, sim21$info$date, sim21$info$label, method = "weekly",
+                        item_weights = sim21$item_weights, part_weights = sim21$part_weights, seed = 3)
+  b <- lineage_baseline(sim21$data, sim21$info$date, method = "weekly", memory = 2, link_threshold = 0.6,
+                        min_size = 3, seed = 4)
+  expect_identical(a$obs$lineage, as.integer(want$a))
+  expect_identical(b$obs$lineage, as.integer(want$b))
+  expect_equal(a$links$distance, want$a_dist)
+  expect_equal(b$links$distance, want$b_dist)
+})
+
 test_that("rcrp is the sampler with the decayed counts carried and no fixed carry", {
   f <- lineage_baseline(sim$data, sim$info$date, method = "rcrp", seed = 2)
   g <- fit_temporal(sim$data, sim$info$date, carry = 0, flux_carry = 0, rho = 1, seed = 2)

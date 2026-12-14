@@ -130,13 +130,16 @@ lineage_baseline <- function(data,
   names(dates) <- ids
   names(slice) <- ids
 
-  # Every observation in one slice: span the data, whatever slice_days is.
-  one_slice <- function(rows, keep) {
-    span <- diff(range(as.numeric(dates[keep]))) + 1
-    args <- c(list(data = data[rows, , drop = FALSE], date = dates[keep], slice_days = span,
+  # Every observation in one slice: span the data, whatever slice_days is. `rows`: the data rows of the
+  # observations `keep` (as row numbers or TRUE/FALSE); `at`: their positions in `ids` (default: by name).
+  label_all <- if (is.null(label)) NULL else stats::setNames(per_obs(label, ids, "label"), ids)
+  holdout_all <- if (is.null(holdout)) NULL else stats::setNames(per_obs(holdout, ids, "holdout"), ids)
+  one_slice <- function(rows, keep, at = keep) {
+    span <- diff(range(as.numeric(dates[at]))) + 1
+    args <- c(list(data = data[rows, , drop = FALSE], date = dates[at], slice_days = span,
                    origin = NULL), common)
-    args$label <- if (is.null(label)) NULL else stats::setNames(per_obs(label, ids, "label"), ids)[keep]
-    args$holdout <- if (is.null(holdout)) NULL else stats::setNames(per_obs(holdout, ids, "holdout"), ids)[keep]
+    args$label <- if (is.null(label)) NULL else label_all[at]
+    args$holdout <- if (is.null(holdout)) NULL else holdout_all[at]
     do.call(fit_temporal, args)
   }
 
@@ -147,10 +150,12 @@ lineage_baseline <- function(data,
   }
 
   # ---- Weekly: one fit per slice, then link ---------------------------------------------------------
-  obs_row <- as.character(data$obs)
+  # Each slice's data rows and observations, found once (rows keep their order in `data`).
+  row_obs <- match(as.character(data$obs), ids)
+  rows_by_slice <- split(seq_len(nrow(data)), slice[row_obs])
   fits <- lapply(sort(unique(slice)), function(s) {
-    keep <- ids[slice == s]
-    list(slice = s, fit = one_slice(obs_row %in% keep, keep))
+    at <- which(slice == s)
+    list(slice = s, fit = one_slice(rows_by_slice[[as.character(s)]], ids[at], at))
   })
   mix <- obs_mixes(data, ids, item_weights, part_weights)
   linked <- link_slices(fits, mix, link_threshold, memory, min_size)
@@ -212,48 +217,35 @@ reslice <- function(fit, slice, t0, slice_days) {
   fit
 }
 
-# Each observation's item mix: its weighted copies per (part, item) as shares. A list of named vectors.
+# Each observation's item mix: its weighted copies per (part, item) as shares. The sums, their order (tokens
+# sorted as sort() sorts them) and the division are those of tapply(x, token, sum) per observation, done in
+# C++ (src/weekly.cpp) for all observations at once. Returns the mixes packed (see weekly_obs_mixes_cpp()),
+# with `ids`, the observations they are numbered by.
 obs_mixes <- function(data, ids, item_weights, part_weights) {
   x <- row_weights(data, check_weights(item_weights, "item_weights"), check_weights(part_weights, "part_weights"))
   token <- paste(row_parts(data), as.character(data$item), sep = "\r")
-  by_obs <- split(data.frame(token = token, x = x, stringsAsFactors = FALSE),
-                  factor(as.character(data$obs), levels = ids))
-  lapply(by_obs, function(d) {
-    s <- tapply(d$x, d$token, sum)
-    s <- s[s > 0]
-    if (length(s) == 0) return(numeric(0))
-    s / sum(s)
-  })
+  token <- match(token, sort(unique(token)))  # ranks, in the collation sort() uses
+  obs <- match(as.character(data$obs), ids)
+  o <- order(obs, token)  # ties keep the data's order
+  mix <- weekly_obs_mixes_cpp(obs[o], token[o], x[o], length(ids))
+  mix$ids <- ids
+  mix
 }
 
-# A cluster's mix: the plain average of its observations' mixes.
-mix_centre <- function(mixes) {
-  mixes <- Filter(length, mixes)
-  if (length(mixes) == 0) return(numeric(0))
-  all <- unlist(unname(mixes))
-  s <- tapply(all, names(all), sum)
-  s / sum(s)
-}
-
-# Hellinger distance between two mixes (1 if either is empty).
-mix_distance <- function(p, q) {
-  if (length(p) == 0 || length(q) == 0) return(1)
-  shared <- intersect(names(p), names(q))
-  bc <- sum(sqrt(p[shared] * q[shared]))
-  sqrt(max(0, 1 - min(1, bc)))
-}
-
-# Link the slices' clusters. `fits`: list of list(slice, fit). Returns z (lineage per observation, named; rogue
-# observations get one of their own) and the links table (with `first`, an observation of each cluster).
+# Link the slices' clusters. `fits`: list of list(slice, fit); `mix`: from obs_mixes(). Returns z (lineage per
+# observation, named; rogue observations get one of their own) and the links table (with `first`, an
+# observation of each cluster).
 link_slices <- function(fits, mix, threshold, memory, min_size) {
-  z <- integer(0)
+  ids <- mix$ids
+  z <- rep(NA_integer_, length(ids))
   lin_centre <- list()
   lin_slice <- integer(0)
   next_rogue <- -1L
-  links <- list()
+  link_slice <- link_cluster <- link_n <- link_first <- integer(0)
+  link_distance <- numeric(0)
   for (f in fits) {
     o <- f$fit$obs[!is.na(f$fit$obs$lineage), ]
-    members <- split(o$obs, o$lineage)
+    members <- split(match(o$obs, ids), o$lineage)
     sizes <- lengths(members)
     big <- members[sizes >= min_size]
     for (m in members[sizes < min_size]) {
@@ -261,10 +253,9 @@ link_slices <- function(fits, mix, threshold, memory, min_size) {
       next_rogue <- next_rogue - length(m)
     }
     if (length(big) == 0) next
-    centres <- lapply(big, function(m) mix_centre(mix[m]))
+    centres <- weekly_centres_cpp(unname(big), mix$start, mix$tok, mix$val)
     cand <- which(f$slice - lin_slice <= memory)
-    cost <- matrix(0, length(big), length(cand))
-    for (i in seq_along(big)) for (j in seq_along(cand)) cost[i, j] <- mix_distance(centres[[i]], lin_centre[[cand[j]]])
+    cost <- weekly_costs_cpp(centres, lin_centre[cand])
     match_to <- hungarian(cost)
     for (i in seq_along(big)) {
       d <- if (match_to[i] > 0) cost[i, match_to[i]] else NA_real_
@@ -277,19 +268,59 @@ link_slices <- function(fits, mix, threshold, memory, min_size) {
       lin_centre[[id]] <- centres[[i]]
       lin_slice[id] <- f$slice
       z[big[[i]]] <- id
-      links[[length(links) + 1]] <- data.frame(slice = as.integer(f$slice), cluster = as.integer(names(big)[i]),
-                                               n = length(big[[i]]), distance = d, first = big[[i]][1],
-                                               stringsAsFactors = FALSE)
+      k <- length(link_n) + 1L
+      link_slice[k] <- as.integer(f$slice)
+      link_cluster[k] <- as.integer(names(big)[i])
+      link_n[k] <- length(big[[i]])
+      link_distance[k] <- d
+      link_first[k] <- big[[i]][1]
     }
   }
-  links <- if (length(links)) do.call(rbind, links) else
-    data.frame(slice = integer(0), cluster = integer(0), n = integer(0), distance = numeric(0), first = character(0))
-  list(z = z, links = links)
+  links <- data.frame(slice = link_slice, cluster = link_cluster, n = link_n, distance = link_distance,
+                      first = ids[link_first], stringsAsFactors = FALSE)
+  names(z) <- ids
+  list(z = z[!is.na(z)], links = links)
 }
 
 # Hungarian algorithm (Kuhn-Munkres) on a rectangular cost matrix: for each row, the column it is assigned
-# (0 if none: more rows than columns). A port of the JavaScript's (sim/methods.mjs).
+# (0 if none: more rows than columns). In C++ (src/weekly.cpp); hungarian_r() is the R it ports.
 hungarian <- function(cost) {
+  storage.mode(cost) <- "double"
+  weekly_hungarian_cpp(cost)
+}
+
+# The R version of the weekly's bookkeeping, as it was before the C++ port: kept as the reference the tests
+# check the C++ against.
+obs_mixes_r <- function(data, ids, item_weights, part_weights) {
+  x <- row_weights(data, check_weights(item_weights, "item_weights"), check_weights(part_weights, "part_weights"))
+  token <- paste(row_parts(data), as.character(data$item), sep = "\r")
+  by_obs <- split(data.frame(token = token, x = x, stringsAsFactors = FALSE),
+                  factor(as.character(data$obs), levels = ids))
+  lapply(by_obs, function(d) {
+    s <- tapply(d$x, d$token, sum)
+    s <- s[s > 0]
+    if (length(s) == 0) return(numeric(0))
+    s / sum(s)
+  })
+}
+
+mix_centre_r <- function(mixes) {
+  mixes <- Filter(length, mixes)
+  if (length(mixes) == 0) return(numeric(0))
+  all <- unlist(unname(mixes))
+  s <- tapply(all, names(all), sum)
+  s / sum(s)
+}
+
+mix_distance_r <- function(p, q) {
+  if (length(p) == 0 || length(q) == 0) return(1)
+  shared <- intersect(names(p), names(q))
+  bc <- sum(sqrt(p[shared] * q[shared]))
+  sqrt(max(0, 1 - min(1, bc)))
+}
+
+# The R Hungarian algorithm the C++ ports: a port of the JavaScript's (sim/methods.mjs).
+hungarian_r <- function(cost) {
   n <- nrow(cost)
   m <- ncol(cost)
   if (n == 0 || m == 0) return(integer(n))
