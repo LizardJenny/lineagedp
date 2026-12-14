@@ -143,25 +143,15 @@ lineage_tree <- function(
     is.data.frame(data),
     all(c("obs", "item", "count") %in% names(data))
   )
-  for (arg in c(
-    "alpha",
-    "carry",
-    "evidence",
-    "slice_days",
-    "half_life",
-    "beta",
-    "min_mass"
-  )) {
-    value <- get(arg)
-    if (
-      !(is.numeric(value) &&
-        length(value) == 1 &&
-        is.finite(value) &&
-        value > 0)
-    ) {
-      stop("`", arg, "` must be one positive number", call. = FALSE)
-    }
-  }
+  check_positive(list(
+    alpha = alpha,
+    carry = carry,
+    evidence = evidence,
+    slice_days = slice_days,
+    half_life = half_life,
+    beta = beta,
+    min_mass = min_mass
+  ))
   for (arg in c(
     "base",
     "split_merge",
@@ -171,35 +161,30 @@ lineage_tree <- function(
     "signature"
   )) {
     value <- get(arg)
-    if (
-      !(is.numeric(value) &&
-        length(value) == 1 &&
-        is.finite(value) &&
-        value >= 0)
-    ) {
-      stop("`", arg, "` must be one number, 0 or more", call. = FALSE)
-    }
+    stop_unless(
+      is_number(value) && value >= 0,
+      "`",
+      arg,
+      "` must be one number, 0 or more"
+    )
   }
   for (arg in c("hi", "lo", "split_near")) {
     value <- get(arg)
-    if (
-      !(is.numeric(value) && length(value) == 1 && value >= 0 && value <= 1)
-    ) {
-      stop("`", arg, "` must be a number from 0 to 1", call. = FALSE)
-    }
+    stop_unless(
+      is.numeric(value) && length(value) == 1 && value >= 0 && value <= 1,
+      "`",
+      arg,
+      "` must be a number from 0 to 1"
+    )
   }
-  if (!(is.logical(gate) && length(gate) == 1 && !is.na(gate))) {
-    stop("`gate` must be TRUE or FALSE", call. = FALSE)
-  }
-  if (
-    !(is.numeric(cores) &&
-      length(cores) == 1 &&
-      is.finite(cores) &&
-      cores >= 1 &&
-      cores == floor(cores))
-  ) {
-    stop("`cores` must be a whole number, 1 or more", call. = FALSE)
-  }
+  stop_unless(
+    is.logical(gate) && length(gate) == 1 && !is.na(gate),
+    "`gate` must be TRUE or FALSE"
+  )
+  stop_unless(
+    is_whole(cores) && cores >= 1,
+    "`cores` must be a whole number, 1 or more"
+  )
   item_weights <- check_weights(item_weights, "item_weights")
   part_weights <- check_weights(part_weights, "part_weights")
 
@@ -268,162 +253,18 @@ lineage_tree <- function(
       seed = seed
     )
   }
-  # Share of observations holding each item, as a full-length vector over
-  # item_names.
-  shares <- function(members) {
-    tabulate(
-      unlist(held[members], use.names = FALSE),
-      nbins = length(item_names)
-    ) /
-      length(members)
-  }
-  own <- function(a, b) {
-    keep <- which(a >= hi & b <= lo)
-    out <- data.frame(
-      item = item_names[keep],
-      share = a[keep],
-      share_other = b[keep],
-      stringsAsFactors = FALSE
-    )
-    out[order(-out$share, out$item, method = "radix"), , drop = FALSE]
-  }
-  no_items <- data.frame(
-    item = character(),
-    share = numeric(),
-    share_other = numeric(),
-    stringsAsFactors = FALSE
+  gate_settings <- list(
+    held = held,
+    item_names = item_names,
+    gate = gate,
+    hi = hi,
+    lo = lo,
+    regroup = regroup,
+    regroup_share = regroup_share,
+    signature = signature,
+    min_size = min_size
   )
-
-  # The stop rule on one node's branches (biggest first). Returns the offshoots
-  # and their signature items, and what is left of the node (`own`), or NULL
-  # when no branch passes.
-  apply_gate <- function(branches) {
-    all_members <- unlist(branches, use.names = FALSE)
-    if (!gate) {
-      return(list(
-        offshoots = branches[-1],
-        signature = rep(list(no_items), length(branches) - 1),
-        own = branches[[1]]
-      ))
-    }
-    total <- shares(all_members) * length(all_members)
-    rest_of <- function(members, own_share) {
-      (total - own_share * length(members)) /
-        (length(all_members) - length(members))
-    }
-    # Share of `codes` each observation of the node holds: mean(codes %in% h)
-    # for each one's items h. The counts are taken at once, and mean() is called
-    # once per count (0 .. length(codes)), so every share is the double mean()
-    # gives.
-    held_node <- held[all_members]
-    held_obs <- rep.int(seq_along(all_members), lengths(held_node))
-    held_codes <- unlist(held_node, use.names = FALSE)
-    held_by <- function(codes) {
-      m <- length(codes)
-      in_codes <- logical(length(item_names))
-      in_codes[codes] <- TRUE
-      k <- tabulate(held_obs[in_codes[held_codes]], nbins = length(all_members))
-      share <- vapply(
-        0:m,
-        function(j) mean(rep(c(TRUE, FALSE), c(j, m - j))),
-        0
-      )
-      stats::setNames(share[k + 1L], names(held_node))
-    }
-
-    offshoots <- list()
-    sigs <- list()
-    seen <- character()
-    for (b in seq_along(branches)) {
-      members <- branches[[b]]
-      if (length(members) == length(all_members)) {
-        next
-      }
-      own_share <- shares(members)
-      if (regroup) {
-        # Candidate items: held by at least (hi + lo) / 2 of the branch and
-        # enriched in it by at least (hi - lo) / 2 over the rest of the node
-        # (looser than the rule itself, as branches are seldom pure). The
-        # offshoot is then every observation of the node holding at least
-        # `regroup_share` of them.
-        rest <- rest_of(members, own_share)
-        codes <- which(
-          own_share >= (hi + lo) / 2 & own_share - rest >= (hi - lo) / 2
-        )
-        if (length(codes) < signature) {
-          next
-        }
-        key <- paste(codes, collapse = " ")
-        if (key %in% seen) {
-          next
-        }
-        seen <- c(seen, key)
-        members <- all_members[held_by(codes) >= regroup_share]
-        if (
-          length(members) < min_size || length(members) == length(all_members)
-        ) {
-          next
-        }
-        own_share <- shares(members)
-      }
-      sig <- own(own_share, rest_of(members, own_share))
-      if (nrow(sig) < signature) {
-        next
-      }
-      offshoots[[length(offshoots) + 1]] <- members
-      sigs[[length(sigs) + 1]] <- sig
-    }
-    if (length(offshoots) == 0) {
-      return(NULL)
-    }
-
-    # An observation claimed by more than one offshoot goes to the one whose
-    # signature items it holds the largest share of (ties: the bigger offshoot).
-    # Observations claimed by none stay with the node. Without regrouping,
-    # branches are disjoint and the biggest passing branch keeps the node's own
-    # place only if every branch passed.
-    if (length(offshoots) > 1) {
-      ord <- order(-lengths(offshoots))
-      offshoots <- offshoots[ord]
-      sigs <- sigs[ord]
-      score <- vapply(
-        sigs,
-        function(sg) held_by(match(sg$item, item_names)),
-        numeric(length(all_members))
-      )
-      score <- matrix(score, nrow = length(all_members))
-      claimed <- vapply(
-        offshoots,
-        function(o) all_members %in% o,
-        logical(length(all_members))
-      )
-      claimed <- matrix(claimed, nrow = length(all_members))
-      score[!claimed] <- -1
-      best <- max.col(score, ties.method = "first")
-      to <- ifelse(rowSums(claimed) > 0, best, 0L)
-      offshoots <- lapply(seq_along(offshoots), function(k) {
-        all_members[to == k]
-      })
-      keep <- lengths(offshoots) >= min_size
-      offshoots <- offshoots[keep]
-      sigs <- sigs[keep]
-      if (length(offshoots) == 0) return(NULL)
-    }
-    taken <- unlist(offshoots, use.names = FALSE)
-    own_members <- setdiff(all_members, taken)
-    if (length(own_members) == 0) {
-      # Every branch passed: the biggest stays as the node's own.
-      own_members <- offshoots[[1]]
-      offshoots <- offshoots[-1]
-      sigs <- sigs[-1]
-      if (length(offshoots) == 0) return(NULL)
-    }
-    list(
-      offshoots = lapply(offshoots, sort),
-      signature = sigs,
-      own = sort(own_members)
-    )
-  }
+  no_items <- no_signature_items()
 
   # Nodes, grown breadth first. Lineages are depth 0, biggest first, ties by id.
   sizes <- table(fitted_lineage)
@@ -460,7 +301,7 @@ lineage_tree <- function(
         status <- "no_split"
         break
       }
-      kept <- apply_gate(branches)
+      kept <- tree_gate(branches, gate_settings)
       if (is.null(kept)) {
         status <- "gate"
         break
@@ -590,6 +431,174 @@ lineage_tree <- function(
       params = params
     ),
     class = "lineage_tree"
+  )
+}
+
+# ---- Stop rule of lineage_tree() ---------------------------------------------
+
+# Share of the observations `members` holding each item, as a full-length
+# vector over the n_items items (`held`: each observation's item codes).
+item_shares <- function(held, n_items, members) {
+  tabulate(unlist(held[members], use.names = FALSE), nbins = n_items) /
+    length(members)
+}
+
+# The items held by at least `hi` of a branch (shares `a`) and at most `lo` of
+# the rest of its node (shares `b`), most held first.
+own_items <- function(item_names, hi, lo, a, b) {
+  keep <- which(a >= hi & b <= lo)
+  out <- data.frame(
+    item = item_names[keep],
+    share = a[keep],
+    share_other = b[keep],
+    stringsAsFactors = FALSE
+  )
+  out[order(-out$share, out$item, method = "radix"), , drop = FALSE]
+}
+
+no_signature_items <- function() {
+  data.frame(
+    item = character(),
+    share = numeric(),
+    share_other = numeric(),
+    stringsAsFactors = FALSE
+  )
+}
+
+# The stop rule on one node's branches (biggest first). Returns the offshoots
+# and their signature items, and what is left of the node (`own`), or NULL
+# when no branch passes.
+tree_gate <- function(branches, settings) {
+  held <- settings$held
+  item_names <- settings$item_names
+  hi <- settings$hi
+  lo <- settings$lo
+  min_size <- settings$min_size
+  all_members <- unlist(branches, use.names = FALSE)
+  if (!settings$gate) {
+    return(list(
+      offshoots = branches[-1],
+      signature = rep(list(no_signature_items()), length(branches) - 1),
+      own = branches[[1]]
+    ))
+  }
+  total <- item_shares(held, length(item_names), all_members) *
+    length(all_members)
+  rest_of <- function(members, own_share) {
+    (total - own_share * length(members)) /
+      (length(all_members) - length(members))
+  }
+  # Share of `codes` each observation of the node holds: mean(codes %in% h)
+  # for each one's items h. The counts are taken at once, and mean() is called
+  # once per count (0 .. length(codes)), so every share is the double mean()
+  # gives.
+  held_node <- held[all_members]
+  held_obs <- rep.int(seq_along(all_members), lengths(held_node))
+  held_codes <- unlist(held_node, use.names = FALSE)
+  held_by <- function(codes) {
+    m <- length(codes)
+    in_codes <- logical(length(item_names))
+    in_codes[codes] <- TRUE
+    k <- tabulate(held_obs[in_codes[held_codes]], nbins = length(all_members))
+    share <- vapply(
+      0:m,
+      function(j) mean(rep(c(TRUE, FALSE), c(j, m - j))),
+      0
+    )
+    stats::setNames(share[k + 1L], names(held_node))
+  }
+
+  offshoots <- list()
+  sigs <- list()
+  seen <- character()
+  for (b in seq_along(branches)) {
+    members <- branches[[b]]
+    if (length(members) == length(all_members)) {
+      next
+    }
+    own_share <- item_shares(held, length(item_names), members)
+    if (settings$regroup) {
+      # Candidate items: held by at least (hi + lo) / 2 of the branch and
+      # enriched in it by at least (hi - lo) / 2 over the rest of the node
+      # (looser than the rule itself, as branches are seldom pure). The
+      # offshoot is then every observation of the node holding at least
+      # `regroup_share` of them.
+      rest <- rest_of(members, own_share)
+      codes <- which(
+        own_share >= (hi + lo) / 2 & own_share - rest >= (hi - lo) / 2
+      )
+      if (length(codes) < settings$signature) {
+        next
+      }
+      key <- paste(codes, collapse = " ")
+      if (key %in% seen) {
+        next
+      }
+      seen <- c(seen, key)
+      members <- all_members[held_by(codes) >= settings$regroup_share]
+      if (
+        length(members) < min_size || length(members) == length(all_members)
+      ) {
+        next
+      }
+      own_share <- item_shares(held, length(item_names), members)
+    }
+    sig <- own_items(item_names, hi, lo, own_share, rest_of(members, own_share))
+    if (nrow(sig) < settings$signature) {
+      next
+    }
+    offshoots[[length(offshoots) + 1]] <- members
+    sigs[[length(sigs) + 1]] <- sig
+  }
+  if (length(offshoots) == 0) {
+    return(NULL)
+  }
+
+  # An observation claimed by more than one offshoot goes to the one whose
+  # signature items it holds the largest share of (ties: the bigger offshoot).
+  # Observations claimed by none stay with the node. Without regrouping,
+  # branches are disjoint and the biggest passing branch keeps the node's own
+  # place only if every branch passed.
+  if (length(offshoots) > 1) {
+    ord <- order(-lengths(offshoots))
+    offshoots <- offshoots[ord]
+    sigs <- sigs[ord]
+    score <- vapply(
+      sigs,
+      function(sg) held_by(match(sg$item, item_names)),
+      numeric(length(all_members))
+    )
+    score <- matrix(score, nrow = length(all_members))
+    claimed <- vapply(
+      offshoots,
+      function(o) all_members %in% o,
+      logical(length(all_members))
+    )
+    claimed <- matrix(claimed, nrow = length(all_members))
+    score[!claimed] <- -1
+    best <- max.col(score, ties.method = "first")
+    to <- ifelse(rowSums(claimed) > 0, best, 0L)
+    offshoots <- lapply(seq_along(offshoots), function(k) {
+      all_members[to == k]
+    })
+    keep <- lengths(offshoots) >= min_size
+    offshoots <- offshoots[keep]
+    sigs <- sigs[keep]
+    if (length(offshoots) == 0) return(NULL)
+  }
+  taken <- unlist(offshoots, use.names = FALSE)
+  own_members <- setdiff(all_members, taken)
+  if (length(own_members) == 0) {
+    # Every branch passed: the biggest stays as the node's own.
+    own_members <- offshoots[[1]]
+    offshoots <- offshoots[-1]
+    sigs <- sigs[-1]
+    if (length(offshoots) == 0) return(NULL)
+  }
+  list(
+    offshoots = lapply(offshoots, sort),
+    signature = sigs,
+    own = sort(own_members)
   )
 }
 
