@@ -176,6 +176,19 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
+// cell_sums_cpp
+NumericVector cell_sums_cpp(IntegerVector cell, NumericVector x, double ncell);
+RcppExport SEXP _lineagedp_cell_sums_cpp(SEXP cellSEXP, SEXP xSEXP, SEXP ncellSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< IntegerVector >::type cell(cellSEXP);
+    Rcpp::traits::input_parameter< NumericVector >::type x(xSEXP);
+    Rcpp::traits::input_parameter< double >::type ncell(ncellSEXP);
+    rcpp_result_gen = Rcpp::wrap(cell_sums_cpp(cell, x, ncell));
+    return rcpp_result_gen;
+END_RCPP
+}
 // split_variants_cpp
 List split_variants_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVector row_x, int n, List groups, double alpha, double tight, int init, int sweeps, int min_size, double seed);
 RcppExport SEXP _lineagedp_split_variants_cpp(SEXP row_obsSEXP, SEXP row_keySEXP, SEXP row_xSEXP, SEXP nSEXP, SEXP groupsSEXP, SEXP alphaSEXP, SEXP tightSEXP, SEXP initSEXP, SEXP sweepsSEXP, SEXP min_sizeSEXP, SEXP seedSEXP) {
@@ -204,6 +217,7 @@ static const R_CallMethodDef CallEntries[] = {
     {"_lineagedp_consensus_dist_cpp", (DL_FUNC) &_lineagedp_consensus_dist_cpp, 1},
     {"_lineagedp_dp_ncrp_cpp", (DL_FUNC) &_lineagedp_dp_ncrp_cpp, 30},
     {"_lineagedp_dp_temporal_cpp", (DL_FUNC) &_lineagedp_dp_temporal_cpp, 64},
+    {"_lineagedp_cell_sums_cpp", (DL_FUNC) &_lineagedp_cell_sums_cpp, 3},
     {"_lineagedp_split_variants_cpp", (DL_FUNC) &_lineagedp_split_variants_cpp, 11},
     {NULL, NULL, 0}
 };

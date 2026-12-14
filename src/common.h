@@ -86,19 +86,50 @@ struct LgamCache {
 struct LgamTable {
   static const int BITS = 14;
   static const int SLOTS = 1 << BITS;
+  uint64_t mask;
   std::vector<double> key, val;
-  LgamTable() : key(SLOTS, R_NaN), val(SLOTS, 0.0) {}
+  explicit LgamTable(int bits = BITS)
+      : mask((uint64_t(1) << bits) - 1), key(size_t(1) << bits, R_NaN), val(size_t(1) << bits, 0.0) {}
   double get(double x) {
     uint64_t bits;
     std::memcpy(&bits, &x, sizeof bits);
     bits ^= bits >> 29;
     bits *= 0xbf58476d1ce4e5b9ULL;
     bits ^= bits >> 32;
-    const int q = static_cast<int>(bits & (SLOTS - 1));
+    const size_t q = static_cast<size_t>(bits & mask);
     if (key[q] == x) return val[q];  // never true for NaN, so NaN is never stored as a hit
     const double g = lgam(x);
     if (x == x) {
       key[q] = x;
+      val[q] = g;
+    }
+    return g;
+  }
+};
+
+// std::log(num / den) by its two arguments, in a direct-mapped table that is never cleared (log is a pure
+// function). get(num, den) returns exactly std::log(num / den): a slot is reused only when it holds the
+// same two doubles. For the label term of a draw, which every live cluster computes for every observation
+// though few clusters' label counts change between two draws.
+struct LogRatioTable {
+  static const int BITS = 14;
+  static const int SLOTS = 1 << BITS;
+  std::vector<double> kn, kd, val;
+  LogRatioTable() : kn(SLOTS, R_NaN), kd(SLOTS, R_NaN), val(SLOTS, 0.0) {}
+  double get(double num, double den) {
+    uint64_t a, b;
+    std::memcpy(&a, &num, sizeof a);
+    std::memcpy(&b, &den, sizeof b);
+    uint64_t h = a ^ (b * 0x9e3779b97f4a7c15ULL);
+    h ^= h >> 29;
+    h *= 0xbf58476d1ce4e5b9ULL;
+    h ^= h >> 32;
+    const int q = static_cast<int>(h & (SLOTS - 1));
+    if (kn[q] == num && kd[q] == den) return val[q];  // never true for NaN
+    const double g = std::log(num / den);
+    if (num == num && den == den) {
+      kn[q] = num;
+      kd[q] = den;
       val[q] = g;
     }
     return g;

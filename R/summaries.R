@@ -198,8 +198,15 @@ item_mix <- function(data, group = NULL, item_weights = NULL, part_weights = NUL
   if (is.null(group)) group <- rep("all", nrow(data))
   stopifnot(length(group) == nrow(data))
 
-  m <- tapply(x, list(group = as.character(group), item = key), sum, default = 0)
-  m <- unclass(m)
+  # As tapply(x, list(group = as.character(group), item = key), sum, default = 0), without a call to sum()
+  # per cell: the same factors (levels, so the same rows and columns), and each cell's values added in data
+  # order as sum() adds them (cell_sums_cpp), so every number is the one tapply gives.
+  g <- factor(as.character(group))
+  k <- factor(key)
+  ng <- nlevels(g)
+  cell <- as.integer(g) + ng * (as.integer(k) - 1L)
+  m <- array(cell_sums_cpp(cell, as.numeric(x), as.double(ng) * nlevels(k)), dim = c(ng, nlevels(k)),
+             dimnames = list(group = levels(g), item = levels(k)))
   m / rowSums(m)
 }
 

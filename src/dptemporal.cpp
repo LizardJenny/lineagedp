@@ -351,13 +351,16 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
   for (int g = 0; g < n_ghost; g++)
     for (int e = g_lab_ptr[g]; e < g_lab_ptr[g + 1]; e++) bag[n_in + g].push_back(g_lab[e]);
   // Log predictive of observation i's names under a cluster with label counts cl (and total tot).
+  // Speed (bit for bit): log(num / den) is looked up by its two arguments (LogRatioTable), as few clusters'
+  // label counts change between two draws.
+  LogRatioTable log_ratio;
   auto lab_pred = [&](int i, const std::vector<double>& carry, const std::vector<double>& now, double tot) {
     double s = 0;
     const std::vector<int>& B = bag[i];
     for (size_t j = 0; j < B.size(); j++) {
       const double num = carry[B[j]] + now[B[j]] + lb;
       const double den = tot + Lt * lb;
-      s += std::log(num / (j ? den + j : den));
+      s += log_ratio.get(num, j ? den + j : den);
     }
     return s;
   };
@@ -903,11 +906,11 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
     return mx + std::log(a) - std::log(W);
   };
 
-  // lgam by argument, for the arguments that repeat across the clusters of one draw (clusters with the
+  // lgam by argument, for the arguments that repeat across the clusters of one draw (clusters with the same
   // same total, such as the one-observation clusters of a first slice). Exact: a stored value is used only
   // for the same double argument.
-  LgamCache lgam_cache;
-  auto lgam_with = [&](double x) { return lgam_cache.get(x); };
+  LgamTable lgam_lik_table(16);
+  auto lgam_with = [&](double x) { return lgam_lik_table.get(x); };
 
   // Draw a cluster for observation i (already removed from its old one). Returns a new cluster's index
   // if the draw is "new".
@@ -947,7 +950,6 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
       }
     }
 
-    lgam_cache.clear();
     int c = 0;
     for (int k : ks) {
       Cluster& cl = K[k];
@@ -1872,7 +1874,12 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
             const Cluster& c = K[k];
             const double w = c.n_now + c.mass;
             double sc = lgam(w + g) - lgam(w) + lgam(c.lik_total + Vb) - lgam(c.lik_total + XG + Vb);
-            for (int v : group_tok) sc += lgam(c.T(v) + b + group_count[v]) - lgam(c.T(v) + b);
+            // lgam(T + b) is the cluster's cached lgt (kept equal to lgam(tot + b) wherever tot changes), and
+            // lgam(T + b + count) comes from the table by its argument: the same doubles as calling lgam.
+            for (int v : group_tok) {
+              const double tb = c.T(v) + b;
+              sc += lgt_table.get(tb + group_count[v]) - c.G(v);
+            }
             if (lam > 0 && acc_on) {
               sc += lam * (acc_lml_k(k, false, yl, g) - acc_lml_k(k, false, -1, 0));
             } else if (lam > 0) {

@@ -197,7 +197,20 @@ lineage_tree <- function(fit,
     rest_of <- function(members, own_share) {
       (total - own_share * length(members)) / (length(all_members) - length(members))
     }
-    held_by <- function(codes) vapply(held[all_members], function(h) mean(codes %in% h), 0)
+    # Share of `codes` each observation of the node holds: mean(codes %in% h) for each one's items h. The
+    # counts are taken at once, and mean() is called once per count (0 .. length(codes)), so every share is
+    # the double mean() gives.
+    held_node <- held[all_members]
+    held_obs <- rep.int(seq_along(all_members), lengths(held_node))
+    held_codes <- unlist(held_node, use.names = FALSE)
+    held_by <- function(codes) {
+      m <- length(codes)
+      in_codes <- logical(length(item_names))
+      in_codes[codes] <- TRUE
+      k <- tabulate(held_obs[in_codes[held_codes]], nbins = length(all_members))
+      share <- vapply(0:m, function(j) mean(rep(c(TRUE, FALSE), c(j, m - j))), 0)
+      stats::setNames(share[k + 1L], names(held_node))
+    }
 
     offshoots <- list()
     sigs <- list()
