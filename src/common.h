@@ -136,10 +136,23 @@ struct Obs {
 // Turn the rows (observation index, token key, weighted count) into one sparse vector per observation.
 // Token ids are handed out in order of first appearance across all rows; V is set to their number. Rows
 // with zero weight are dropped (an item can be given weight 0 to ignore it).
+//
+// `seed` (optional) is a vocabulary to start from: its keys get ids 0, 1, ... in order, whether or not any row
+// holds them, and new keys follow (lineage_update() continues a fit with the vocabulary it ended with).
+// `keys` (optional) receives every key, by id.
 inline std::vector<Obs> tokenise(const IntegerVector& row_obs, const CharacterVector& row_key,
-                                 const NumericVector& row_x, int n, int& V) {
+                                 const NumericVector& row_x, int n, int& V,
+                                 const CharacterVector* seed = nullptr,
+                                 std::vector<std::string>* keys = nullptr) {
   std::vector<Obs> obs(n);
   std::unordered_map<std::string, int> vocab;
+  if (keys) keys->clear();
+  if (seed) {
+    for (R_xlen_t q = 0; q < seed->size(); q++) {
+      const std::string key = as<std::string>((*seed)[q]);
+      if (vocab.emplace(key, static_cast<int>(vocab.size())).second && keys) keys->push_back(key);
+    }
+  }
   std::vector<std::unordered_map<int, int>> where(n);  // token id -> position within obs[i]
 
   const R_xlen_t R = row_obs.size();
@@ -154,6 +167,7 @@ inline std::vector<Obs> tokenise(const IntegerVector& row_obs, const CharacterVe
     if (it == vocab.end()) {
       t = static_cast<int>(vocab.size());
       vocab.emplace(key, t);
+      if (keys) keys->push_back(key);
     } else {
       t = it->second;
     }

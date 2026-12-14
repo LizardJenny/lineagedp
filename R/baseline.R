@@ -36,6 +36,7 @@
 #' @param half_life Half-life of the carried counts, in days (`"rcrp"` only).
 #' @param holdout Optional observations to leave out and score, as for [lineage_fit()]. For `"static"`
 #'   and `"weekly"` only the `within` score means anything: there is no earlier slice to forecast from.
+#' @param smoothing As for [lineage_fit()] (`"rcrp"` only).
 #' @param link_threshold,memory,min_size For `"weekly"`: the largest Hellinger distance accepted as a
 #'   link (0 to 1), how many slices back a lineage can still be matched, and the smallest cluster linked.
 #'
@@ -81,8 +82,10 @@ lineage_baseline <- function(data,
                              holdout = NULL,
                              link_threshold = 0.39,
                              memory = 8,
-                             min_size = 5) {
+                             min_size = 5,
+                             smoothing = c("forward", "all")) {
   method <- match.arg(method)
+  smoothing <- match.arg(smoothing)
   stopifnot(is.data.frame(data))
   if (!all(c("obs", "item", "count") %in% names(data))) {
     stop("`data` needs the columns obs, item and count", call. = FALSE)
@@ -104,7 +107,7 @@ lineage_baseline <- function(data,
 
   if (method == "rcrp") {
     fit <- do.call(fit_temporal, c(list(data = data, date = date, carry = 0, flux_carry = 0, rho = 1,
-                                        slice_days = slice_days, origin = origin), common))
+                                        slice_days = slice_days, origin = origin, smoothing = smoothing), common))
     return(as_baseline(fit, method, list()))
   }
 
@@ -180,6 +183,7 @@ lineage_baseline <- function(data,
 
 as_baseline <- function(fit, method, extra) {
   fit$params$method <- method
+  fit$state <- NULL  # lineage_update() continues lineage_fit() fits only
   if (method == "rcrp") fit$params[c("carry", "flux_carry")] <- list(0, 0)
   for (k in names(extra)) fit[[k]] <- extra[[k]]
   class(fit) <- c("lineage_baseline", "lineage_fit")

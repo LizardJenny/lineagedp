@@ -28,6 +28,22 @@
 #' so a big lineage cannot absorb everything near it and a small one is not forgotten after a quiet
 #' week.
 #'
+#' @section Forward smoothing:
+#' Each lineage's item mix is smoothed by `beta` per item, and its label mix by `label_beta` per label.
+#' With `smoothing = "forward"` (the default), a slice counts only the items and labels seen so far: the
+#' items of the observations in it and in earlier slices, and the labels whose running count has reached
+#' `min_label` by then (an observation whose label reaches `min_label` only later is unlabelled in its
+#' slice). So no slice depends on later data: a fit of the first weeks is the start of a fit of a longer
+#' period, bit for bit, and [lineage_update()] can continue a fit exactly. Held-out `ahead` scores, too,
+#' then use nothing from later slices. The default strength of the label accuracy prior (`label_beta` per
+#' label) and the default mass of a card pool (`beta` per item in the pool) follow the labels and items
+#' seen so far in the same way.
+#'
+#' With `smoothing = "all"`, every slice is smoothed over all the data's items and labels, as in the
+#' paper's JavaScript, which it reproduces to the last draw. An item first seen late in the data then
+#' changes the earlier slices a little, so such a fit cannot be continued. The two give the same fit when
+#' every item and label is seen in the first slice.
+#'
 #' @section Weights:
 #' All domain knowledge enters through weights; with none, every copy of every item counts 1.
 #' `item_weights` lowers (or raises) the weight of named items. Use it for items found in most
@@ -198,12 +214,14 @@
 #'   to 1, a named vector of per-name shares with one unnamed entry for all other names, or the result of
 #'   [label_accuracy()]. `NULL` uses the flat prior.
 #' @param label_strength Total of the Dirichlet name prior with `label_accuracy`. `NULL`: the strength
-#'   estimated by [label_accuracy()] if it is given, else `L * label_beta` (the flat prior's total).
+#'   estimated by [label_accuracy()] if it is given, else `L * label_beta` (the flat prior's total), with
+#'   `L` the labels in use (in each slice, with forward smoothing).
 #' @param label_accuracy_half_life Half-life in days of the accuracy's pull towards `1 / L`, away from
 #'   `label_accuracy_date`. `Inf` (the default): no drift.
 #' @param label_accuracy_date The date the accuracy holds on (for example the end of the calibration
 #'   period). `NULL`: the start of the first slice.
-#' @param min_label A label needs at least this many observations to be used.
+#' @param min_label A label needs at least this many observations to be used (with forward smoothing,
+#'   this many so far: it is used from the slice its running count reaches `min_label`).
 #' @param group_start Place each slice's observations that share a label together, as a group, before the
 #'   sweeps (the default). `FALSE` places them one at a time after the first slice (see the Labels section).
 #' @param min_mass A cluster whose carried mass falls below this is closed.
@@ -232,6 +250,10 @@
 #'   the first time has no carried weight in any lineage, so it counts as evidence for a new lineage, and
 #'   items no longer asked keep prior weight no observation can use. The pooled mix comes from the fitted
 #'   observations only, but held-out observations scored `ahead` then know which items the slice asks.
+#' @param smoothing `"forward"` (the default): each slice's item and label smoothing counts only the items
+#'   and labels seen so far, so no slice depends on later data and the fit can be continued with
+#'   [lineage_update()]. `"all"`: every slice is smoothed over the whole data's items and labels, the
+#'   paper's model (see the Forward smoothing section).
 #' @param verbose Print a line after each slice is fitted, to follow a long fit: the slice, its
 #'   observations, the lineages used in it, the lineages still open (carried) and the time elapsed.
 #'   Printing does not change the fit: a verbose fit is the same, to the last draw, as a quiet one.
@@ -264,12 +286,17 @@
 #'     lineage: every new lineage is opened from the base measure, with no parent.}
 #'   \item{`restarts`}{With `restarts` above 1, one row per run: `restart`, `seed`, `log_joint` (summed
 #'     over slices) and `chosen`. `NULL` otherwise.}
+#'   \item{`runs`}{With `restarts` above 1, every run's fit, for [lineage_update()] to continue them all.}
 #'   \item{`heldout`}{With `holdout`, one row per held-out observation: `obs`, and its log predictive
 #'     probability `ahead` (before its slice is fitted, as a forecast) and `within` (after).}
 #'   \item{`params`}{The settings, the labels used, the vocabulary size and the per-slice decay.}
+#'   \item{`state`}{The state the sampler ended in, for [lineage_update()] to continue the fit with later
+#'     observations and for [predict.lineage_fit()]: the lineages still open with their carried item and
+#'     label counts, the random number generator and the vocabulary. Keeping it changes no result.}
 #' }
 #'
-#' @seealso [lineages()] and [lineage_shares()] to summarise a fit, [plot.lineage_fit()] to draw it,
+#' @seealso [lineage_update()] to add later observations to a fit,
+#'   [lineages()] and [lineage_shares()] to summarise a fit, [plot.lineage_fit()] to draw it,
 #'   [lineage_seeds()] to check it against other seeds, [lineage_variants()] to split lineages into variants,
 #'   [simulate_lineages()] for test data.
 #'
@@ -335,6 +362,7 @@ lineage_fit <- function(data,
                         split_guard_parts = NULL,
                         split_guard_drop = NULL,
                         carry_items = c("all", "asked"),
+                        smoothing = c("forward", "all"),
                         verbose = FALSE) {
   if (!(is.numeric(restarts) && length(restarts) == 1 && is.finite(restarts) && restarts >= 1 &&
         restarts == round(restarts))) {
@@ -395,24 +423,31 @@ lineage_fit <- function(data,
                split_guard_parts = split_guard_parts,
                split_guard_drop = split_guard_drop,
                carry_items = carry_items,
+               smoothing = smoothing,
                verbose = verbose)
   if (restarts == 1) return(run(seed))
   # Restart r runs the sampler from seed + 100000 (r - 1), so restart 1 is the fit at `seed` itself, and
   # the fit with the highest log joint (summed over slices) is kept.
   seeds <- seed + 100000 * (seq_len(restarts) - 1)
-  best <- NULL
-  lj <- numeric(restarts)
-  for (r in seq_len(restarts)) {
+  runs <- lapply(seq_len(restarts), function(r) {
     if (verbose) message(sprintf("restart %d/%d (seed %s)", r, restarts, format(seeds[r])))
-    f <- run(seeds[r])
-    lj[r] <- sum(f$slices$log_joint)
-    if (is.null(best) || lj[r] > max(lj[seq_len(r - 1)])) best <- f
-  }
+    run(seeds[r])
+  })
+  pick_restart(runs, seeds, seed, restarts)
+}
+
+# Keep the run with the highest log joint, summed over slices (the first of equal ones). Each run's fit is
+# kept in `runs` (with its state), so that lineage_update() can continue every run and pick again over all
+# the slices, as one fit of all the data with restarts would.
+pick_restart <- function(runs, seeds, seed, restarts = length(runs)) {
+  lj <- vapply(runs, function(f) sum(f$slices$log_joint), 0)
   chosen <- which.max(lj)
-  best$restarts <- data.frame(restart = seq_len(restarts), seed = seeds, log_joint = lj,
-                              chosen = seq_len(restarts) == chosen)
+  best <- runs[[chosen]]
+  best$restarts <- data.frame(restart = seq_along(runs), seed = seeds, log_joint = lj,
+                              chosen = seq_along(runs) == chosen)
   best$params$seed <- seed
   best$params$restarts <- restarts
+  if (!is.null(best$state)) best$runs <- runs
   best
 }
 
@@ -468,7 +503,16 @@ fit_temporal <- function(data,
                          split_guard_drop = NULL,
                          rho = 0,
                          carry_items = c("all", "asked"),
-                         verbose = FALSE) {
+                         verbose = FALSE,
+                         smoothing = c("forward", "all"),
+                         previous = NULL,
+                         keep_state = TRUE) {
+  # The model's settings as given, for lineage_update() to continue the fit with.
+  model_args <- mget(setdiff(names(formals(sys.function())),
+                             c("data", "date", "label", "holdout", "verbose", "previous", "keep_state")))
+  # previous: a fit to continue (lineage_update()); its state says where it stopped.
+  res <- if (is.null(previous)) NULL else previous$state
+
   # ---- Check the arguments -------------------------------------------------------------------------
   if (!is.data.frame(data)) stop("`data` must be a data frame", call. = FALSE)
   missing_cols <- setdiff(c("obs", "item", "count"), names(data))
@@ -477,6 +521,12 @@ fit_temporal <- function(data,
   }
 
   carry_items <- match.arg(carry_items)
+  smoothing <- match.arg(smoothing)
+  forward <- smoothing == "forward"
+  if (!is.null(res) && !forward) {
+    stop("lineage_update() needs a fit with smoothing = \"forward\": with \"all\", the later data changes ",
+         "the earlier slices, so the fit cannot be continued. Refit with all the data.", call. = FALSE)
+  }
   if (carry_items == "asked" && rho > 0) {
     stop("`carry_items = \"asked\"` needs `rho = 0`", call. = FALSE)
   }
@@ -617,28 +667,6 @@ fit_temporal <- function(data,
     labs <- trimws(labs)
   }
 
-  # Rare labels carry little information and add a category each, so they are dropped. The sampler
-  # numbers labels 0, 1, ... from the most common; ties go alphabetically (radix sort, so the order
-  # does not depend on the locale).
-  label_counts <- if (multi) table(unlist(bags)) else table(labs[labs != ""])
-  labels_used <- as.character(names(label_counts)[label_counts >= min_label])
-  if (length(labels_used) > 0) {
-    by_count <- order(-as.integer(label_counts[labels_used]), labels_used, method = "radix")
-    labels_used <- labels_used[by_count]
-  }
-  lab_ptr <- integer(0)
-  lab_idx <- integer(0)
-  if (multi) {
-    # Names below min_label are dropped from each bag; y is the first name left (it guides the start).
-    idx <- lapply(bags, function(b) { k <- match(b, labels_used) - 1L; k[!is.na(k)] })
-    lab_ptr <- c(0L, cumsum(lengths(idx)))
-    lab_idx <- as.integer(unlist(idx))
-    y <- vapply(idx, function(k) if (length(k)) k[1] else -1L, 0L)
-  } else {
-    y <- match(labs, labels_used) - 1L
-    y[is.na(y)] <- -1L  # -1: no label
-  }
-
   held <- if (is.null(holdout)) logical(0) else as.logical(per_obs(holdout, ids, "holdout"))
   if (anyNA(held)) stop("`holdout` must be TRUE or FALSE for every observation", call. = FALSE)
 
@@ -650,7 +678,18 @@ fit_temporal <- function(data,
 
   # Slice 0 starts on the last day lined up with `origin` that is on or before the earliest date.
   t0 <- min(as.numeric(dates))
-  if (!is.null(origin)) {
+  if (!is.null(res)) {
+    # Continuing a fit: its slices go on, and every new observation must fall in a slice it has not fitted.
+    t0 <- res$t0
+    first_new <- t0 + res$sampler$start * slice_days
+    early <- which(as.numeric(dates) < first_new)
+    if (length(early)) {
+      stop("lineage_update() can only add observations dated ", format(as.Date(first_new, origin = "1970-01-01")),
+           " or later, after the last slice the fit covers (observation ", ids[early[1]], " is dated ",
+           format(dates[early[1]]), "). To add observations to slices already fitted, refit with all the data.",
+           call. = FALSE)
+    }
+  } else if (!is.null(origin)) {
     origin_day <- if (length(origin) == 1) as.numeric(tryCatch(as.Date(origin), error = function(e) NA)) else NA
     if (is.na(origin_day)) stop("`origin` must be one date or \"YYYY-MM-DD\" string", call. = FALSE)
     origin <- as.Date(origin_day, origin = "1970-01-01")
@@ -666,6 +705,78 @@ fit_temporal <- function(data,
     p_sl <- rep(flux_detect, n_sl)
     p_sl[match(keys, starts)] <- as.numeric(flux_prior)
     flux_logodds <- stats::qlogis(p_sl)
+  }
+
+  # ---- Labels --------------------------------------------------------------------------------------
+  # Rare labels carry little information and add a category each, so they are dropped. With smoothing =
+  # "all" (the paper's JavaScript) a label is used if it is seen min_label times in all the data, and the
+  # sampler numbers labels 0, 1, ... from the most common; ties go alphabetically (radix sort, so the order
+  # does not depend on the locale). With "forward", a label is used from the slice in which its running
+  # count reaches min_label (an observation in an earlier slice has it as no name), and labels are numbered
+  # by that slice, then by their running count then, then alphabetically, so no slice depends on later data.
+  obs_slice <- floor((as.numeric(dates) - t0) / slice_days)
+  names_of <- if (multi) bags else lapply(labs, function(l) if (l == "") character(0) else l)
+  nm_all <- unlist(names_of)
+  label_counts <- table(nm_all)
+  label_counts <- stats::setNames(as.integer(label_counts), names(label_counts))
+  lab_from <- integer(0)
+  lab_at <- integer(0)
+  if (forward) {
+    prev <- if (is.null(res)) integer(0) else res$label_counts
+    keys <- union(names(prev), names(label_counts))
+    total <- stats::setNames(integer(length(keys)), keys)
+    total[names(prev)] <- prev
+    total[names(label_counts)] <- total[names(label_counts)] + label_counts
+    from <- stats::setNames(rep(NA_integer_, length(keys)), keys)
+    at <- from
+    if (!is.null(res) && length(res$lab_from)) {
+      from[names(res$lab_from)] <- res$lab_from
+      at[names(res$lab_at)] <- res$lab_at
+    }
+    by_label <- split(rep(obs_slice, lengths(names_of)), factor(nm_all, levels = keys))
+    for (k in keys[is.na(from)]) {
+      sl <- sort(by_label[[k]])
+      c0 <- if (k %in% names(prev)) prev[[k]] else 0L
+      hit <- which(c0 + seq_along(sl) >= min_label)[1]
+      if (!is.na(hit)) {
+        from[[k]] <- as.integer(sl[hit])
+        at[[k]] <- as.integer(c0 + sum(sl <= sl[hit]))
+      }
+    }
+    used <- as.character(names(from)[!is.na(from)])
+    labels_used <- used[order(from[used], -at[used], used, method = "radix")]
+    lab_from <- stats::setNames(as.integer(from[labels_used]), labels_used)
+    lab_at <- stats::setNames(as.integer(at[labels_used]), labels_used)
+    label_counts <- total
+    # An observation's names are those already in use in its slice.
+    keep_name <- function(b, s) b[!is.na(lab_from[b]) & lab_from[b] <= s]
+    names_of <- Map(keep_name, names_of, obs_slice)
+  } else {
+    labels_used <- as.character(names(label_counts)[label_counts >= min_label])
+    if (length(labels_used) > 0) {
+      by_count <- order(-as.integer(label_counts[labels_used]), labels_used, method = "radix")
+      labels_used <- labels_used[by_count]
+    }
+  }
+  lab_ptr <- integer(0)
+  lab_idx <- integer(0)
+  if (multi) {
+    # Names below min_label are dropped from each bag; y is the first name left (it guides the start).
+    idx <- lapply(names_of, function(b) { k <- match(b, labels_used) - 1L; k[!is.na(k)] })
+    lab_ptr <- c(0L, cumsum(lengths(idx)))
+    lab_idx <- as.integer(unlist(idx))
+    y <- vapply(idx, function(k) if (length(k)) k[1] else -1L, 0L)
+  } else {
+    y <- match(vapply(names_of, function(b) if (length(b)) b[1] else NA_character_, ""), labels_used) - 1L
+    y[is.na(y)] <- -1L  # -1: no label
+  }
+
+  # Forward smoothing numbers the tokens by the slice they first appear in (then by row), so that the
+  # tokens of later slices come after those of earlier ones whatever the order of the rows. Rows of one
+  # observation keep their order.
+  if (forward) {
+    row_slice <- obs_slice[match(as.character(data$obs), ids)]
+    data <- data[order(row_slice, seq_len(nrow(data)), method = "radix"), , drop = FALSE]
   }
 
   # ---- One value per row ---------------------------------------------------------------------------
@@ -706,8 +817,12 @@ fit_temporal <- function(data,
   }
 
   # Label-accuracy prior: one accuracy per label used, its strength, and the day it holds on.
-  acc <- accuracy_prior(label_accuracy, labels_used, label_strength, label_beta,
+  acc <- accuracy_prior(label_accuracy, labels_used, label_strength, label_beta, forward = forward,
                         label_accuracy_half_life, label_accuracy_date, t0)
+  # Forward fits with the default strength (label_beta per name): the sampler sets it slice by slice, per name
+  # in use, as a strength from the whole data's names would depend on later data.
+  acc_per_name <- forward && !is.null(label_accuracy) && is.null(label_strength) &&
+    !(inherits(label_accuracy, "label_accuracy") && !is.null(label_accuracy$strength))
 
   # ---- Fit -----------------------------------------------------------------------------------------
   # Card pool for the switch: per slice, the token ids (as the sampler numbers them: first appearance among
@@ -716,7 +831,9 @@ fit_temporal <- function(data,
   pool <- list(ptr = integer(0), idx = integer(0), mass = NA_real_)
   if (!is.null(flux_pool)) {
     keep <- x > 0
-    tok_ids <- unique(token[keep]); tok_item <- item[keep][match(tok_ids, token[keep])]
+    # Token ids as the sampler numbers them: a continued fit's vocabulary first, then new tokens.
+    tok_ids <- unique(c(if (!is.null(res)) res$sampler$vocab, token[keep]))
+    tok_item <- sub("^[^\r]*\r", "", tok_ids)
     n_sl <- floor((max(as.numeric(dates)) - t0) / slice_days) + 1
     s_from <- t0 + (seq_len(n_sl) - 1) * slice_days; s_to <- s_from + slice_days
     fp_item <- as.character(flux_pool$item); fp_a <- as.numeric(as.Date(flux_pool$start)); fp_b <- as.numeric(as.Date(flux_pool$end))
@@ -727,7 +844,9 @@ fit_temporal <- function(data,
       idx[[s]] <- which(!ruled | tok_item %in% ok_items) - 1L
     }
     sizes <- lengths(idx)
-    mass <- if (is.null(flux_pool_mass)) beta * stats::median(sizes) else flux_pool_mass
+    # Default mass: beta x the median pool size with "all"; with "forward", beta per token of each slice's pool
+    # (seen so far), set in the sampler, as a median over all slices would depend on later data.
+    mass <- if (!is.null(flux_pool_mass)) flux_pool_mass else if (forward) -1 else beta * stats::median(sizes)
     pool <- list(ptr = c(0L, cumsum(sizes)), idx = as.integer(unlist(idx)), mass = as.numeric(mass))
   }
 
@@ -735,7 +854,7 @@ fit_temporal <- function(data,
     row_obs = match(as.character(data$obs), ids) - 1L,
     row_key = token,
     row_x = x,
-    n = n,
+    n_in = n,
     y = as.integer(y),
     L = length(labels_used),
     day = as.numeric(dates),
@@ -779,7 +898,8 @@ fit_temporal <- function(data,
     lab_ptr = as.integer(lab_ptr),
     lab_idx = as.integer(lab_idx),
     acc_p = acc$p,
-    acc_c = acc$strength,
+    # Forward with the default strength (label_beta per name): per name in use, set slice by slice.
+    acc_c_in = if (acc_per_name) -label_beta else acc$strength,
     acc_half = acc$half_life,
     acc_day = acc$day,
     rho = rho,
@@ -790,40 +910,59 @@ fit_temporal <- function(data,
     pool_idx = pool$idx,
     pool_mass = pool$mass,
     carry_asked = as.integer(carry_items == "asked"),
-    verbose = as.integer(isTRUE(verbose))
+    verbose = as.integer(isTRUE(verbose)),
+    resume_in = if (is.null(res)) NULL else res$sampler,
+    keep_state = as.integer(isTRUE(keep_state)),
+    forward = as.integer(forward),
+    lab_from = as.integer(lab_from)
   )
+  # Ghost observations (see the sampler) follow the n given; only those n are reported.
+  out$z <- out$z[seq_len(n)]
+  out$slice <- out$slice[seq_len(n)]
+  out$ahead <- out$ahead[seq_len(n)]
+  out$within <- out$within[seq_len(n)]
 
   # ---- Tidy the output -----------------------------------------------------------------------------
   # The sampler's cluster ids are internal. Renumber lineages 1, 2, ... in the order they first
-  # appear (by slice, then by the observations' order), so ids are stable and readable.
+  # appear (by slice, then by the observations' order), so ids are stable and readable. A continued fit
+  # keeps the earlier fit's numbers and goes on from them, as one fit of all the observations would.
   z <- out$z
   z[z < 0] <- NA_integer_  # held out
-  first_seen <- unique(z[order(out$slice)])
+  first_seen <- unique(c(if (!is.null(res)) res$first_seen, z[order(out$slice)]))
   first_seen <- first_seen[!is.na(first_seen)]
   z_raw <- match(z, first_seen)
   cluster_id <- match(out$cl_id, first_seen)
 
   # Merges: follow each merged lineage to the one it joined (chains included). Every lineage merged had
-  # observations, so its id is in first_seen.
+  # observations, so its id is in first_seen. A continued fit's merges follow the earlier fit's (and the
+  # merges pending at its end), and they apply to the earlier observations too.
   merge_table <- NULL
   z <- z_raw
+  pending <- NULL
   if (merge) {
-    merged <- match(out$merges$merged, first_seen)
-    into <- match(out$merges$into, first_seen)
-    alias <- seq_along(first_seen)
-    for (m in seq_along(merged)) alias[alias == merged[m]] <- into[m]
-    z <- alias[z_raw]
     merge_table <- data.frame(
       slice = out$merges$slice + 1L,
-      merged = merged,
-      into = into,
+      merged = match(out$merges$merged, first_seen),
+      into = match(out$merges$into, first_seen),
       cos = out$merges$cos,
       log_bf = out$merges$log_bf
     )
+    if (!is.null(res)) merge_table <- rbind(previous$merges, res$pending_merges, merge_table)
+    alias <- seq_along(first_seen)
+    for (m in seq_len(nrow(merge_table))) alias[alias == merge_table$merged[m]] <- merge_table$into[m]
+    z <- alias[z_raw]
+    if (!is.null(out$state)) {
+      pm <- out$state$pending_merges
+      pending <- data.frame(slice = pm$slice + 1L, merged = match(pm$merged, first_seen),
+                            into = match(pm$into, first_seen), cos = pm$cos, log_bf = pm$log_bf)
+    }
   }
 
   n_slices <- length(out$slice_n)
   first_day <- as.Date(out$t0, origin = "1970-01-01")
+  # A continued fit reports only the slices it fitted here, then adds them to the earlier fit's.
+  new_slices <- seq(if (is.null(res)) 1L else res$sampler$start + 1L, length.out = n_slices -
+                      (if (is.null(res)) 0L else res$sampler$start))
 
   obs_table <- data.frame(
     obs = ids,
@@ -835,16 +974,16 @@ fit_temporal <- function(data,
   )
   if (merge) obs_table$lineage_raw <- z_raw
   slice_table <- data.frame(
-    slice = seq_len(n_slices),
-    from = first_day + (seq_len(n_slices) - 1) * slice_days,
-    n = out$slice_n,
-    flux = out$flux,
-    log_joint = out$log_joint
+    slice = new_slices,
+    from = first_day + (new_slices - 1) * slice_days,
+    n = out$slice_n[new_slices],
+    flux = out$flux[new_slices],
+    log_joint = out$log_joint[new_slices]
   )
   if (flux_detect > 0) {
-    slice_table$flux_p <- out$flux_p
-    slice_table$flux_lbf <- out$flux_lbf
-    if (!is.null(flux_pool)) slice_table$pool <- out$flux_pool_n
+    slice_table$flux_p <- out$flux_p[new_slices]
+    slice_table$flux_lbf <- out$flux_lbf[new_slices]
+    if (!is.null(flux_pool)) slice_table$pool <- out$flux_pool_n[new_slices]
   }
   cluster_table <- data.frame(
     slice = out$cl_slice + 1L,
@@ -898,7 +1037,8 @@ fit_temporal <- function(data,
     label_weight = label_weight,
     label_beta = label_beta,
     label_accuracy = if (length(acc$p)) {
-      list(accuracy = stats::setNames(acc$p, labels_used), strength = acc$strength,
+      list(accuracy = stats::setNames(acc$p, labels_used),
+           strength = if (acc_per_name) label_beta * length(labels_used) else acc$strength,
            half_life = label_accuracy_half_life, date = as.Date(acc$day, origin = "1970-01-01"))
     },
     min_label = min_label,
@@ -919,10 +1059,22 @@ fit_temporal <- function(data,
     labels_used = labels_used,
     vocabulary = out$V,
     delta = out$delta,
-    rho = rho
+    rho = rho,
+    smoothing = smoothing
   )
 
-  structure(
+  # What lineage_update() needs to go on from the last slice: the sampler's state (see dp_temporal_cpp),
+  # the internal ids of the lineages in order, the label counts so far, and the settings.
+  state <- NULL
+  if (!is.null(out$state)) {
+    sampler <- out$state
+    sampler$pending_merges <- NULL
+    state <- list(sampler = sampler, t0 = out$t0, first_seen = first_seen, labels_used = labels_used,
+                  label_counts = label_counts, lab_from = lab_from, lab_at = lab_at, pending_merges = pending,
+                  model_args = model_args)
+  }
+
+  fit <- structure(
     list(
       obs = obs_table,
       slices = slice_table,
@@ -935,6 +1087,39 @@ fit_temporal <- function(data,
     ),
     class = "lineage_fit"
   )
+  if (!is.null(previous)) fit <- join_fits(previous, fit)
+  fit$state <- state
+  fit
+}
+
+# A continued fit (lineage_update()): the earlier fit's tables with the new observations' rows added.
+# `new` already holds the merges of both (and its lineage ids follow on from the earlier fit's).
+join_fits <- function(old, new) {
+  out <- new
+  obs_old <- old$obs
+  if (!is.null(new$merges)) {
+    # Merges in the new slices can rename earlier observations' lineages, as in one fit of everything.
+    alias <- seq_len(max(c(obs_old$lineage_raw, new$obs$lineage_raw, new$merges$into), na.rm = TRUE))
+    for (m in seq_len(nrow(new$merges))) alias[alias == new$merges$merged[m]] <- new$merges$into[m]
+    obs_old$lineage <- alias[obs_old$lineage_raw]
+  }
+  out$obs <- rbind(obs_old, new$obs)
+  out$slices <- rbind(old$slices, new$slices)
+  out$clusters <- rbind(old$clusters, new$clusters)
+  out$heldout <- if (is.null(old$heldout) && is.null(new$heldout)) NULL else rbind(old$heldout, new$heldout)
+  out$splits <- if (is.null(old$splits)) new$splits else rbind(old$splits, new$splits)
+  if (!is.null(old$split_merge)) {
+    out$split_merge$tried <- old$split_merge$tried + new$split_merge$tried
+    out$split_merge$taken <- old$split_merge$taken + new$split_merge$taken
+    out$split_merge$guarded <- old$split_merge$guarded + new$split_merge$guarded
+  }
+  out$restarts <- old$restarts
+  # The settings are the earlier fit's (lineage_update() passes them on), with the labels, vocabulary and
+  # added flux dates as they now stand.
+  out$params$seed <- old$params$seed
+  if (!is.null(old$params$restarts)) out$params$restarts <- old$params$restarts
+  out$params$updates <- c(old$params$updates, max(new$slices$slice))
+  out
 }
 
 # Line up a per-observation argument with the observation ids. Either named by id (any order, extra
@@ -973,7 +1158,10 @@ check_split_guard <- function(guard) {
 
 # The label-accuracy prior's settings for the sampler: `p`, one accuracy per label used (empty when off),
 # `strength`, `half_life` (0: no drift) and `day` (the day the accuracy holds on, as a number).
-accuracy_prior <- function(accuracy, labels_used, strength, label_beta, half_life, date, t0) {
+# With `forward`, the prior is kept even with fewer than two labels (later slices of the fit, or of an update,
+# can have more; the sampler uses it only in slices with two or more), and a default strength is a placeholder
+# (the sampler sets it slice by slice).
+accuracy_prior <- function(accuracy, labels_used, strength, label_beta, half_life, date, t0, forward = FALSE) {
   off <- list(p = numeric(0), strength = 0, half_life = 0, day = NA_real_)
   if (is.null(accuracy)) {
     if (!is.null(strength)) stop("`label_strength` needs `label_accuracy`", call. = FALSE)
@@ -995,7 +1183,7 @@ accuracy_prior <- function(accuracy, labels_used, strength, label_beta, half_lif
     stop("`label_accuracy` needs exactly one unnamed entry: the accuracy of names not listed", call. = FALSE)
   }
   if (anyDuplicated(nm[nm != ""])) stop("`label_accuracy` names a label twice", call. = FALSE)
-  if (is.null(strength)) strength <- L * label_beta
+  if (is.null(strength)) strength <- if (forward) label_beta else L * label_beta
   if (!(is.numeric(strength) && length(strength) == 1 && is.finite(strength) && strength > 0)) {
     stop("`label_strength` must be one positive number", call. = FALSE)
   }
@@ -1007,7 +1195,7 @@ accuracy_prior <- function(accuracy, labels_used, strength, label_beta, half_lif
     day <- if (length(date) == 1) as.numeric(tryCatch(as.Date(date), error = function(e) NA)) else NA
     if (is.na(day)) stop("`label_accuracy_date` must be one date or \"YYYY-MM-DD\" string", call. = FALSE)
   }
-  if (L < 2) return(off)  # one name or none: names carry no information either way
+  if (L < 2 && !forward) return(off)  # one name or none: names carry no information either way
   p <- rep(accuracy[[which(nm == "")]], L)
   hit <- match(labels_used, nm)
   p[!is.na(hit)] <- accuracy[hit[!is.na(hit)]]

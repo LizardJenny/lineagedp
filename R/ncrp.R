@@ -43,6 +43,7 @@
 #' this slice back into its parent ("merge up").
 #'
 #' @inheritParams lineage_fit
+#' @param min_label A label needs at least this many observations to be used.
 #' @param label Optional names as paths: a character vector of dotted names, or a list of character
 #'   vectors (one element per level), laid out like `date`.
 #' @param label_sep Separator of the levels in a character `label`.

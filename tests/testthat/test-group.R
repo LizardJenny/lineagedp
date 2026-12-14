@@ -4,7 +4,7 @@ skip_if_not_installed("jsonlite")
 
 fit_group <- function(g, ...) {
   lineage_fit(g$data, g$date, label = g$name, item_weights = g$item_weights,
-              part_weights = g$part_weights, ...)
+              part_weights = g$part_weights, smoothing = "all", ...)
 }
 
 same_group_as_js <- function(fit, g) {
