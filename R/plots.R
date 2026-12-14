@@ -304,8 +304,7 @@ plot_seeds <- function(
   invisible(runs)
 }
 
-# ---- The views
-# ------------------------------------------------------------------------------
+# ---- The views --------------------------------------------------------------
 
 plot_shares <- function(x, top, style, col, ...) {
   m <- top_shares(x, top, other = style == "stacked")
@@ -685,8 +684,7 @@ plot_diagnostics <- function(x, min_n, ...) {
   }
 }
 
-# ---- Helpers
-# ------------------------------------------------------------------------------
+# ---- Helpers ----------------------------------------------------------------
 
 `%||%` <- function(a, b) if (is.null(a)) b else a
 

@@ -271,8 +271,7 @@ plot_crosstab <- function(
   graphics::box()
 }
 
-# ---- Views of a tuning run
-# ------------------------------------------------------------------------------
+# ---- Views of a tuning run --------------------------------------------------
 
 tune_marks <- function(x, r) {
   best <- r$config == x$results$config[x$best]

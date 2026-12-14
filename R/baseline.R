@@ -248,9 +248,9 @@ lineage_baseline <- function(
     return(as_baseline(fit, method, list()))
   }
 
-  # ---- Weekly: one fit per slice, then link
-  # --------------------------------------------------------- Each slice's data
-  # rows and observations, found once (rows keep their order in `data`).
+  # ---- Weekly: one fit per slice, then link ---------------------------------
+  # Each slice's data rows and observations, found once (rows keep their order
+  # in `data`).
   row_obs <- match(as.character(data$obs), ids)
   rows_by_slice <- split(seq_len(nrow(data)), slice[row_obs])
   fits <- lapply(sort(unique(slice)), function(s) {

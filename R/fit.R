@@ -667,255 +667,64 @@ fit_temporal <- function(
   # stopped.
   res <- if (is.null(previous)) NULL else previous$state
 
-  # ---- Check the arguments
-  # ----------------------------------------------------------------------------
-  if (!is.data.frame(data)) {
-    stop("`data` must be a data frame", call. = FALSE)
-  }
-  missing_cols <- setdiff(c("obs", "item", "count"), names(data))
-  if (length(missing_cols) > 0) {
-    stop(
-      "`data` needs the columns ",
-      paste(missing_cols, collapse = ", "),
-      call. = FALSE
-    )
-  }
-
+  # ---- Check the arguments --------------------------------------------------
+  check_fit_data(data)
   carry_items <- match.arg(carry_items)
   smoothing <- match.arg(smoothing)
   forward <- smoothing == "forward"
-  if (!is.null(res) && !forward) {
-    stop(
-      "lineage_update() needs a fit with smoothing = \"forward\": with ",
-      "\"all\", the later data changes ",
-      "the earlier slices, so the fit cannot be continued. Refit with all the ",
-      "data.",
-      call. = FALSE
-    )
-  }
-  if (carry_items == "asked" && rho > 0) {
-    stop("`carry_items = \"asked\"` needs `rho = 0`", call. = FALSE)
-  }
-  if (carry_items == "asked" && flux_detect > 0) {
-    stop(
-      "`carry_items = \"asked\"` cannot be combined with `flux_detect` yet",
-      call. = FALSE
-    )
-  }
-  if (!(is.numeric(rho) && length(rho) == 1 && is.finite(rho) && rho >= 0)) {
-    stop("`rho` must be one number, 0 or more", call. = FALSE)
-  }
-  # With the decayed counts carried (rho > 0), the rescaled mix can be off
-  # (carry = 0): the plain RCRP.
-  if (rho > 0) {
-    for (arg in c("carry", "flux_carry")) {
-      value <- get(arg)
-      if (
-        !(is.numeric(value) &&
-          length(value) == 1 &&
-          is.finite(value) &&
-          value >= 0)
-      ) {
-        stop("`", arg, "` must be one number, 0 or more", call. = FALSE)
-      }
-    }
-  }
-  positive <- c(
-    if (rho == 0) c("carry", "flux_carry"),
-    "flux_days",
-    "half_life",
-    "slice_days",
-    "alpha",
-    "beta",
-    "label_beta",
-    "min_mass"
+  stop_unless(
+    is.null(res) || forward,
+    "lineage_update() needs a fit with smoothing = \"forward\": with \"all\", ",
+    "the later data changes the earlier slices, so the fit cannot be ",
+    "continued. Refit with all the data."
   )
-  for (arg in positive) {
-    value <- get(arg)
-    if (
-      !(is.numeric(value) &&
-        length(value) == 1 &&
-        is.finite(value) &&
-        value > 0)
-    ) {
-      stop("`", arg, "` must be one positive number", call. = FALSE)
-    }
-  }
-  if (
-    !(is.numeric(sweeps) &&
-      length(sweeps) == 1 &&
-      is.finite(sweeps) &&
-      sweeps >= 0 &&
-      sweeps == floor(sweeps))
-  ) {
-    stop("`sweeps` must be a count", call. = FALSE)
-  }
-  if (
-    !(is.numeric(flux_detect) &&
-      length(flux_detect) == 1 &&
-      is.finite(flux_detect) &&
-      flux_detect >= 0 &&
-      flux_detect < 1)
-  ) {
-    stop(
-      "`flux_detect` must be one number from 0 (off) to below 1",
-      call. = FALSE
+  check_carry_settings(carry_items, rho, carry, flux_carry, flux_detect)
+  check_positive(c(
+    if (rho == 0) list(carry = carry, flux_carry = flux_carry),
+    list(
+      flux_days = flux_days,
+      half_life = half_life,
+      slice_days = slice_days,
+      alpha = alpha,
+      beta = beta,
+      label_beta = label_beta,
+      min_mass = min_mass
     )
-  }
-  if (
-    !(is.numeric(flux_temper) &&
-      length(flux_temper) == 1 &&
-      is.finite(flux_temper) &&
-      flux_temper > 0)
-  ) {
-    stop("`flux_temper` must be one positive number", call. = FALSE)
-  }
-  if (!is.null(flux_pool)) {
-    if (!(flux_detect > 0)) {
-      stop("`flux_pool` needs `flux_detect` above 0", call. = FALSE)
-    }
-    if (
-      !(is.data.frame(flux_pool) &&
-        all(c("item", "start", "end") %in% names(flux_pool)))
-    ) {
-      stop(
-        "`flux_pool` must be a data frame with columns item, start and end",
-        call. = FALSE
-      )
-    }
-    if (
-      anyNA(tryCatch(
-        as.Date(c(as.character(flux_pool$start), as.character(flux_pool$end))),
-        error = function(e) NA
-      ))
-    ) {
-      stop(
-        "`flux_pool` start and end must be dates or \"YYYY-MM-DD\" strings",
-        call. = FALSE
-      )
-    }
-  }
-  if (!is.null(flux_pool_mass)) {
-    if (is.null(flux_pool)) {
-      stop("`flux_pool_mass` needs `flux_pool`", call. = FALSE)
-    }
-    if (
-      !(is.numeric(flux_pool_mass) &&
-        length(flux_pool_mass) == 1 &&
-        is.finite(flux_pool_mass) &&
-        flux_pool_mass > 0)
-    ) {
-      stop("`flux_pool_mass` must be one positive number", call. = FALSE)
-    }
-  }
-  if (!is.null(flux_prior)) {
-    if (!(flux_detect > 0)) {
-      stop("`flux_prior` needs `flux_detect` above 0", call. = FALSE)
-    }
-    if (
-      !(is.numeric(flux_prior) &&
-        !is.null(names(flux_prior)) &&
-        all(is.finite(flux_prior)) &&
-        all(flux_prior > 0 & flux_prior < 1))
-    ) {
-      stop(
-        "`flux_prior` must be a named vector of probabilities in (0, 1), ",
-        "named by slice start date",
-        call. = FALSE
-      )
-    }
-    if (anyNA(tryCatch(as.Date(names(flux_prior)), error = function(e) NA))) {
-      stop(
-        "`flux_prior` names must be \"YYYY-MM-DD\" slice start dates",
-        call. = FALSE
-      )
-    }
-  }
-  if (flux_detect > 0 && length(flux_dates) > 0) {
-    stop("Give `flux_dates` or `flux_detect`, not both", call. = FALSE)
-  }
+  ))
+  stop_unless(is_whole(sweeps) && sweeps >= 0, "`sweeps` must be a count")
+  check_flux_settings(
+    flux_detect,
+    flux_temper,
+    flux_pool,
+    flux_pool_mass,
+    flux_prior,
+    flux_dates
+  )
   # The sampler's generator takes a 32-bit unsigned seed.
-  if (
-    !(is.numeric(seed) &&
-      length(seed) == 1 &&
-      is.finite(seed) &&
-      seed >= 0 &&
-      seed < 2^32 &&
-      seed == floor(seed))
-  ) {
-    stop("`seed` must be a whole number from 0 to 2^32 - 1", call. = FALSE)
-  }
-  if (!(isTRUE(merge) || isFALSE(merge))) {
-    stop("`merge` must be TRUE or FALSE", call. = FALSE)
-  }
-  if (!(isTRUE(group_start) || isFALSE(group_start))) {
-    stop("`group_start` must be TRUE or FALSE", call. = FALSE)
-  }
-  for (arg in c(
-    "merge_window",
-    "merge_min_weeks",
-    "merge_min_obs",
-    "merge_names_min"
-  )) {
-    value <- get(arg)
-    if (
-      !(is.numeric(value) &&
-        length(value) == 1 &&
-        is.finite(value) &&
-        value >= 1 &&
-        value == floor(value))
-    ) {
-      stop("`", arg, "` must be one whole number of 1 or more", call. = FALSE)
-    }
-  }
-  for (arg in c("merge_cos", "merge_margin", "merge_evidence")) {
-    value <- get(arg)
-    if (!(is.numeric(value) && length(value) == 1 && is.finite(value))) {
-      stop("`", arg, "` must be one number", call. = FALSE)
-    }
-  }
-  if (merge_evidence <= 0) {
-    stop("`merge_evidence` must be positive", call. = FALSE)
-  }
-  names_guard <- if (is.null(merge_names)) {
-    NaN
-  } else if (identical(merge_names, "never")) {
-    Inf
-  } else if (
-    is.numeric(merge_names) &&
-      length(merge_names) == 1 &&
-      is.finite(merge_names) &&
-      merge_names >= 0 &&
-      merge_names <= 1
-  ) {
+  stop_unless(
+    is_whole(seed) && seed >= 0 && seed < 2^32,
+    "`seed` must be a whole number from 0 to 2^32 - 1"
+  )
+  stop_unless(is_flag(merge), "`merge` must be TRUE or FALSE")
+  stop_unless(is_flag(group_start), "`group_start` must be TRUE or FALSE")
+  names_guard <- check_merge_settings(
+    list(
+      merge_window = merge_window,
+      merge_min_weeks = merge_min_weeks,
+      merge_min_obs = merge_min_obs,
+      merge_names_min = merge_names_min
+    ),
+    list(
+      merge_cos = merge_cos,
+      merge_margin = merge_margin,
+      merge_evidence = merge_evidence
+    ),
     merge_names
-  } else {
-    stop(
-      "`merge_names` must be \"never\", a share from 0 to 1, or NULL",
-      call. = FALSE
-    )
-  }
-  for (arg in c("split_merge", "split_scans", "greedy")) {
-    value <- get(arg)
-    if (
-      !(is.numeric(value) &&
-        length(value) == 1 &&
-        is.finite(value) &&
-        value >= 0 &&
-        value == floor(value))
-    ) {
-      stop("`", arg, "` must be one whole number of 0 or more", call. = FALSE)
-    }
-  }
-  if (
-    !(is.numeric(split_near) &&
-      length(split_near) == 1 &&
-      is.finite(split_near) &&
-      split_near >= 0 &&
-      split_near <= 1)
-  ) {
-    stop("`split_near` must be a share from 0 to 1", call. = FALSE)
-  }
+  )
+  check_split_settings(
+    list(split_merge = split_merge, split_scans = split_scans, greedy = greedy),
+    split_near
+  )
   guard <- check_split_guard(split_guard)
   item_weights <- check_weights(item_weights, "item_weights")
   part_weights <- check_weights(part_weights, "part_weights")
@@ -928,204 +737,46 @@ fit_temporal <- function(
     stop("`data` has no rows", call. = FALSE)
   }
 
-  # ---- One value per observation
-  # ----------------------------------------------------------------------------
-  dates <- per_obs(date, ids, "date")
-  dates <- tryCatch(
-    as.Date(dates),
-    error = function(e) {
-      stop("`date` must be dates or \"YYYY-MM-DD\" strings", call. = FALSE)
-    }
-  )
-  if (anyNA(dates)) {
-    first_missing <- ids[which(is.na(dates))[1]]
-    stop(
-      "every observation needs a date (observation ",
-      first_missing,
-      " has none)",
-      call. = FALSE
-    )
-  }
-
+  # ---- One value per observation --------------------------------------------
+  dates <- obs_dates(date, ids)
   # A list gives each observation a bag of names (several noisy observations of
   # its cluster); a vector gives it one name or none.
   multi <- is.list(label)
   if (multi) {
-    bags <- lapply(per_obs(label, ids, "label"), function(b) {
-      b <- trimws(as.character(unlist(b)))
-      unique(b[!is.na(b) & b != ""])
-    })
+    bags <- obs_label_bags(label, ids)
     labs <- vapply(bags, paste, "", collapse = "|")
   } else {
-    labs <- if (is.null(label)) {
-      rep("", n)
-    } else {
-      as.character(per_obs(label, ids, "label"))
-    }
-    labs[is.na(labs)] <- ""
-    labs <- trimws(labs)
+    labs <- obs_labels(label, ids)
   }
+  held <- obs_holdout(holdout, ids)
+  flux_day <- flux_dates_as_days(flux_dates)
+  t0 <- first_slice_day(dates, ids, res, origin, slice_days)
+  if (is.null(res) && !is.null(origin)) {
+    origin <- as.Date(origin_day(origin), origin = "1970-01-01")
+  }
+  flux_logodds <- flux_prior_logodds(
+    flux_prior,
+    flux_detect,
+    dates,
+    t0,
+    slice_days
+  )
 
-  held <- if (is.null(holdout)) {
-    logical(0)
-  } else {
-    as.logical(per_obs(holdout, ids, "holdout"))
-  }
-  if (anyNA(held)) {
-    stop("`holdout` must be TRUE or FALSE for every observation", call. = FALSE)
-  }
-
-  flux_day <- numeric(0)
-  if (!is.null(flux_dates)) {
-    flux_day <- as.numeric(tryCatch(as.Date(flux_dates), error = function(e) {
-      NA
-    }))
-  }
-  if (anyNA(flux_day)) {
-    stop("`flux_dates` must be dates or \"YYYY-MM-DD\" strings", call. = FALSE)
-  }
-
-  # Slice 0 starts on the last day lined up with `origin` that is on or before
-  # the earliest date.
-  t0 <- min(as.numeric(dates))
-  if (!is.null(res)) {
-    # Continuing a fit: its slices go on, and every new observation must fall in
-    # a slice it has not fitted.
-    t0 <- res$t0
-    first_new <- t0 + res$sampler$start * slice_days
-    early <- which(as.numeric(dates) < first_new)
-    if (length(early)) {
-      stop(
-        "lineage_update() can only add observations dated ",
-        format(as.Date(first_new, origin = "1970-01-01")),
-        " or later, after the last slice the fit covers (observation ",
-        ids[early[1]],
-        " is dated ",
-        format(dates[early[1]]),
-        "). To add observations to slices already fitted, refit with all the ",
-        "data.",
-        call. = FALSE
-      )
-    }
-  } else if (!is.null(origin)) {
-    origin_day <- if (length(origin) == 1) {
-      as.numeric(tryCatch(as.Date(origin), error = function(e) NA))
-    } else {
-      NA
-    }
-    if (is.na(origin_day)) {
-      stop("`origin` must be one date or \"YYYY-MM-DD\" string", call. = FALSE)
-    }
-    origin <- as.Date(origin_day, origin = "1970-01-01")
-    t0 <- origin_day + floor((t0 - origin_day) / slice_days) * slice_days
-  }
-  flux_logodds <- numeric(0)
-  if (!is.null(flux_prior)) {
-    n_sl <- floor((max(as.numeric(dates)) - t0) / slice_days) + 1
-    starts <- as.character(as.Date(
-      t0 + (seq_len(n_sl) - 1) * slice_days,
-      origin = "1970-01-01"
-    ))
-    keys <- as.character(as.Date(names(flux_prior)))
-    bad <- setdiff(keys, starts)
-    if (length(bad)) {
-      stop(
-        "`flux_prior` names a date that starts no slice: ",
-        bad[1],
-        call. = FALSE
-      )
-    }
-    p_sl <- rep(flux_detect, n_sl)
-    p_sl[match(keys, starts)] <- as.numeric(flux_prior)
-    flux_logodds <- stats::qlogis(p_sl)
-  }
-
-  # ---- Labels
-  # ----------------------------------------------------------------------------
-  # Rare labels carry little information and add a category each, so they are
-  # dropped. With smoothing = "all" (the paper's JavaScript) a label is used if
-  # it is seen min_label times in all the data, and the sampler numbers labels
-  # 0, 1, ... from the most common; ties go alphabetically (radix sort, so the
-  # order does not depend on the locale). With "forward", a label is used from
-  # the slice in which its running count reaches min_label (an observation in an
-  # earlier slice has it as no name), and labels are numbered by that slice,
-  # then by their running count then, then alphabetically, so no slice depends
-  # on later data.
+  # ---- Labels ---------------------------------------------------------------
   obs_slice <- floor((as.numeric(dates) - t0) / slice_days)
-  # Each observation's names: a bag, or its one label (none if "").
-  names_of <- if (multi) bags else NULL
-  nm_all <- if (multi) unlist(names_of) else unname(labs[labs != ""])
-  n_names <- if (multi) lengths(names_of) else as.integer(labs != "")
-  label_counts <- table(nm_all)
-  label_counts <- stats::setNames(as.integer(label_counts), names(label_counts))
-  lab_from <- integer(0)
-  lab_at <- integer(0)
-  if (forward) {
-    prev <- if (is.null(res)) integer(0) else res$label_counts
-    keys <- union(names(prev), names(label_counts))
-    total <- stats::setNames(integer(length(keys)), keys)
-    total[names(prev)] <- prev
-    total[names(label_counts)] <- total[names(label_counts)] + label_counts
-    from <- stats::setNames(rep(NA_integer_, length(keys)), keys)
-    at <- from
-    if (!is.null(res) && length(res$lab_from)) {
-      from[names(res$lab_from)] <- res$lab_from
-      at[names(res$lab_at)] <- res$lab_at
-    }
-    by_label <- split(rep(obs_slice, n_names), factor(nm_all, levels = keys))
-    for (k in keys[is.na(from)]) {
-      sl <- sort(by_label[[k]])
-      c0 <- if (k %in% names(prev)) prev[[k]] else 0L
-      hit <- which(c0 + seq_along(sl) >= min_label)[1]
-      if (!is.na(hit)) {
-        from[[k]] <- as.integer(sl[hit])
-        at[[k]] <- as.integer(c0 + sum(sl <= sl[hit]))
-      }
-    }
-    used <- as.character(names(from)[!is.na(from)])
-    labels_used <- used[order(from[used], -at[used], used, method = "radix")]
-    lab_from <- stats::setNames(as.integer(from[labels_used]), labels_used)
-    lab_at <- stats::setNames(as.integer(at[labels_used]), labels_used)
-    label_counts <- total
-    # An observation's names are those already in use in its slice.
-    keep_name <- function(b, s) b[!is.na(lab_from[b]) & lab_from[b] <= s]
-    if (multi) names_of <- Map(keep_name, names_of, obs_slice)
-  } else {
-    labels_used <- as.character(names(label_counts)[label_counts >= min_label])
-    if (length(labels_used) > 0) {
-      by_count <- order(
-        -as.integer(label_counts[labels_used]),
-        labels_used,
-        method = "radix"
-      )
-      labels_used <- labels_used[by_count]
-    }
-  }
-  lab_ptr <- integer(0)
-  lab_idx <- integer(0)
-  if (multi) {
-    # Names below min_label are dropped from each bag; y is the first name left
-    # (it guides the start).
-    idx <- lapply(names_of, function(b) {
-      k <- match(b, labels_used) - 1L
-      k[!is.na(k)]
-    })
-    lab_ptr <- c(0L, cumsum(lengths(idx)))
-    lab_idx <- as.integer(unlist(idx))
-    y <- vapply(idx, function(k) if (length(k)) k[1] else -1L, 0L)
-  } else {
-    # One name or none per observation (labs, "" for none); in a forward fit,
-    # only a name already in use in the observation's slice (what keep_name()
-    # keeps for bags).
-    first <- labs
-    first[first == ""] <- NA
-    if (forward) {
-      lf <- lab_from[match(first, names(lab_from))]
-      first[!(!is.na(lf) & lf <= obs_slice)] <- NA
-    }
-    y <- match(first, labels_used) - 1L
-    y[is.na(y)] <- -1L # -1: no label
-  }
+  labels <- label_codes(
+    if (multi) bags else NULL,
+    labs,
+    obs_slice,
+    forward,
+    res,
+    min_label
+  )
+  labels_used <- labels$used
+  label_counts <- labels$counts
+  lab_from <- labels$from
+  lab_at <- labels$at
+  y <- labels$y
 
   # Forward smoothing numbers the tokens by the slice they first appear in (then
   # by row), so that the tokens of later slices come after those of earlier ones
@@ -1142,20 +793,11 @@ fit_temporal <- function(
   }
   row_i <- match(obs_chr, ids)
 
-  # ---- One value per row
-  # ----------------------------------------------------------------------------
+  # ---- One value per row ----------------------------------------------------
   part <- row_parts(data)
   item <- as.character(data$item)
   count <- as.numeric(data$count)
-  if (anyNA(part)) {
-    stop("`part` must not be missing", call. = FALSE)
-  }
-  if (anyNA(item) || anyNA(count) || any(count < 0)) {
-    stop("`item` and `count` must not be missing or negative", call. = FALSE)
-  }
-  if (any(is.infinite(count))) {
-    stop("`count` must be finite", call. = FALSE)
-  }
+  check_rows(part, item, count)
   x <- count *
     lookup_weight(part, part_weights) *
     lookup_weight(item, item_weights) # row_weights(), from part and item
@@ -1199,29 +841,19 @@ fit_temporal <- function(
   # item are pasted with a separator that will not occur in either.
   token <- paste(part, item, sep = "\r")
 
-  # Signature items for the split guard: distinct (observation, item) pairs with
-  # a positive count, in the guard's parts and not dropped. Only needed when the
-  # guard can act.
-  sig_obs <- integer(0)
-  sig_item <- integer(0)
+  # Signature items for the split guard, only needed when the guard can act.
+  sig <- list(obs = integer(0), item = integer(0))
   if (split_merge > 0 && !is.null(guard)) {
-    if (is.null(split_guard_parts)) {
-      low_parts <- names(part_weights)[part_weights < 1]
-      keep_part <- !(part %in% low_parts)
-    } else {
-      keep_part <- part %in% as.character(split_guard_parts)
-    }
-    if (is.null(split_guard_drop)) {
-      split_guard_drop <- names(item_weights)[item_weights < 1]
-    }
-    keep <- keep_part & count > 0 & !(item %in% as.character(split_guard_drop))
-    pairs <- unique(data.frame(
-      o = row_i[keep] - 1L,
-      i = item[keep],
-      stringsAsFactors = FALSE
-    ))
-    sig_obs <- pairs$o
-    sig_item <- match(pairs$i, unique(pairs$i)) - 1L
+    sig <- guard_signatures(
+      part,
+      item,
+      count,
+      row_i,
+      part_weights,
+      item_weights,
+      split_guard_parts,
+      split_guard_drop
+    )
   }
 
   # Label-accuracy prior: one accuracy per label used, its strength, and the day
@@ -1245,46 +877,20 @@ fit_temporal <- function(
     !(inherits(label_accuracy, "label_accuracy") &&
       !is.null(label_accuracy$strength))
 
-  # ---- Fit
-  # ----------------------------------------------------------------------------
-  # Card pool for the switch: per slice, the token ids (as the sampler numbers
-  # them: first appearance among rows with positive weight) whose item is in the
-  # pool on some day of the slice. Items not in `flux_pool` are always in. Total
-  # prior mass: `flux_pool_mass`, or beta x the median pool size.
+  # ---- Fit ------------------------------------------------------------------
+  # Card pool for the flux switch, per slice.
   pool <- list(ptr = integer(0), idx = integer(0), mass = NA_real_)
   if (!is.null(flux_pool)) {
-    keep <- x > 0
-    # Token ids as the sampler numbers them: a continued fit's vocabulary first,
-    # then new tokens.
-    tok_ids <- unique(c(if (!is.null(res)) res$sampler$vocab, token[keep]))
-    tok_item <- sub("^[^\r]*\r", "", tok_ids)
-    n_sl <- floor((max(as.numeric(dates)) - t0) / slice_days) + 1
-    s_from <- t0 + (seq_len(n_sl) - 1) * slice_days
-    s_to <- s_from + slice_days
-    fp_item <- as.character(flux_pool$item)
-    fp_a <- as.numeric(as.Date(flux_pool$start))
-    fp_b <- as.numeric(as.Date(flux_pool$end))
-    ruled <- tok_item %in% fp_item
-    idx <- vector("list", n_sl)
-    for (s in seq_len(n_sl)) {
-      ok_items <- unique(fp_item[fp_a < s_to[s] & fp_b > s_from[s]])
-      idx[[s]] <- which(!ruled | tok_item %in% ok_items) - 1L
-    }
-    sizes <- lengths(idx)
-    # Default mass: beta x the median pool size with "all"; with "forward", beta
-    # per token of each slice's pool (seen so far), set in the sampler, as a
-    # median over all slices would depend on later data.
-    mass <- if (!is.null(flux_pool_mass)) {
-      flux_pool_mass
-    } else if (forward) {
-      -1
-    } else {
-      beta * stats::median(sizes)
-    }
-    pool <- list(
-      ptr = c(0L, cumsum(sizes)),
-      idx = as.integer(unlist(idx)),
-      mass = as.numeric(mass)
+    pool <- flux_card_pool(
+      flux_pool,
+      flux_pool_mass,
+      token[x > 0],
+      res,
+      dates,
+      t0,
+      slice_days,
+      forward,
+      beta
     )
   }
 
@@ -1326,15 +932,15 @@ fit_temporal <- function(
     merge_evidence = merge_evidence,
     merge_names = names_guard,
     merge_names_min_lists = as.integer(merge_names_min),
-    sig_obs = as.integer(sig_obs),
-    sig_item = as.integer(sig_item),
+    sig_obs = as.integer(sig$obs),
+    sig_item = as.integer(sig$item),
     guard = as.integer(!is.null(guard)),
     guard_sig = if (is.null(guard)) 5L else as.integer(guard[["sig"]]),
     guard_hi = if (is.null(guard)) 0.75 else guard[["hi"]],
     guard_lo = if (is.null(guard)) 0.15 else guard[["lo"]],
     group_start = as.integer(group_start),
-    lab_ptr = as.integer(lab_ptr),
-    lab_idx = as.integer(lab_idx),
+    lab_ptr = as.integer(labels$ptr),
+    lab_idx = as.integer(labels$idx),
     acc_p = acc$p,
     # Forward with the default strength (label_beta per name): per name in use,
     # set slice by slice.
@@ -1363,8 +969,7 @@ fit_temporal <- function(
   out$ahead <- out$ahead[seq_len(n)]
   out$within <- out$within[seq_len(n)]
 
-  # ---- Tidy the output
-  # ----------------------------------------------------------------------------
+  # ---- Tidy the output ------------------------------------------------------
   # The sampler's cluster ids are internal. Renumber lineages 1, 2, ... in the
   # order they first appear (by slice, then by the observations' order), so ids
   # are stable and readable. A continued fit keeps the earlier fit's numbers and
@@ -1387,31 +992,10 @@ fit_temporal <- function(
   z <- z_raw
   pending <- NULL
   if (merge) {
-    merge_table <- data.frame(
-      slice = out$merges$slice + 1L,
-      merged = match(out$merges$merged, first_seen),
-      into = match(out$merges$into, first_seen),
-      cos = out$merges$cos,
-      log_bf = out$merges$log_bf
-    )
-    if (!is.null(res)) {
-      merge_table <- rbind(previous$merges, res$pending_merges, merge_table)
-    }
-    alias <- seq_along(first_seen)
-    for (m in seq_len(nrow(merge_table))) {
-      alias[alias == merge_table$merged[m]] <- merge_table$into[m]
-    }
-    z <- alias[z_raw]
-    if (!is.null(out$state)) {
-      pm <- out$state$pending_merges
-      pending <- data.frame(
-        slice = pm$slice + 1L,
-        merged = match(pm$merged, first_seen),
-        into = match(pm$into, first_seen),
-        cos = pm$cos,
-        log_bf = pm$log_bf
-      )
-    }
+    merges <- follow_merges(out, first_seen, z_raw, res, previous)
+    merge_table <- merges$table
+    z <- merges$z
+    pending <- merges$pending
   }
 
   n_slices <- length(out$slice_n)
@@ -1686,6 +1270,532 @@ rescale_obs_weights <- function(w, slice, fitted) {
     w[in_s] <- w[in_s] / if (all(base == base[1])) base[1] else mean(base)
   }
   w
+}
+
+# ---- Argument checks of fit_temporal() ---------------------------------------
+
+check_fit_data <- function(data) {
+  stop_unless(is.data.frame(data), "`data` must be a data frame")
+  missing_cols <- setdiff(c("obs", "item", "count"), names(data))
+  stop_unless(
+    length(missing_cols) == 0,
+    "`data` needs the columns ",
+    paste(missing_cols, collapse = ", ")
+  )
+}
+
+# `carry_items = "asked"` works only with the plain carried mix. With the
+# decayed counts carried (rho > 0), the rescaled mix can be off (carry = 0):
+# the plain RCRP.
+check_carry_settings <- function(
+  carry_items,
+  rho,
+  carry,
+  flux_carry,
+  flux_detect
+) {
+  stop_unless(
+    !(carry_items == "asked" && rho > 0),
+    "`carry_items = \"asked\"` needs `rho = 0`"
+  )
+  stop_unless(
+    !(carry_items == "asked" && flux_detect > 0),
+    "`carry_items = \"asked\"` cannot be combined with `flux_detect` yet"
+  )
+  stop_unless(is_number(rho) && rho >= 0, "`rho` must be one number, 0 or more")
+  if (rho > 0) {
+    for (arg in c("carry", "flux_carry")) {
+      value <- list(carry = carry, flux_carry = flux_carry)[[arg]]
+      stop_unless(
+        is_number(value) && value >= 0,
+        "`",
+        arg,
+        "` must be one number, 0 or more"
+      )
+    }
+  }
+}
+
+check_flux_settings <- function(
+  flux_detect,
+  flux_temper,
+  flux_pool,
+  flux_pool_mass,
+  flux_prior,
+  flux_dates
+) {
+  stop_unless(
+    is_number(flux_detect) && flux_detect >= 0 && flux_detect < 1,
+    "`flux_detect` must be one number from 0 (off) to below 1"
+  )
+  stop_unless(
+    is_number(flux_temper) && flux_temper > 0,
+    "`flux_temper` must be one positive number"
+  )
+  if (!is.null(flux_pool)) {
+    check_flux_pool(flux_pool, flux_detect)
+  }
+  if (!is.null(flux_pool_mass)) {
+    stop_unless(!is.null(flux_pool), "`flux_pool_mass` needs `flux_pool`")
+    stop_unless(
+      is_number(flux_pool_mass) && flux_pool_mass > 0,
+      "`flux_pool_mass` must be one positive number"
+    )
+  }
+  if (!is.null(flux_prior)) {
+    check_flux_prior(flux_prior, flux_detect)
+  }
+  stop_unless(
+    !(flux_detect > 0 && length(flux_dates) > 0),
+    "Give `flux_dates` or `flux_detect`, not both"
+  )
+}
+
+check_flux_pool <- function(flux_pool, flux_detect) {
+  stop_unless(flux_detect > 0, "`flux_pool` needs `flux_detect` above 0")
+  stop_unless(
+    is.data.frame(flux_pool) &&
+      all(c("item", "start", "end") %in% names(flux_pool)),
+    "`flux_pool` must be a data frame with columns item, start and end"
+  )
+  dates <- tryCatch(
+    as.Date(c(as.character(flux_pool$start), as.character(flux_pool$end))),
+    error = function(e) NA
+  )
+  stop_unless(
+    !anyNA(dates),
+    "`flux_pool` start and end must be dates or \"YYYY-MM-DD\" strings"
+  )
+}
+
+check_flux_prior <- function(flux_prior, flux_detect) {
+  stop_unless(flux_detect > 0, "`flux_prior` needs `flux_detect` above 0")
+  stop_unless(
+    is.numeric(flux_prior) &&
+      !is.null(names(flux_prior)) &&
+      all(is.finite(flux_prior)) &&
+      all(flux_prior > 0 & flux_prior < 1),
+    "`flux_prior` must be a named vector of probabilities in (0, 1), ",
+    "named by slice start date"
+  )
+  dates <- tryCatch(as.Date(names(flux_prior)), error = function(e) NA)
+  stop_unless(
+    !anyNA(dates),
+    "`flux_prior` names must be \"YYYY-MM-DD\" slice start dates"
+  )
+}
+
+# Checks the merge test's settings (`counts`: whole numbers of 1 or more;
+# `numbers`: any numbers, `merge_evidence` positive) and returns the name
+# guard for the sampler: NaN for none, Inf for "never", else the share.
+check_merge_settings <- function(counts, numbers, merge_names) {
+  for (arg in names(counts)) {
+    value <- counts[[arg]]
+    stop_unless(
+      is_whole(value) && value >= 1,
+      "`",
+      arg,
+      "` must be one whole number of 1 or more"
+    )
+  }
+  for (arg in names(numbers)) {
+    stop_unless(is_number(numbers[[arg]]), "`", arg, "` must be one number")
+  }
+  stop_unless(numbers$merge_evidence > 0, "`merge_evidence` must be positive")
+  if (is.null(merge_names)) {
+    return(NaN)
+  }
+  if (identical(merge_names, "never")) {
+    return(Inf)
+  }
+  stop_unless(
+    is_number(merge_names) && merge_names >= 0 && merge_names <= 1,
+    "`merge_names` must be \"never\", a share from 0 to 1, or NULL"
+  )
+  merge_names
+}
+
+# `counts`: whole numbers of 0 or more; `split_near`: a share.
+check_split_settings <- function(counts, split_near) {
+  for (arg in names(counts)) {
+    value <- counts[[arg]]
+    stop_unless(
+      is_whole(value) && value >= 0,
+      "`",
+      arg,
+      "` must be one whole number of 0 or more"
+    )
+  }
+  stop_unless(
+    is_number(split_near) && split_near >= 0 && split_near <= 1,
+    "`split_near` must be a share from 0 to 1"
+  )
+}
+
+# ---- Per-observation inputs of fit_temporal() -------------------------------
+
+obs_dates <- function(date, ids) {
+  dates <- per_obs(date, ids, "date")
+  dates <- tryCatch(
+    as.Date(dates),
+    error = function(e) {
+      stop("`date` must be dates or \"YYYY-MM-DD\" strings", call. = FALSE)
+    }
+  )
+  if (anyNA(dates)) {
+    first_missing <- ids[which(is.na(dates))[1]]
+    stop(
+      "every observation needs a date (observation ",
+      first_missing,
+      " has none)",
+      call. = FALSE
+    )
+  }
+  dates
+}
+
+# Each observation's bag of names: distinct, trimmed, none empty.
+obs_label_bags <- function(label, ids) {
+  lapply(per_obs(label, ids, "label"), function(b) {
+    b <- trimws(as.character(unlist(b)))
+    unique(b[!is.na(b) & b != ""])
+  })
+}
+
+# Each observation's one label, trimmed; "" for none.
+obs_labels <- function(label, ids) {
+  labs <- if (is.null(label)) {
+    rep("", length(ids))
+  } else {
+    as.character(per_obs(label, ids, "label"))
+  }
+  labs[is.na(labs)] <- ""
+  trimws(labs)
+}
+
+obs_holdout <- function(holdout, ids) {
+  held <- if (is.null(holdout)) {
+    logical(0)
+  } else {
+    as.logical(per_obs(holdout, ids, "holdout"))
+  }
+  stop_unless(
+    !anyNA(held),
+    "`holdout` must be TRUE or FALSE for every observation"
+  )
+  held
+}
+
+flux_dates_as_days <- function(flux_dates) {
+  flux_day <- numeric(0)
+  if (!is.null(flux_dates)) {
+    flux_day <- as.numeric(tryCatch(as.Date(flux_dates), error = function(e) {
+      NA
+    }))
+  }
+  stop_unless(
+    !anyNA(flux_day),
+    "`flux_dates` must be dates or \"YYYY-MM-DD\" strings"
+  )
+  flux_day
+}
+
+# The first day of slice 0. A new fit starts on the earliest date, or on the
+# last day lined up with `origin` that is on or before it. A continued fit
+# (`res`, its state) keeps its slices, and every new observation must fall in
+# a slice it has not fitted.
+first_slice_day <- function(dates, ids, res, origin, slice_days) {
+  t0 <- min(as.numeric(dates))
+  if (!is.null(res)) {
+    t0 <- res$t0
+    first_new <- t0 + res$sampler$start * slice_days
+    early <- which(as.numeric(dates) < first_new)
+    if (length(early)) {
+      stop(
+        "lineage_update() can only add observations dated ",
+        format(as.Date(first_new, origin = "1970-01-01")),
+        " or later, after the last slice the fit covers (observation ",
+        ids[early[1]],
+        " is dated ",
+        format(dates[early[1]]),
+        "). To add observations to slices already fitted, refit with all the ",
+        "data.",
+        call. = FALSE
+      )
+    }
+  } else if (!is.null(origin)) {
+    day <- origin_day(origin)
+    t0 <- day + floor((t0 - day) / slice_days) * slice_days
+  }
+  t0
+}
+
+# `origin` as a day number (days since 1970-01-01).
+origin_day <- function(origin) {
+  day <- if (length(origin) == 1) {
+    as.numeric(tryCatch(as.Date(origin), error = function(e) NA))
+  } else {
+    NA
+  }
+  stop_unless(
+    !is.na(day),
+    "`origin` must be one date or \"YYYY-MM-DD\" string"
+  )
+  day
+}
+
+# The flux switch's prior log odds in every slice: `flux_detect`, or the
+# probability `flux_prior` gives the slice (named by its start date).
+flux_prior_logodds <- function(flux_prior, flux_detect, dates, t0, slice_days) {
+  if (is.null(flux_prior)) {
+    return(numeric(0))
+  }
+  n_sl <- floor((max(as.numeric(dates)) - t0) / slice_days) + 1
+  starts <- as.character(as.Date(
+    t0 + (seq_len(n_sl) - 1) * slice_days,
+    origin = "1970-01-01"
+  ))
+  keys <- as.character(as.Date(names(flux_prior)))
+  bad <- setdiff(keys, starts)
+  stop_unless(
+    length(bad) == 0,
+    "`flux_prior` names a date that starts no slice: ",
+    bad[1]
+  )
+  p_sl <- rep(flux_detect, n_sl)
+  p_sl[match(keys, starts)] <- as.numeric(flux_prior)
+  stats::qlogis(p_sl)
+}
+
+# ---- Labels of fit_temporal() ------------------------------------------------
+
+# Rare labels carry little information and add a category each, so they are
+# dropped. With smoothing = "all" (the paper's JavaScript) a label is used if
+# it is seen min_label times in all the data, and the sampler numbers labels
+# 0, 1, ... from the most common; ties go alphabetically (radix sort, so the
+# order does not depend on the locale). With "forward", a label is used from
+# the slice in which its running count reaches min_label (an observation in an
+# earlier slice has it as no name), and labels are numbered by that slice,
+# then by their running count then, then alphabetically, so no slice depends
+# on later data.
+#
+# `bags`: each observation's bag of names, or NULL when each has one label in
+# `labs` ("" for none). Returns the labels used, in the sampler's order
+# (`used`), the label counts (`counts`), with forward smoothing each label's
+# first slice and running count then (`from`, `at`), each observation's
+# first label as a 0-based index (`y`, -1 for none), and with bags every name
+# kept (`ptr`, `idx`).
+label_codes <- function(bags, labs, obs_slice, forward, res, min_label) {
+  multi <- !is.null(bags)
+  # Each observation's names: a bag, or its one label (none if "").
+  names_of <- bags
+  nm_all <- if (multi) unlist(names_of) else unname(labs[labs != ""])
+  n_names <- if (multi) lengths(names_of) else as.integer(labs != "")
+  label_counts <- table(nm_all)
+  label_counts <- stats::setNames(as.integer(label_counts), names(label_counts))
+  lab_from <- integer(0)
+  lab_at <- integer(0)
+  if (forward) {
+    prev <- if (is.null(res)) integer(0) else res$label_counts
+    keys <- union(names(prev), names(label_counts))
+    total <- stats::setNames(integer(length(keys)), keys)
+    total[names(prev)] <- prev
+    total[names(label_counts)] <- total[names(label_counts)] + label_counts
+    from <- stats::setNames(rep(NA_integer_, length(keys)), keys)
+    at <- from
+    if (!is.null(res) && length(res$lab_from)) {
+      from[names(res$lab_from)] <- res$lab_from
+      at[names(res$lab_at)] <- res$lab_at
+    }
+    by_label <- split(rep(obs_slice, n_names), factor(nm_all, levels = keys))
+    for (k in keys[is.na(from)]) {
+      sl <- sort(by_label[[k]])
+      c0 <- if (k %in% names(prev)) prev[[k]] else 0L
+      hit <- which(c0 + seq_along(sl) >= min_label)[1]
+      if (!is.na(hit)) {
+        from[[k]] <- as.integer(sl[hit])
+        at[[k]] <- as.integer(c0 + sum(sl <= sl[hit]))
+      }
+    }
+    used <- as.character(names(from)[!is.na(from)])
+    labels_used <- used[order(from[used], -at[used], used, method = "radix")]
+    lab_from <- stats::setNames(as.integer(from[labels_used]), labels_used)
+    lab_at <- stats::setNames(as.integer(at[labels_used]), labels_used)
+    label_counts <- total
+    # An observation's names are those already in use in its slice.
+    keep_name <- function(b, s) b[!is.na(lab_from[b]) & lab_from[b] <= s]
+    if (multi) names_of <- Map(keep_name, names_of, obs_slice)
+  } else {
+    labels_used <- as.character(names(label_counts)[label_counts >= min_label])
+    if (length(labels_used) > 0) {
+      by_count <- order(
+        -as.integer(label_counts[labels_used]),
+        labels_used,
+        method = "radix"
+      )
+      labels_used <- labels_used[by_count]
+    }
+  }
+  lab_ptr <- integer(0)
+  lab_idx <- integer(0)
+  if (multi) {
+    # Names below min_label are dropped from each bag; y is the first name left
+    # (it guides the start).
+    idx <- lapply(names_of, function(b) {
+      k <- match(b, labels_used) - 1L
+      k[!is.na(k)]
+    })
+    lab_ptr <- c(0L, cumsum(lengths(idx)))
+    lab_idx <- as.integer(unlist(idx))
+    y <- vapply(idx, function(k) if (length(k)) k[1] else -1L, 0L)
+  } else {
+    # One name or none per observation (labs, "" for none); in a forward fit,
+    # only a name already in use in the observation's slice (what keep_name()
+    # keeps for bags).
+    first <- labs
+    first[first == ""] <- NA
+    if (forward) {
+      lf <- lab_from[match(first, names(lab_from))]
+      first[!(!is.na(lf) & lf <= obs_slice)] <- NA
+    }
+    y <- match(first, labels_used) - 1L
+    y[is.na(y)] <- -1L # -1: no label
+  }
+
+  list(
+    used = labels_used,
+    counts = label_counts,
+    from = lab_from,
+    at = lab_at,
+    y = y,
+    ptr = lab_ptr,
+    idx = lab_idx
+  )
+}
+
+# ---- Per-row inputs of fit_temporal() ----------------------------------------
+
+check_rows <- function(part, item, count) {
+  stop_unless(!anyNA(part), "`part` must not be missing")
+  stop_unless(
+    !(anyNA(item) || anyNA(count) || any(count < 0)),
+    "`item` and `count` must not be missing or negative"
+  )
+  stop_unless(!any(is.infinite(count)), "`count` must be finite")
+}
+
+# Signature items for the split guard: distinct (observation, item) pairs with
+# a positive count, in the guard's parts and not dropped, as 0-based
+# observation rows (`obs`) and item ids (`item`). The guard's parts are
+# `guard_parts`, or the parts not given a weight below 1; the items dropped are
+# `guard_drop`, or the items given a weight below 1.
+guard_signatures <- function(
+  part,
+  item,
+  count,
+  row_i,
+  part_weights,
+  item_weights,
+  guard_parts,
+  guard_drop
+) {
+  if (is.null(guard_parts)) {
+    low_parts <- names(part_weights)[part_weights < 1]
+    keep_part <- !(part %in% low_parts)
+  } else {
+    keep_part <- part %in% as.character(guard_parts)
+  }
+  if (is.null(guard_drop)) {
+    guard_drop <- names(item_weights)[item_weights < 1]
+  }
+  keep <- keep_part & count > 0 & !(item %in% as.character(guard_drop))
+  pairs <- unique(data.frame(
+    o = row_i[keep] - 1L,
+    i = item[keep],
+    stringsAsFactors = FALSE
+  ))
+  list(obs = pairs$o, item = match(pairs$i, unique(pairs$i)) - 1L)
+}
+
+# Card pool for the flux switch: per slice, the token ids (as the sampler
+# numbers them: a continued fit's vocabulary first, then the tokens of rows
+# with positive weight, `tokens`, by first appearance) whose item is in the
+# pool on some day of the slice. Items not in `flux_pool` are always in.
+# Returns the pool packed (`ptr`, `idx`) and its total prior mass: `pool_mass`;
+# else beta x the median pool size with smoothing "all"; else -1, for the
+# sampler to set beta per token of each slice's pool (seen so far), as a median
+# over all slices would depend on later data.
+flux_card_pool <- function(
+  flux_pool,
+  pool_mass,
+  tokens,
+  res,
+  dates,
+  t0,
+  slice_days,
+  forward,
+  beta
+) {
+  tok_ids <- unique(c(if (!is.null(res)) res$sampler$vocab, tokens))
+  tok_item <- sub("^[^\r]*\r", "", tok_ids)
+  n_sl <- floor((max(as.numeric(dates)) - t0) / slice_days) + 1
+  s_from <- t0 + (seq_len(n_sl) - 1) * slice_days
+  s_to <- s_from + slice_days
+  fp_item <- as.character(flux_pool$item)
+  fp_a <- as.numeric(as.Date(flux_pool$start))
+  fp_b <- as.numeric(as.Date(flux_pool$end))
+  ruled <- tok_item %in% fp_item
+  idx <- vector("list", n_sl)
+  for (s in seq_len(n_sl)) {
+    ok_items <- unique(fp_item[fp_a < s_to[s] & fp_b > s_from[s]])
+    idx[[s]] <- which(!ruled | tok_item %in% ok_items) - 1L
+  }
+  sizes <- lengths(idx)
+  mass <- if (!is.null(pool_mass)) {
+    pool_mass
+  } else if (forward) {
+    -1
+  } else {
+    beta * stats::median(sizes)
+  }
+  list(
+    ptr = c(0L, cumsum(sizes)),
+    idx = as.integer(unlist(idx)),
+    mass = as.numeric(mass)
+  )
+}
+
+# ---- Output of fit_temporal() ------------------------------------------------
+
+# The sampler's merges with lineages numbered as in the fit (`first_seen`):
+# the merge table (a continued fit's merges follow the earlier fit's, and the
+# merges pending at its end), each observation's lineage after following
+# every merge to the lineage it joined (chains included), and the merges
+# pending at the end of this fit (for lineage_update()). Every lineage merged
+# had observations, so its id is in first_seen.
+follow_merges <- function(out, first_seen, z_raw, res, previous) {
+  as_table <- function(m) {
+    data.frame(
+      slice = m$slice + 1L,
+      merged = match(m$merged, first_seen),
+      into = match(m$into, first_seen),
+      cos = m$cos,
+      log_bf = m$log_bf
+    )
+  }
+  table <- as_table(out$merges)
+  if (!is.null(res)) {
+    table <- rbind(previous$merges, res$pending_merges, table)
+  }
+  alias <- seq_along(first_seen)
+  for (m in seq_len(nrow(table))) {
+    alias[alias == table$merged[m]] <- table$into[m]
+  }
+  pending <- NULL
+  if (!is.null(out$state)) {
+    pending <- as_table(out$state$pending_merges)
+  }
+  list(table = table, z = alias[z_raw], pending = pending)
 }
 
 # The split guard's settings as c(sig, hi, lo), or NULL for no guard.
