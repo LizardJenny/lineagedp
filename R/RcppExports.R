@@ -29,3 +29,19 @@ split_variants_cpp <- function(row_obs, row_key, row_x, n, groups, alpha, tight,
     .Call(`_lineagedp_split_variants_cpp`, row_obs, row_key, row_x, n, groups, alpha, tight, init, sweeps, min_size, seed)
 }
 
+weekly_obs_mixes_cpp <- function(obs, tok, x, n_obs) {
+    .Call(`_lineagedp_weekly_obs_mixes_cpp`, obs, tok, x, n_obs)
+}
+
+weekly_centres_cpp <- function(members, start, tok, val) {
+    .Call(`_lineagedp_weekly_centres_cpp`, members, start, tok, val)
+}
+
+weekly_costs_cpp <- function(rows, cols) {
+    .Call(`_lineagedp_weekly_costs_cpp`, rows, cols)
+}
+
+weekly_hungarian_cpp <- function(cost) {
+    .Call(`_lineagedp_weekly_hungarian_cpp`, cost)
+}
+

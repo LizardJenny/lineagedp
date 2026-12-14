@@ -210,6 +210,57 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
+// weekly_obs_mixes_cpp
+List weekly_obs_mixes_cpp(IntegerVector obs, IntegerVector tok, NumericVector x, int n_obs);
+RcppExport SEXP _lineagedp_weekly_obs_mixes_cpp(SEXP obsSEXP, SEXP tokSEXP, SEXP xSEXP, SEXP n_obsSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< IntegerVector >::type obs(obsSEXP);
+    Rcpp::traits::input_parameter< IntegerVector >::type tok(tokSEXP);
+    Rcpp::traits::input_parameter< NumericVector >::type x(xSEXP);
+    Rcpp::traits::input_parameter< int >::type n_obs(n_obsSEXP);
+    rcpp_result_gen = Rcpp::wrap(weekly_obs_mixes_cpp(obs, tok, x, n_obs));
+    return rcpp_result_gen;
+END_RCPP
+}
+// weekly_centres_cpp
+List weekly_centres_cpp(List members, IntegerVector start, IntegerVector tok, NumericVector val);
+RcppExport SEXP _lineagedp_weekly_centres_cpp(SEXP membersSEXP, SEXP startSEXP, SEXP tokSEXP, SEXP valSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< List >::type members(membersSEXP);
+    Rcpp::traits::input_parameter< IntegerVector >::type start(startSEXP);
+    Rcpp::traits::input_parameter< IntegerVector >::type tok(tokSEXP);
+    Rcpp::traits::input_parameter< NumericVector >::type val(valSEXP);
+    rcpp_result_gen = Rcpp::wrap(weekly_centres_cpp(members, start, tok, val));
+    return rcpp_result_gen;
+END_RCPP
+}
+// weekly_costs_cpp
+NumericMatrix weekly_costs_cpp(List rows, List cols);
+RcppExport SEXP _lineagedp_weekly_costs_cpp(SEXP rowsSEXP, SEXP colsSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< List >::type rows(rowsSEXP);
+    Rcpp::traits::input_parameter< List >::type cols(colsSEXP);
+    rcpp_result_gen = Rcpp::wrap(weekly_costs_cpp(rows, cols));
+    return rcpp_result_gen;
+END_RCPP
+}
+// weekly_hungarian_cpp
+IntegerVector weekly_hungarian_cpp(NumericMatrix cost);
+RcppExport SEXP _lineagedp_weekly_hungarian_cpp(SEXP costSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< NumericMatrix >::type cost(costSEXP);
+    rcpp_result_gen = Rcpp::wrap(weekly_hungarian_cpp(cost));
+    return rcpp_result_gen;
+END_RCPP
+}
 
 static const R_CallMethodDef CallEntries[] = {
     {"_lineagedp_bhc_cpp", (DL_FUNC) &_lineagedp_bhc_cpp, 14},
@@ -219,6 +270,10 @@ static const R_CallMethodDef CallEntries[] = {
     {"_lineagedp_dp_temporal_cpp", (DL_FUNC) &_lineagedp_dp_temporal_cpp, 64},
     {"_lineagedp_cell_sums_cpp", (DL_FUNC) &_lineagedp_cell_sums_cpp, 3},
     {"_lineagedp_split_variants_cpp", (DL_FUNC) &_lineagedp_split_variants_cpp, 11},
+    {"_lineagedp_weekly_obs_mixes_cpp", (DL_FUNC) &_lineagedp_weekly_obs_mixes_cpp, 4},
+    {"_lineagedp_weekly_centres_cpp", (DL_FUNC) &_lineagedp_weekly_centres_cpp, 4},
+    {"_lineagedp_weekly_costs_cpp", (DL_FUNC) &_lineagedp_weekly_costs_cpp, 2},
+    {"_lineagedp_weekly_hungarian_cpp", (DL_FUNC) &_lineagedp_weekly_hungarian_cpp, 1},
     {NULL, NULL, 0}
 };
 
