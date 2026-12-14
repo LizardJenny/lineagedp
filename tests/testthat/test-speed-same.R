@@ -7,8 +7,9 @@ test_that("split-merge fits are bit for bit those of the sampler before the spee
   sim <- simulate_lineages(weeks = 6, obs_per_week = 80, seed = 11)
   lab <- setNames(ifelse(seq_len(nrow(sim$info)) %% 3 == 0, NA, as.character(sim$info$lineage)), sim$info$obs)
   static <- lineage_fit(sim$data, sim$info$date, slice_days = 400, split_merge = 20, split_near = 0.9, sweeps = 6,
-                        seed = 5, item_weights = sim$item_weights, part_weights = sim$part_weights)
-  temporal <- lineage_fit(sim$data, sim$info$date, label = lab, split_merge = 10, sweeps = 6, seed = 6, merge = TRUE)
+                        seed = 5, item_weights = sim$item_weights, part_weights = sim$part_weights, smoothing = "all")
+  temporal <- lineage_fit(sim$data, sim$info$date, label = lab, split_merge = 10, sweeps = 6, seed = 6, merge = TRUE,
+                          smoothing = "all")
   expect_identical(static$obs$lineage, as.integer(want$static))
   expect_identical(temporal$obs$lineage, as.integer(want$temporal))
 })

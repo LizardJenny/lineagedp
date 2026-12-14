@@ -11,8 +11,8 @@ Description: Fits a temporal Dirichlet process mixture (a recurrent Chinese rest
     or software stacks (their dependencies). Supports per-item and per-part weights,
     a weaker carry after known or detected dates of sudden change, an item set that
     changes over time (a survey that adds and drops questions), label-guided
-    placement of observations that share an external label, restarts, and held-out
-    predictive scores. Below the lineage level, it splits lineages into
+    placement of observations that share an external label, restarts, held-out
+    predictive scores, and updates that continue a fit with later observations. Below the lineage level, it splits lineages into
     variants, promotes distinct variants to lineages of their own, and grows trees of
     variants, with a consensus over seeds; a temporal nested Chinese restaurant
     process and Bayesian hierarchical clustering (Heller and Ghahramani 2005) give

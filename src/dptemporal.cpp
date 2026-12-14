@@ -51,6 +51,7 @@
 #include "common.h"
 
 #include <algorithm>
+#include <climits>
 #include <chrono>
 #include <thread>
 #include <unordered_map>
@@ -188,7 +189,7 @@ struct Holders {
 }  // namespace
 
 // [[Rcpp::export]]
-List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVector row_x, int n,
+List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVector row_x, int n_in,
                      IntegerVector y, int L, NumericVector day, LogicalVector held_in,
                      NumericVector flux_day, double alpha, double beta, double label_beta,
                      double label_weight, double slice_days, double half_life, double tight,
@@ -202,19 +203,69 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
                      int guard = 0, int guard_sig = 5, double guard_hi = 0.75, double guard_lo = 0.15,
                      int group_start = 1,
                      IntegerVector lab_ptr = IntegerVector(), IntegerVector lab_idx = IntegerVector(),
-                     NumericVector acc_p = NumericVector(), double acc_c = 0,
+                     NumericVector acc_p = NumericVector(), double acc_c_in = 0,
                      double acc_half = 0, double acc_day = NA_REAL, double rho = 0,
                      double flux_detect = 0,
                      NumericVector flux_logodds = NumericVector(), double flux_temper = 1,
                      int carry_asked = 0, int verbose = 0,
                      IntegerVector pool_ptr = IntegerVector(), IntegerVector pool_idx = IntegerVector(),
-                     double pool_mass = NA_REAL, int greedy = 0) {
+                     double pool_mass = NA_REAL, int greedy = 0, SEXP resume_in = R_NilValue,
+                     int keep_state = 0, int forward = 0, IntegerVector lab_from = IntegerVector()) {
+  // ---- Resume (lineage_update(); 13 Dec 2026) -------------------------------------------------------
+  // `resume` is the state a fit ended with (its `state` below, as kept by keep_state): the vocabulary, the
+  // generator, the clusters still open with their carried counts, and, with merges, the observations of the
+  // last slices that the merge window still reads ("ghosts"). The fit then starts at slice `start` from that
+  // state instead of at slice 0 from nothing, and fits only the observations given (all in slice `start` or
+  // later). Every number of the state is restored exactly, so when the new observations bring no new token
+  // and no new label, the slices fitted here are bit for bit those a fit of all the observations at once
+  // would give. Without `resume` nothing here runs and fits are as before.
+  const List resume = Rf_isNull(resume_in) ? List() : List(resume_in);
+  const bool resuming = resume.size() > 0;
+  CharacterVector seed_vocab = resuming ? as<CharacterVector>(resume["vocab"]) : CharacterVector();
+  const int start_slice = resuming ? as<int>(resume["start"]) : 0;
+
   // ---- Tokenise ------------------------------------------------------------------------------------
   int V = 0;
-  std::vector<Obs> obs = tokenise(row_obs, row_key, row_x, n, V);
+  std::vector<std::string> vocab_keys;
+  std::vector<Obs> obs = tokenise(row_obs, row_key, row_x, n_in, V, resuming ? &seed_vocab : nullptr,
+                                  keep_state ? &vocab_keys : nullptr);
+
+  // Ghosts: observations of earlier slices, never fitted here, that merge_step reads. They follow the
+  // observations given, with their tokens (ids of the saved vocabulary), names, slice and cluster.
+  IntegerVector g_slice, g_z, g_tok_ptr, g_tok, g_lab_ptr, g_lab;
+  NumericVector g_val;
+  if (resuming && resume.containsElementNamed("ghost_slice")) {
+    g_slice = resume["ghost_slice"];
+    g_z = resume["ghost_z"];
+    g_tok_ptr = resume["ghost_tok_ptr"];
+    g_tok = resume["ghost_tok"];
+    g_val = resume["ghost_val"];
+    g_lab_ptr = resume["ghost_lab_ptr"];
+    g_lab = resume["ghost_lab"];
+  }
+  const int n_ghost = static_cast<int>(g_slice.size());
+  const int n = n_in + n_ghost;
+  obs.resize(n);
+  for (int g = 0; g < n_ghost; g++) {
+    Obs& o = obs[n_in + g];
+    for (int e = g_tok_ptr[g]; e < g_tok_ptr[g + 1]; e++) {
+      o.tok.push_back(g_tok[e]);
+      o.val.push_back(g_val[e]);
+    }
+    o.total = 0;
+    for (double v : o.val) o.total += v;
+  }
 
   const double b = beta;
-  const double Vb = V * b;
+  // Vb, the Dirichlet's total smoothing, and Lt, the labels in use. With `forward` (lineage_fit()'s default,
+  // smoothing = "forward"; 14 Dec 2026) both count only what has been seen by the slice being fitted: Vb is
+  // beta x the tokens of the observations of this slice and earlier ones, and Lt the labels whose running count
+  // has reached min_label (lab_from, by label, is the slice that happens in; labels are numbered in that
+  // order, so the labels in use are always 0 .. Lt - 1). No slice then depends on later data, which is what
+  // lets lineage_update() continue a fit exactly. Without it (smoothing = "all", the paper's JavaScript) they
+  // are fixed at the whole data's V x beta and L, and fits are bit for bit as before.
+  double Vb = V * b;
+  int Lt = L;
   // Threads for the split-merge nearest-neighbour table: options(lineagedp.threads = ), default 1. Read
   // here, on R's thread; the worker threads never touch R.
   int n_threads = 1;
@@ -268,34 +319,40 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
   };
 
   // A new cluster has no label counts, so every label is equally likely under it.
-  const double lab_new = L ? std::log(1.0 / L) : 0;
 
   // Each observation's names (a bag of distinct label indices). Without lab_ptr every observation has its
   // one label y[i], or none. y[i] is the first name of the bag: it decides the label-guided start only.
   // Every name in the bag is a further noisy observation of the cluster: they are scored one after
   // another (each sees the ones before it), so a bag of one is exactly the single-label model.
   std::vector<std::vector<int>> bag(n);
-  if (lab_ptr.size() == n + 1) {
-    for (int i = 0; i < n; i++)
+  if (lab_ptr.size() == n_in + 1) {
+    for (int i = 0; i < n_in; i++)
       for (int e = lab_ptr[i]; e < lab_ptr[i + 1]; e++) bag[i].push_back(lab_idx[e]);
   } else {
-    for (int i = 0; i < n; i++) if (y[i] >= 0) bag[i].push_back(y[i]);
+    for (int i = 0; i < n_in; i++) if (y[i] >= 0) bag[i].push_back(y[i]);
   }
+  for (int g = 0; g < n_ghost; g++)
+    for (int e = g_lab_ptr[g]; e < g_lab_ptr[g + 1]; e++) bag[n_in + g].push_back(g_lab[e]);
   // Log predictive of observation i's names under a cluster with label counts cl (and total tot).
   auto lab_pred = [&](int i, const std::vector<double>& carry, const std::vector<double>& now, double tot) {
     double s = 0;
     const std::vector<int>& B = bag[i];
     for (size_t j = 0; j < B.size(); j++) {
       const double num = carry[B[j]] + now[B[j]] + lb;
-      const double den = tot + L * lb;
+      const double den = tot + Lt * lb;
       s += std::log(num / (j ? den + j : den));
     }
     return s;
   };
-  // The same under a new cluster: lab_new for the first name, then lb / (L lb + j).
+  // The same under a new cluster: log(1 / L) for the first name, then lb / (L lb + j), with L the labels in
+  // use in the observation's slice (set below, once the slices are known).
   std::vector<double> bag_new(n, 0.0);
-  for (int i = 0; i < n; i++)
-    for (size_t j = 0; j < bag[i].size(); j++) bag_new[i] += j ? std::log(lb / (L * lb + j)) : lab_new;
+  auto set_bag_new = [&](int i, int Li) {
+    const double lab_new = Li ? std::log(1.0 / Li) : 0;
+    bag_new[i] = 0;
+    for (size_t j = 0; j < bag[i].size(); j++) bag_new[i] += j ? std::log(lb / (Li * lb + j)) : lab_new;
+  };
+  for (int i = 0; i < n; i++) set_bag_new(i, L);
 
   // ---- Label-accuracy prior (off unless acc_p is given; see the top of lineage_fit's Labels section) ----
   // Each cluster has a latent "own" name o, uniform over the L names. Given o, its name mix is
@@ -309,7 +366,9 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
   // costs (names the cluster holds) x (groups), not L. Drift: in the slice starting on day t, every p_o is
   // pulled towards 1 / L (no information) by 0.5^(|t - acc_day| / acc_half); at 1 / L the prior is the flat
   // Dirichlet(c / L); acc_half 0 or Inf means no drift. Off, none of this runs and fits are bit for bit as before.
-  const bool use_acc = acc_p.size() == L && L >= 2;
+  // A forward fit keeps the prior's bookkeeping (each cluster's names in order of first use) from the start,
+  // whatever the number of names, so that a fit's state does not depend on how many names later data brings.
+  const bool use_acc = acc_p.size() == L && (forward ? acc_c_in != 0 : L >= 2);
   std::vector<int> acc_grp(use_acc ? L : 0, 0);  // each name's accuracy group
   std::vector<double> acc_p0, acc_m;          // a group's accuracy as given, and its number of names
   if (use_acc) {
@@ -328,13 +387,20 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
   const int AG = static_cast<int>(acc_p0.size());
   // This slice's values per group: c p (own name) and c q (any other name), and their lgam.
   std::vector<double> acc_cp(AG), acc_cq(AG), acc_lcp(AG), acc_lcq(AG);
-  const double acc_lgc = use_acc ? lgam(acc_c) : 0, acc_logL = std::log(static_cast<double>(std::max(L, 1)));
+  // acc_c_in < 0 (a forward fit with the default strength): the strength is -acc_c_in per name in use, set
+  // slice by slice; otherwise it is acc_c_in throughout.
+  double acc_c = acc_c_in < 0 ? -acc_c_in * L : acc_c_in;
+  double acc_lgc = use_acc && acc_c > 0 ? lgam(acc_c) : 0;
+  double acc_logL = std::log(static_cast<double>(std::max(L, 1)));
+  // The accuracy prior needs two names or more in use; in a forward fit's slices with fewer, names are
+  // scored with the flat prior (acc_on false).
+  bool acc_on = use_acc && L >= 2;
   auto acc_set = [&](double day_t) {
     const double f = !(acc_half > 0) || std::isinf(acc_half) || ISNAN(acc_day) ? 1.0 : std::pow(0.5, std::fabs(day_t - acc_day) / acc_half);
     for (int g = 0; g < AG; g++) {
-      const double p = 1.0 / L + (acc_p0[g] - 1.0 / L) * f;
+      const double p = 1.0 / Lt + (acc_p0[g] - 1.0 / Lt) * f;
       acc_cp[g] = acc_c * p;
-      acc_cq[g] = acc_c * (1 - p) / (L - 1);
+      acc_cq[g] = acc_c * (1 - p) / (Lt - 1);
       acc_lcp[g] = lgam(acc_cp[g]);
       acc_lcq[g] = lgam(acc_cq[g]);
     }
@@ -380,7 +446,7 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
   // Slice 0 starts on t0_in, which must be on or before the earliest date; NaN means the earliest
   // date. Empty slices are kept: the clusters still decay through them.
   double t0 = R_PosInf;
-  for (int i = 0; i < n; i++) {
+  for (int i = 0; i < n_in; i++) {
     if (day[i] < t0) t0 = day[i];
   }
   if (!ISNAN(t0_in)) {
@@ -390,16 +456,41 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
 
   std::vector<int> slice(n);
   int T = 0;
-  for (int i = 0; i < n; i++) {
+  for (int i = 0; i < n_in; i++) {
     slice[i] = static_cast<int>(std::floor((day[i] - t0) / slice_days));
+    if (slice[i] < start_slice) Rcpp::stop("an observation falls before the slice the fit resumes at");
     if (slice[i] + 1 > T) T = slice[i] + 1;
   }
+  for (int g = 0; g < n_ghost; g++) {
+    slice[n_in + g] = g_slice[g];
+    if (g_slice[g] >= start_slice) Rcpp::stop("a ghost falls in a slice the fit resumes at or after");
+  }
+
+  // Forward smoothing: the first slice each token appears in (any observation given, held out or not; the
+  // saved vocabulary of a resumed fit was all seen before it), and each observation's new-cluster label
+  // term at its slice's Lt.
+  std::vector<int> tok_first;
+  const int seed_V = static_cast<int>(seed_vocab.size());
+  if (forward) {
+    tok_first.assign(V, INT_MAX);
+    for (int v = 0; v < seed_V && v < V; v++) tok_first[v] = -1;
+    for (int i = 0; i < n_in; i++)
+      for (int v : obs[i].tok) tok_first[v] = std::min(tok_first[v], slice[i]);
+  }
+  const bool forward_labels = forward && lab_from.size() == L;
+  auto labels_at = [&](int t) {
+    if (!forward_labels) return L;
+    int k = 0;
+    while (k < L && lab_from[k] <= t) k++;
+    return k;
+  };
+  if (forward_labels) for (int i = 0; i < n; i++) set_bag_new(i, labels_at(slice[i]));
 
   std::vector<std::vector<int>> by_slice(T), held_by_slice(T);
   std::vector<char> held(n, 0);
-  const bool any_held = held_in.size() == n;
+  const bool any_held = held_in.size() == n_in;
   for (int i = 0; i < n; i++) {
-    if (any_held && held_in[i] == TRUE) held[i] = 1;
+    if (any_held && i < n_in && held_in[i] == TRUE) held[i] = 1;
     (held[i] ? held_by_slice : by_slice)[slice[i]].push_back(i);
   }
   NumericVector ahead(n, NA_REAL), within(n, NA_REAL);
@@ -840,12 +931,12 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
       double s = cl.log_w() + cl.lgam_lik(Vb) - lgam_with(cl.lik_total + o.total + Vb) + acc[k];
       // The label, if any, is a second observation of the cluster, tempered by label_weight.
       if (!bag[i].empty() && lam > 0) {
-        s += lam * (use_acc ? acc_pred(k, i) : lab_pred(i, cl.carry_lab, cl.now_lab, cl.carry_lab_total + cl.now_lab_total));
+        s += lam * (acc_on ? acc_pred(k, i) : lab_pred(i, cl.carry_lab, cl.now_lab, cl.carry_lab_total + cl.now_lab_total));
       }
       lp[c] = s;
       cand[c++] = k;
     }
-    lp[c] = std::log(alpha) + new_ll[i] + (!bag[i].empty() ? lam * (use_acc ? acc_new(i) : bag_new[i]) : 0);
+    lp[c] = std::log(alpha) + new_ll[i] + (!bag[i].empty() ? lam * (acc_on ? acc_new(i) : bag_new[i]) : 0);
     cand[c++] = -1;
 
     // Greedy sweeps (see the sweeps below) take the most probable choice instead of a draw; the first of
@@ -915,7 +1006,7 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
       }
     }
     if (!bag[i].empty() && lam > 0) {
-      s += lam * (use_acc ? acc_pred(k, i) : lab_pred(i, c.carry_lab, c.now_lab, c.carry_lab_total + c.now_lab_total));
+      s += lam * (acc_on ? acc_pred(k, i) : lab_pred(i, c.carry_lab, c.now_lab, c.carry_lab_total + c.now_lab_total));
     }
     return s;
   };
@@ -949,14 +1040,14 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
         if (a != 0) s += lgt_table.get(c.tot[v] + b) - lgt_table.get(c.tot[v] - a + b);
       }
     }
-    if (use_acc && lam > 0) {
+    if (acc_on && lam > 0) {
       s += lam * (acc_lml_k(k, false, -1, 0) - acc_lml_k(k, true, -1, 0));
-    } else if (lam > 0 && L) {
-      for (int l = 0; l < L; l++) {
+    } else if (lam > 0 && Lt) {
+      for (int l = 0; l < Lt; l++) {
         const double a = c.now_lab[l];
         if (a != 0) s += lam * (lgam(c.carry_lab[l] + a + lb) - lgam(c.carry_lab[l] + lb));
       }
-      s += lam * (lgam(c.carry_lab_total + L * lb) - lgam(c.carry_lab_total + c.now_lab_total + L * lb));
+      s += lam * (lgam(c.carry_lab_total + Lt * lb) - lgam(c.carry_lab_total + c.now_lab_total + Lt * lb));
     }
     return s;
   };
@@ -1227,7 +1318,10 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
   // total, spread evenly over the pool, so every slice puts the same prior mass on the switch however many cards
   // a release adds or a rotation removes. Every token in every pool with pool_mass = V x beta is the default switch.
   const bool use_pool = detect && !ISNAN(pool_mass);
-  if (use_pool && !(pool_mass > 0)) Rcpp::stop("pool_mass must be positive");
+  if (use_pool && !(pool_mass > 0 || pool_mass < 0)) Rcpp::stop("pool_mass must be positive");
+  // pool_mass < 0 (a forward fit with no flux_pool_mass given): the prior mass is beta per token in the slice's
+  // pool, as in the default switch, and with forward smoothing a pool counts only the tokens seen so far.
+  double pool_M = pool_mass;
   if (use_pool && pool_ptr.size() != T + 1) Rcpp::stop("pool_ptr must have one entry per slice plus one");
   std::vector<char> in_pool(use_pool ? V : 0, 0);
   std::vector<int> pool_n(T, NA_INTEGER);
@@ -1237,9 +1331,11 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
     int U = 0;
     for (int j = pool_ptr[t]; j < pool_ptr[t + 1]; j++) {
       const int v = pool_idx[j];
+      if (forward && tok_first[v] > t) continue;
       if (v >= 0 && v < V && !in_pool[v]) { in_pool[v] = 1; U++; }
     }
-    pool_b = U > 0 ? pool_mass / U : b;
+    pool_M = pool_mass < 0 ? b * U : pool_mass;
+    pool_b = U > 0 ? pool_M / U : b;
     return U;
   };
   // Speed (bit for bit): within a slice only the tokens of its observations (slice_tok, in token order) can
@@ -1271,7 +1367,7 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
           const double st = side == 0 ? flux_tight : tight;
           const double f = st / C + rho;
           const double A = st + rho * C;
-          double l = lgam(A + pool_mass) - lgam(A + N + pool_mass);
+          double l = lgam(A + pool_M) - lgam(A + N + pool_M);
           for (int v : slice_tok) {
             const double n = c.now_tok[v];
             if (n == 0 || !in_pool[v]) continue;
@@ -1328,9 +1424,9 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
     return s;
   };
   auto ml_labels = [&](const std::vector<double>& cs) {
-    double s = lgam(L * lb), N = 0;
+    double s = lgam(Lt * lb), N = 0;
     for (double c : cs) { s += lgam(lb + c) - lgam(lb); N += c; }
-    return s - lgam(N + L * lb);
+    return s - lgam(N + Lt * lb);
   };
   auto merge_step = [&](int t) {
     const int W = std::min(merge_window, t + 1);
@@ -1369,7 +1465,7 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
       g->norm = std::sqrt(s);
       if (g->norm == 0) g->norm = 1;
       g->ml = ml_items(g->x, g->X);
-      g->mn = lam > 0 && L ? (use_acc ? acc_lml(g->lab.data(), g->lc.data(), g->lab.size()) : ml_labels(g->lc)) : 0;
+      g->mn = lam > 0 && Lt ? (acc_on ? acc_lml(g->lab.data(), g->lc.data(), g->lab.size()) : ml_labels(g->lc)) : 0;
     }
     struct Cand { int a, b, nA, nB; double cos, bf; };
     std::vector<Cand> cands;
@@ -1404,14 +1500,14 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
         const double crp = lgam(A.n + B.n) - lgam(A.n) - lgam(B.n) - std::log(alpha);
         const double cards = ml_items(xs, A.X + B.X) - A.ml - B.ml;
         double nm = 0;
-        if (lam > 0 && L) {
+        if (lam > 0 && Lt) {
           std::vector<double> ls(A.lc);
           std::vector<int> ll(A.lab);
           for (size_t l = 0; l < B.lab.size(); l++) {
             auto lt = A.li.find(B.lab[l]);
             if (lt != A.li.end()) ls[lt->second] += B.lc[l]; else { ls.push_back(B.lc[l]); ll.push_back(B.lab[l]); }
           }
-          nm = lam * ((use_acc ? acc_lml(ll.data(), ls.data(), ll.size()) : ml_labels(ls)) - A.mn - B.mn);
+          nm = lam * ((acc_on ? acc_lml(ll.data(), ls.data(), ll.size()) : ml_labels(ls)) - A.mn - B.mn);
         }
         const double bf = crp + cards + nm;
         // Sorted by the log Bayes factor rounded to 2 decimals, as the JavaScript records it.
@@ -1479,13 +1575,78 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
   std::vector<char> seen_tok(carry_asked ? V : 0, 0);
   double mix_all = 0, mix_new = 0;
 
-  for (int t = 0; t < T; t++) {
+  // Resume: restore the saved state exactly (see the top). Cluster indices are kept, closed clusters as empty
+  // placeholders, so a resumed fit numbers and orders its clusters as the uninterrupted fit does.
+  if (resuming) {
+    rng.a = static_cast<uint32_t>(as<double>(resume["rng"]));
+    const int nK = as<int>(resume["n_clusters"]);
+    IntegerVector r_open = resume["open"];
+    NumericVector r_mass = resume["mass"], r_ct = resume["carry_total"], r_clt = resume["carry_lab_total"];
+    IntegerVector r_tp = resume["tok_ptr"], r_ti = resume["tok_idx"];
+    NumericVector r_tv = resume["tok_val"];
+    IntegerVector r_lp = resume["lab_ptr"], r_li = resume["lab_idx"];
+    NumericVector r_lv = resume["lab_val"];
+    IntegerVector r_ap = resume["acc_ptr"], r_as = resume["acc_seen"];
+    IntegerVector r_seen = resume["seen_tok"];
+    K.reserve(nK);
+    for (int k = 0; k < nK; k++) {
+      K.emplace_back(V, L, lgam_b, false);
+      K.back().open = false;
+      K.back().free_labels();
+      if (use_acc) ac.emplace_back();
+      in_list.push_back(0);
+    }
+    for (R_xlen_t q = 0; q < r_open.size(); q++) {
+      const int k = r_open[q];
+      if (k < 0 || k >= nK) Rcpp::stop("the saved state names a cluster out of range");
+      Cluster c(V, L, lgam_b, true);
+      c.mass = r_mass[q];
+      c.carry_total = r_ct[q];
+      c.carry_lab_total = r_clt[q];
+      for (int e = r_tp[q]; e < r_tp[q + 1]; e++) c.carry_tok[r_ti[e]] = r_tv[e];
+      for (int e = r_lp[q]; e < r_lp[q + 1]; e++) c.carry_lab[r_li[e]] = r_lv[e];
+      K[k] = std::move(c);
+      in_list[k] = 1;
+      open_list.push_back(k);
+      if (use_acc) {
+        ac[k].in.assign(L, 0);
+        for (int e = r_ap[q]; e < r_ap[q + 1]; e++) {
+          ac[k].in[r_as[e]] = 1;
+          ac[k].seen.push_back(r_as[e]);
+        }
+      }
+    }
+    if (carry_asked) for (int v : r_seen) seen_tok[v] = 1;
+    for (int g = 0; g < n_ghost; g++) z[n_in + g] = g_z[g];
+  }
+
+  for (int t = start_slice; t < T; t++) {
     if (t % 8 == 0) checkUserInterrupt();
     const std::vector<int>& E = by_slice[t];
 
+    // Forward smoothing: the tokens and labels seen by this slice.
+    if (forward) {
+      int Vt = 0;
+      for (int v = 0; v < V; v++) Vt += tok_first[v] <= t;
+      Vb = Vt * b;
+    }
+    if (forward_labels) {
+      Lt = labels_at(t);
+      acc_on = use_acc && Lt >= 2;
+      acc_logL = std::log(static_cast<double>(std::max(Lt, 1)));
+      if (use_acc && acc_c_in < 0) {
+        acc_c = -acc_c_in * Lt;
+        acc_lgc = Lt ? lgam(acc_c) : 0;
+      }
+      if (use_acc) {
+        std::fill(acc_m.begin(), acc_m.end(), 0.0);
+        for (int l = 0; l < Lt; l++) acc_m[acc_grp[l]] += 1;
+      }
+    }
+
     // The label-accuracy prior of this slice (it can drift); every cluster's cached marginal is stale.
     if (use_acc) {
-      acc_set(t0 + t * slice_days);
+      if (acc_on) acc_set(t0 + t * slice_days);
       for (AccCache& a : ac) a.dirty = true;
     }
 
@@ -1665,8 +1826,8 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
 
           // Score of a new cluster: CRP term for g joining an empty table, items, and the label.
           double best_score = std::log(alpha) + lgam(g) + lgam(S0 + Vb) - lgam(S0 + XG + Vb) +
-                              (lam > 0 ? lam * (use_acc ? acc_lml(&yl, &g, 1)
-                                                        : lgam(g + lb) - lgam(lb) + lgam(L * lb) - lgam(g + L * lb))
+                              (lam > 0 ? lam * (acc_on ? acc_lml(&yl, &g, 1)
+                                                       : lgam(g + lb) - lgam(lb) + lgam(Lt * lb) - lgam(g + Lt * lb))
                                        : 0);
           if (use_base) {
             for (int v : group_tok) {
@@ -1684,11 +1845,11 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
             const double w = c.n_now + c.mass;
             double sc = lgam(w + g) - lgam(w) + lgam(c.lik_total + Vb) - lgam(c.lik_total + XG + Vb);
             for (int v : group_tok) sc += lgam(c.T(v) + b + group_count[v]) - lgam(c.T(v) + b);
-            if (lam > 0 && use_acc) {
+            if (lam > 0 && acc_on) {
               sc += lam * (acc_lml_k(k, false, yl, g) - acc_lml_k(k, false, -1, 0));
             } else if (lam > 0) {
               const double cc = c.carry_lab[yl] + c.now_lab[yl] + lb;
-              const double N = c.carry_lab_total + c.now_lab_total + L * lb;
+              const double N = c.carry_lab_total + c.now_lab_total + Lt * lb;
               sc += lam * (lgam(cc + g) - lgam(cc) + lgam(N) - lgam(N + g));
             }
             if (sc > best_score) {
@@ -1921,11 +2082,100 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
     compact();
   }
 
+  // ---- The state to resume from (keep_state) ----------------------------------------------------------
+  // Everything a later slice reads from earlier ones: the generator, the clusters (open ones with their
+  // carried counts, in open_list order, and how many there have been), the items seen (carry_asked) and the
+  // vocabulary. With merges, the merge step that would follow the last slice is taken now (it draws no random
+  // number), so the state is the one the next slice would start from; its merges are returned as pending,
+  // with the observations of the last merge_window - 1 slices, which later merge steps still read.
+  List state;
+  if (keep_state) {
+    List pending;
+    if (merge) {
+      const size_t m0 = mg_slice.size();
+      merge_step(T - 1);
+      compact();
+      pending = List::create(
+          _["slice"] = IntegerVector(mg_slice.begin() + m0, mg_slice.end()),
+          _["merged"] = IntegerVector(mg_from.begin() + m0, mg_from.end()),
+          _["into"] = IntegerVector(mg_into.begin() + m0, mg_into.end()),
+          _["cos"] = NumericVector(mg_cos.begin() + m0, mg_cos.end()),
+          _["log_bf"] = NumericVector(mg_bf.begin() + m0, mg_bf.end()));
+      mg_slice.resize(m0);
+      mg_from.resize(m0);
+      mg_into.resize(m0);
+      mg_cos.resize(m0);
+      mg_bf.resize(m0);
+    }
+    std::vector<int> s_open, s_tp(1, 0), s_ti, s_lp(1, 0), s_li, s_ap(1, 0), s_as;
+    std::vector<double> s_mass, s_ct, s_clt, s_tv, s_lv;
+    for (int k : open_list) {
+      const Cluster& c = K[k];
+      if (!c.open) continue;
+      s_open.push_back(k);
+      s_mass.push_back(c.mass);
+      s_ct.push_back(c.carry_total);
+      s_clt.push_back(c.carry_lab_total);
+      for (int v = 0; v < V; v++) {
+        if (c.carry_tok[v] != 0) {
+          s_ti.push_back(v);
+          s_tv.push_back(c.carry_tok[v]);
+        }
+      }
+      s_tp.push_back(static_cast<int>(s_ti.size()));
+      for (int l = 0; l < L; l++) {
+        if (c.carry_lab[l] != 0) {
+          s_li.push_back(l);
+          s_lv.push_back(c.carry_lab[l]);
+        }
+      }
+      s_lp.push_back(static_cast<int>(s_li.size()));
+      if (use_acc) for (int l : ac[k].seen) s_as.push_back(l);
+      s_ap.push_back(static_cast<int>(s_as.size()));
+    }
+    std::vector<int> s_seen;
+    if (carry_asked) for (int v = 0; v < V; v++) if (seen_tok[v]) s_seen.push_back(v);
+    std::vector<int> gs, gz, gtp(1, 0), gt, glp(1, 0), gl;
+    std::vector<double> gv;
+    if (merge) {
+      for (int u = std::max(0, T - merge_window + 1); u < T; u++) {
+        for (int i : by_slice[u]) {
+          gs.push_back(u);
+          gz.push_back(z[i]);
+          for (size_t j = 0; j < obs[i].tok.size(); j++) {
+            gt.push_back(obs[i].tok[j]);
+            gv.push_back(obs[i].val[j]);
+          }
+          gtp.push_back(static_cast<int>(gt.size()));
+          for (int l : bag[i]) gl.push_back(l);
+          glp.push_back(static_cast<int>(gl.size()));
+        }
+      }
+    }
+    state = List::create(
+        _["start"] = T, _["t0"] = t0, _["rng"] = static_cast<double>(rng.a),
+        _["vocab"] = wrap(vocab_keys), _["L"] = L, _["n_clusters"] = static_cast<int>(K.size()),
+        _["open"] = wrap(s_open), _["mass"] = wrap(s_mass), _["carry_total"] = wrap(s_ct),
+        _["carry_lab_total"] = wrap(s_clt), _["tok_ptr"] = wrap(s_tp), _["tok_idx"] = wrap(s_ti),
+        _["tok_val"] = wrap(s_tv), _["lab_ptr"] = wrap(s_lp), _["lab_idx"] = wrap(s_li),
+        _["lab_val"] = wrap(s_lv), _["acc_ptr"] = wrap(s_ap), _["acc_seen"] = wrap(s_as),
+        _["seen_tok"] = wrap(s_seen), _["pending_merges"] = pending);
+    if (merge) {
+      state["ghost_slice"] = wrap(gs);
+      state["ghost_z"] = wrap(gz);
+      state["ghost_tok_ptr"] = wrap(gtp);
+      state["ghost_tok"] = wrap(gt);
+      state["ghost_val"] = wrap(gv);
+      state["ghost_lab_ptr"] = wrap(glp);
+      state["ghost_lab"] = wrap(gl);
+    }
+  }
+
   LogicalVector flux_out(T);
   for (int t = 0; t < T; t++) flux_out[t] = flux[t];
   NumericVector flux_p_out(flux_p.begin(), flux_p.end());
 
-  return List::create(
+  List out = List::create(
       _["z"] = wrap(z), _["slice"] = wrap(slice), _["slice_n"] = slice_n, _["flux"] = flux_out, _["flux_p"] = flux_p_out, _["flux_lbf"] = wrap(flux_lbf), _["log_joint"] = wrap(log_joint), _["flux_pool_n"] = wrap(pool_n),
       _["t0"] = t0, _["cl_slice"] = wrap(out_slice), _["cl_id"] = wrap(out_id),
       _["cl_n"] = wrap(out_n), _["cl_carried"] = wrap(out_carried), _["ahead"] = ahead,
@@ -1938,4 +2188,6 @@ List dp_temporal_cpp(IntegerVector row_obs, CharacterVector row_key, NumericVect
       _["split_merge"] = List::create(_["tried"] = IntegerVector(sm_tried, sm_tried + 3),
                                       _["taken"] = IntegerVector(sm_taken, sm_taken + 3),
                                       _["guarded"] = sm_guarded));
+  if (keep_state) out["state"] = state;
+  return out;
 }

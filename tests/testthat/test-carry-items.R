@@ -44,7 +44,8 @@ test_that("carry_items = 'asked' is deterministic and checks its arguments", {
 test_that("lineage_variants(carry_items = 'asked') does not cut a lineage into eras at a change of item set", {
   s <- survey(n = 200, slices = 8)
   d <- stats::setNames(s$info$date, s$info$obs)
-  f <- lineage_fit(s$data, d, carry = 500, alpha = 1, half_life = 28, seed = 1, carry_items = "asked")
+  f <- lineage_fit(s$data, d, carry = 500, alpha = 1, half_life = 28, seed = 1, carry_items = "asked",
+                   smoothing = "all")
   late <- stats::setNames(s$info$date >= as.Date("2020-01-29"), s$info$obs)
   # a variant is an era variant if all its observations fall on one side of the change
   era_variants <- function(v) {

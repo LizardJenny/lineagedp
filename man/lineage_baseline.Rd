@@ -26,7 +26,8 @@ lineage_baseline(
   holdout = NULL,
   link_threshold = 0.39,
   memory = 8,
-  min_size = 5
+  min_size = 5,
+  smoothing = c("forward", "all")
 )
 }
 \arguments{
@@ -72,7 +73,8 @@ still guide the starting placement).}
 \item{label_beta}{Dirichlet smoothing of a cluster's label mix (not used with \code{label_accuracy}, other than
 to set the default \code{label_strength}).}
 
-\item{min_label}{A label needs at least this many observations to be used.}
+\item{min_label}{A label needs at least this many observations to be used (with forward smoothing,
+this many so far: it is used from the slice its running count reaches \code{min_label}).}
 
 \item{group_start}{Place each slice's observations that share a label together, as a group, before the
 sweeps (the default). \code{FALSE} places them one at a time after the first slice (see the Labels section).}
@@ -88,6 +90,8 @@ and \code{"weekly"} only the \code{within} score means anything: there is no ear
 
 \item{link_threshold, memory, min_size}{For \code{"weekly"}: the largest Hellinger distance accepted as a
 link (0 to 1), how many slices back a lineage can still be matched, and the smallest cluster linked.}
+
+\item{smoothing}{As for \code{\link[=lineage_fit]{lineage_fit()}} (\code{"rcrp"} only).}
 }
 \value{
 A \code{lineage_fit} with the extra class \code{lineage_baseline}. \code{params$method} is the method. For

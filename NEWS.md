@@ -1,5 +1,33 @@
 # lineagedp (development version)
 
+* **Forward smoothing is the new default, and fits change.** `lineage_fit(smoothing = "forward")` smooths
+  each slice over only the items and labels seen so far: `beta` per token of the observations of that slice
+  and earlier ones, and `label_beta` per label whose running count has reached `min_label` by then (an
+  observation whose label reaches `min_label` only later is unlabelled in its slice). Tokens are numbered by
+  the slice they first appear in, labels by the slice they come into use. The default strength of the
+  label accuracy prior and the default mass of a card pool follow the names and items seen so far in the
+  same way. No slice then depends on later data, so held-out `ahead` scores use nothing from the future,
+  and a fit of the first weeks is the start of a fit of a longer period, bit for bit. `smoothing = "all"`
+  is the earlier model (the paper's JavaScript), and its fits are bit for bit as before (checked on 60
+  fits across the sampler's options against the previous version); the golden tests now ask for it. The
+  two agree when every item and label is seen in the first slice. `lineage_baseline(method = "rcrp")`
+  takes `smoothing` too, with the same default.
+
+* `lineage_update(fit, data, date)` adds observations dated after a fit's last slice, such as next week's
+  decklists or a new survey wave, without refitting the earlier slices. Every fit now keeps the state its
+  sampler ended in (`fit$state`: the open lineages' carried item and label counts, the random number
+  generator, the vocabulary, and with `merge` the merge step due after the last slice), and the update
+  starts the sampler from it with the fit's settings. The continued fit is bit for bit the fit of all the
+  observations at once with the same seed (lineages, slices, held-out scores, merges, splits and state),
+  new items and new labels included, however many updates it is split into. A fit with `restarts` keeps
+  every run (`fit$runs`), and the update continues each and picks the best over all slices, as one fit
+  does. This is tested across every sampler option, with rows in any order, on the paper's golden data at
+  every cut, and on 600 random settings and cut points. Fits with `smoothing = "all"` cannot be updated.
+
+* `predict(fit, newdata, date)` scores observations dated after a fit against the lineages it ended with,
+  without fitting them: each one's most probable lineage, the probability of a new lineage, and its log
+  predictive probability (the held-out `ahead` score).
+
 * `lineage_fit()`: a flux date now marks the slice that holds it when `slice_days` is not a whole number
   (whole-day slices are unchanged). `sweeps` must be a finite whole number (`Inf` used to run no sweeps), and
   `restarts` whose seeds would pass 2^32 stop before the first run instead of partway through.

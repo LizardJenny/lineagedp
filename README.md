@@ -10,7 +10,9 @@ can drift, split off from one another, appear, and die out, and the model tracks
 directly, with no separate step to link one week's clusters to the next.
 
 The model is a temporal Dirichlet process mixture, fitted by Gibbs sampling, with the sampler in C++. It
-is the model from the accompanying paper on trading card game metagames.
+is the model from the accompanying paper on trading card game metagames, with one change by default:
+each week is smoothed over only the items and labels seen so far (see [Adding new data](#adding-new-data)).
+`smoothing = "all"` gives the paper's model exactly.
 
 ## Installing
 
@@ -115,6 +117,33 @@ Rescaling the carried counts to a fixed total is the main design choice. A linea
 equally firm whether it has 5 observations behind it or 500, so a big lineage does not swallow its
 neighbours and a small one is not forgotten after one quiet week.
 
+## Adding new data
+
+When the next week of decklists or a new survey wave comes in, `lineage_update()` carries a fit on from
+its last slice instead of refitting everything. Each fit keeps the state its sampler ended in, so the
+update starts exactly where the fit stopped, with the same settings. The earlier observations keep their
+lineages, and new lineages are numbered on from the fit's.
+
+```r
+fit <- lineage_fit(decks, date, label = deck_names, item_weights = land_weights)
+saveRDS(fit, "fit.rds")
+
+# A week later:
+fit <- readRDS("fit.rds")
+fit <- lineage_update(fit, new_decks, new_date, label = new_names)
+```
+
+The result is bit for bit the fit of all the observations at once, new cards and new deck names
+included. That works because of how the model smooths each lineage's item and label mix: by default
+(`smoothing = "forward"`) a week counts only the items and labels seen up to that week, so nothing in a
+week depends on later data. The paper's model (`smoothing = "all"`) smooths every week over all the data's
+items and labels, so a card first played in March changes January a little; its fits can't be continued.
+The two agree whenever every item and label is already in the first week. New observations must be dated
+after the fit's last slice.
+
+To place new observations in the existing lineages without fitting them, use `predict(fit, new_decks,
+new_date)`. It gives each observation's most probable lineage and the chance that it starts a new one.
+
 ## Variants
 
 A lineage often holds a few *variants*: versions that share its core but differ in a handful of items. Two
@@ -197,6 +226,7 @@ one.
 | `alpha`        | 3       | prior weight of a new lineage in each slice                    | too many tiny lineages (lower) or new ones are missed (raise)         |
 | `beta`         | 0.03    | smoothing of each lineage's item mix                           | rarely                                                                |
 | `min_mass`     | 0.05    | a lineage whose decayed size falls below this is closed        | rarely; lower it to let lineages come back after long gaps            |
+| `smoothing`    | `"forward"` | smoothing over the items and labels seen so far; `"all"`: over all the data's | you need the paper's model exactly (`"all"`); such fits can't be updated |
 
 **Labels** (only matter when you pass `label`)
 
