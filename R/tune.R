@@ -292,54 +292,15 @@ lineage_tune <- function(
     select <- match.arg(select)
   }
   fixed <- list(...)
-  reserved <- c("data", "date", "label", "seed", "holdout", "fit", "cores")
-  if (any(names(fixed) %in% reserved)) {
-    stop(
-      "pass ",
-      paste(intersect(names(fixed), reserved), collapse = ", "),
-      " as arguments of lineage_tune(), not in `...`",
-      call. = FALSE
-    )
-  }
-  if (length(fixed) > 0 && (is.null(names(fixed)) || any(names(fixed) == ""))) {
-    stop("arguments in `...` must be named", call. = FALSE)
-  }
-
+  check_tune_dots(fixed)
   stopifnot(
     is.data.frame(data),
     all(c("obs", "item", "count") %in% names(data))
   )
   ids <- unique(as.character(data$obs))
-  if (!(is.numeric(seeds) && length(seeds) >= 1 && !anyNA(seeds))) {
-    stop("`seeds` must be numbers", call. = FALSE)
-  }
-  if (!(is.numeric(n) && length(n) == 1 && n >= 1)) {
-    stop("`n` must be 1 or more", call. = FALSE)
-  }
-  if (
-    !(is.numeric(cores) &&
-      length(cores) == 1 &&
-      cores >= 1 &&
-      cores == floor(cores))
-  ) {
-    stop("`cores` must be a whole number, 1 or more", call. = FALSE)
-  }
-  if (!is.null(depth)) {
-    if (model != "ncrp") {
-      stop("`depth` is for `model = \"ncrp\"` only", call. = FALSE)
-    }
-    if (
-      !(is.numeric(depth) && length(depth) == 1 && !is.na(depth) && depth >= 1)
-    ) {
-      stop(
-        "`depth` must be one number, 1 or more (Inf for whole paths)",
-        call. = FALSE
-      )
-    }
-  }
+  check_tune_settings(seeds, n, cores, depth, model)
 
-  # ---- The model and its fixed arguments
-  # ----------------------------------------------------------------------------
+  # ---- The model and its fixed arguments ------------------------------------
   method <- NULL
   if (model == "baseline") {
     method <- if (is.null(fixed$method)) "rcrp" else fixed$method
@@ -380,49 +341,15 @@ lineage_tune <- function(
         call. = FALSE
       )
     }
-    # One fit for every seed, or a list of fits, one per seed (seed k splits fit
-    # k).
-    fits_in <- if (inherits(fit, "lineage_fit") || is.data.frame(fit)) {
-      list(fit)
-    } else {
-      fit
-    }
-    if (!is.list(fits_in) || !(length(fits_in) %in% c(1, length(seeds)))) {
-      stop(
-        "`fit` must be one lineage_fit (or data frame), or a list of them ",
-        "with one per seed",
-        call. = FALSE
-      )
-    }
-    known <- if (inherits(fits_in[[1]], "lineage_fit")) {
-      fits_in[[1]]$obs
-    } else {
-      fits_in[[1]]
-    }
-    dates <- if (!is.null(date)) {
-      as.Date(per_obs(date, ids, "date"))
-    } else if ("date" %in% names(known)) {
-      as.Date(known$date[match(ids, as.character(known$obs))])
-    } else {
-      rep(as.Date(NA), length(ids))
-    }
-    dates <- stats::setNames(dates, ids)
-    fit_dfs <- lapply(fits_in, function(f) {
-      lin <- lineage_table(f)
-      data.frame(
-        obs = ids,
-        lineage = lin$lineage[match(ids, lin$obs)],
-        date = dates,
-        stringsAsFactors = FALSE
-      )
-    })
+    split_inputs <- tune_split_inputs(fit, seeds, ids, date)
+    dates <- split_inputs$dates
+    fit_dfs <- split_inputs$fits
     across_fits <- length(fit_dfs) > 1
     fit_for <- function(k) fit_dfs[[if (across_fits) k else 1]]
     labs <- NULL
   }
 
-  # ---- The space and the criteria
-  # ----------------------------------------------------------------------------
+  # ---- The space and the criteria -------------------------------------------
   if (is.null(space)) {
     space <- tune_space(
       model,
@@ -440,18 +367,7 @@ lineage_tune <- function(
   }
 
   if (is.null(criteria)) {
-    criteria <- if (model == "variants") {
-      "stability"
-    } else {
-      c("heldout", "stability")
-    }
-    if (!is.null(truth)) {
-      criteria <- c(criteria, "labels")
-    }
-    if (length(seeds) < 2) {
-      criteria <- setdiff(criteria, "stability")
-    }
-    if (length(criteria) == 0) criteria <- "halves"
+    criteria <- default_criteria(model, truth, seeds)
   }
   if (
     model == "baseline" &&
@@ -471,65 +387,19 @@ lineage_tune <- function(
     names(truth) <- ids
   }
 
-  # ---- Held-out observations and halves: drawn once, shared by every
-  # configuration -----------------
+  # ---- Held-out observations and halves ------------------------------------
+  # Drawn once, shared by every configuration.
   held <- NULL
   if ("heldout" %in% criteria) {
-    if (is.logical(holdout)) {
-      held <- as.logical(per_obs(holdout, ids, "holdout"))
-      if (anyNA(held)) {
-        stop(
-          "`holdout` must be TRUE or FALSE for every observation",
-          call. = FALSE
-        )
-      }
-    } else {
-      if (
-        !(is.numeric(holdout) &&
-          length(holdout) == 1 &&
-          holdout > 0 &&
-          holdout < 1)
-      ) {
-        stop(
-          "`holdout` must be a share between 0 and 1, or a logical vector",
-          call. = FALSE
-        )
-      }
-      held <- with_seed(
-        seed,
-        seq_along(ids) %in%
-          sample.int(length(ids), round(holdout * length(ids)))
-      )
-    }
-    if (!any(held)) stop("no observation is held out", call. = FALSE)
+    held <- tune_holdout(holdout, ids, seed)
   }
   halves <- NULL
   if ("halves" %in% criteria) {
     slice_days <- if (is.null(fixed$slice_days)) 7 else fixed$slice_days
-    stratum <- if (anyNA(dates)) {
-      rep(1, length(ids))
-    } else {
-      floor(as.numeric(dates - min(dates)) / slice_days)
-    }
-    pool <- if (is.null(held)) rep(TRUE, length(ids)) else !held
-    halves <- lapply(seq_along(seeds), function(k) {
-      with_seed(seed + k, {
-        pick <- logical(length(ids))
-        for (s in split(which(pool), stratum[pool])) {
-          take <- if (length(s) == 1) {
-            s[stats::runif(1) < 0.5]
-          } else {
-            sample(s, round(length(s) / 2))
-          }
-          pick[take] <- TRUE
-        }
-        ids[pick]
-      })
-    })
+    halves <- tune_halves(ids, dates, held, seeds, seed, slice_days)
   }
 
-  # ---- Configurations
-  # ----------------------------------------------------------------------------
+  # ---- Configurations -------------------------------------------------------
   baseline <- baseline_config(space, target, fixed, model)
   configs <- if (search == "grid") {
     grid_configs(space, grid_points)
@@ -541,8 +411,7 @@ lineage_tune <- function(
   configs <- cbind(config = seq_len(nrow(configs)) - 1L, configs)
   rownames(configs) <- NULL
 
-  # ---- One job per configuration, seed and role
-  # ----------------------------------------------------------------------------
+  # ---- One job per configuration, seed and role -----------------------------
   roles <- c("main", if ("halves" %in% criteria) "half")
   jobs <- expand.grid(
     role = roles,
@@ -577,145 +446,47 @@ lineage_tune <- function(
     started <- proc.time()[["elapsed"]]
     out <- tryCatch(
       {
-        if (!split_model && model != "ncrp") {
-          keep_ids <- if (job$role == "half") halves[[job$seed_index]] else ids
-          rows <- if (job$role == "half") {
-            as.character(data$obs) %in% keep_ids
-          } else {
-            rep(TRUE, nrow(data))
-          }
-          args <- fit_args(config, fixed, data[rows, , drop = FALSE])
-          args$date <- dates[keep_ids]
-          if (!is.null(labs)) {
-            args$label <- labs[keep_ids]
-          }
-          if (heldout_wanted && job$role == "main") {
-            args$holdout <- stats::setNames(held, ids)
-          }
-          args$seed <- s
-          f <- do.call(target, args)
-          part <- stats::setNames(f$obs$lineage, f$obs$obs)
-          sizes <- table(part)
-          list(
-            partition = part,
-            heldout = if (!is.null(f$heldout)) {
-              mean(f$heldout[[heldout_type]])
-            } else {
-              NA_real_
-            },
-            lineages = sum(sizes >= min_size_report),
-            custom = vapply(custom, function(g) as.numeric(g(f))[1], numeric(1))
-          )
-        } else if (model == "ncrp") {
-          keep_ids <- if (job$role == "half") halves[[job$seed_index]] else ids
-          rows <- if (job$role == "half") {
-            as.character(data$obs) %in% keep_ids
-          } else {
-            rep(TRUE, nrow(data))
-          }
-          args <- fit_args(config, fixed, data[rows, , drop = FALSE])
-          args$date <- dates[keep_ids]
-          if (!is.null(labs)) {
-            args$label <- labs[keep_ids]
-          }
-          if (heldout_wanted && job$role == "main") {
-            args$holdout <- stats::setNames(held, ids)
-          }
-          args$seed <- s
-          f <- do.call(lineage_ncrp, args)
-          placed <- !is.na(f$obs$path)
-          cut <- if (is.null(depth) || is.infinite(depth)) {
-            f$obs$path
-          } else {
-            ncrp_cut(f, depth)$obs$cut
-          }
-          sizes <- ncrp_subtree_sizes(f$obs$path[placed])
-          list(
-            partition = stats::setNames(cut, f$obs$obs)[placed],
-            heldout = if (!is.null(f$heldout)) {
-              mean(f$heldout[[heldout_type]])
-            } else {
-              NA_real_
-            },
-            lineages = sum(
-              sizes >= min_size_report & !grepl(".", names(sizes), fixed = TRUE)
-            ),
-            nodes = sum(sizes >= min_size_report),
-            custom = vapply(custom, function(g) as.numeric(g(f))[1], numeric(1))
-          )
-        } else if (model == "tree") {
-          keep_ids <- if (job$role == "half") halves[[job$seed_index]] else ids
-          rows <- as.character(data$obs) %in% keep_ids
-          args <- fit_args(
+        keep_ids <- if (job$role == "half") halves[[job$seed_index]] else ids
+        main_job <- heldout_wanted && job$role == "main"
+        if (!split_model) {
+          args <- lineage_job_args(
             config,
             fixed,
-            data[rows, , drop = FALSE],
-            tempering = FALSE
+            data,
+            keep_ids,
+            job$role == "half",
+            dates,
+            labs,
+            if (main_job) stats::setNames(held, ids),
+            s
           )
-          fit_df <- fit_for(job$seed_index)
-          args$fit <- fit_df[fit_df$obs %in% keep_ids, , drop = FALSE]
-          if (!is.null(date)) {
-            args$date <- dates[keep_ids]
+          if (model == "ncrp") {
+            f <- do.call(lineage_ncrp, args)
+            score_ncrp_job(f, depth, heldout_type, custom, min_size_report)
+          } else {
+            f <- do.call(target, args)
+            score_lineage_job(f, heldout_type, custom, min_size_report)
           }
-          if (heldout_wanted && job$role == "main") {
-            args$holdout <- stats::setNames(held, ids)[keep_ids]
-          }
-          args$seed <- s
-          tr <- do.call(lineage_tree, args)
-          fitted <- !tr$obs$held_out
-          part <- stats::setNames(tr$obs$path, tr$obs$obs)[fitted]
-          list(
-            partition = part,
-            lineage = stats::setNames(tr$obs$lineage, tr$obs$obs)[fitted],
-            heldout = if (!is.null(tr$heldout)) {
-              mean(tr$heldout$score, na.rm = TRUE)
-            } else {
-              NA_real_
-            },
-            lineages = sum(tr$nodes$depth > 0 & tr$nodes$n >= min_size_report),
-            custom = vapply(
-              custom,
-              function(g) as.numeric(g(tr))[1],
-              numeric(1)
-            )
-          )
         } else {
-          keep_ids <- if (job$role == "half") halves[[job$seed_index]] else ids
-          rows <- as.character(data$obs) %in% keep_ids
-          args <- fit_args(
+          args <- split_job_args(
             config,
             fixed,
-            data[rows, , drop = FALSE],
-            tempering = FALSE
+            data,
+            keep_ids,
+            fit_for(job$seed_index),
+            if (!is.null(date)) dates,
+            if (main_job && model == "tree") {
+              stats::setNames(held, ids)[keep_ids]
+            },
+            s
           )
-          fit_df <- fit_for(job$seed_index)
-          args$fit <- fit_df[fit_df$obs %in% keep_ids, , drop = FALSE]
-          if (!is.null(date)) {
-            args$date <- dates[keep_ids]
+          if (model == "tree") {
+            tr <- do.call(lineage_tree, args)
+            score_tree_job(tr, custom, min_size_report)
+          } else {
+            v <- do.call(lineage_variants, args)
+            score_variants_job(v, custom, min_size_report)
           }
-          args$seed <- s
-          v <- do.call(lineage_variants, args)
-          part <- stats::setNames(
-            ifelse(
-              is.na(v$obs$lineage),
-              NA,
-              paste(v$obs$lineage, v$obs$variant)
-            ),
-            v$obs$obs
-          )
-          split_lineages <- v$variants$lineage[v$variants$variant > 1]
-          big <- v$variants[
-            v$variants$lineage %in%
-              split_lineages &
-              v$variants$n >= min_size_report,
-          ]
-          list(
-            partition = part,
-            lineage = stats::setNames(v$obs$lineage, v$obs$obs),
-            heldout = NA_real_,
-            lineages = nrow(big),
-            custom = vapply(custom, function(g) as.numeric(g(v))[1], numeric(1))
-          )
         }
       },
       error = function(e) list(error = conditionMessage(e))
@@ -746,8 +517,7 @@ lineage_tune <- function(
     }
   })
 
-  # ---- Score each configuration
-  # ----------------------------------------------------------------------------
+  # ---- Score each configuration ---------------------------------------------
   crit_names <- names(criteria)
   scores <- matrix(
     NA_real_,
@@ -780,41 +550,18 @@ lineage_tune <- function(
     }
 
     for (k in seq_along(criteria)) {
-      crit <- criteria[[k]]
-      per_seed <- if (is.function(crit)) {
-        vapply(main, function(x) x$custom[[crit_names[k]]], numeric(1))
-      } else if (crit == "heldout") {
-        vapply(main, function(x) x$heldout, numeric(1))
-      } else if (crit == "labels") {
-        vapply(
-          main,
-          function(x) adjusted_rand(x$partition, truth[names(x$partition)]),
-          numeric(1)
-        )
-      } else if (crit == "stability") {
-        pairs <- utils::combn(length(main), 2)
-        ari <- apply(pairs, 2, function(p) {
-          agreement(main[[p[1]]], main[[p[2]]], model, across_fits)
-        })
-        vapply(
-          seq_along(main),
-          function(k2) {
-            mean(ari[pairs[1, ] == k2 | pairs[2, ] == k2], na.rm = split_model)
-          },
-          numeric(1)
-        )
-      } else if (crit == "halves") {
-        vapply(
-          seq_along(main),
-          function(k2) agreement(main[[k2]], half[[k2]], model),
-          numeric(1)
-        )
-      }
-      scores[r, k] <- if (identical(crit, "stability")) {
-        stability_score(ari, split_model)
-      } else {
-        mean(per_seed, na.rm = identical(crit, "halves") && split_model)
-      }
+      scored <- score_criterion(
+        criteria[[k]],
+        crit_names[k],
+        main,
+        half,
+        truth,
+        model,
+        across_fits,
+        split_model
+      )
+      per_seed <- scored$per_seed
+      scores[r, k] <- scored$score
       by_seed[[length(by_seed) + 1]] <- data.frame(
         config = configs$config[r],
         seed = seeds,
@@ -884,6 +631,343 @@ lineage_tune <- function(
     ),
     class = "lineage_tune"
   )
+}
+
+# ---- Helpers of lineage_tune() ------------------------------------------------
+
+check_tune_dots <- function(fixed) {
+  reserved <- c("data", "date", "label", "seed", "holdout", "fit", "cores")
+  if (any(names(fixed) %in% reserved)) {
+    stop(
+      "pass ",
+      paste(intersect(names(fixed), reserved), collapse = ", "),
+      " as arguments of lineage_tune(), not in `...`",
+      call. = FALSE
+    )
+  }
+  stop_unless(
+    !(length(fixed) > 0 && (is.null(names(fixed)) || any(names(fixed) == ""))),
+    "arguments in `...` must be named"
+  )
+}
+
+check_tune_settings <- function(seeds, n, cores, depth, model) {
+  stop_unless(
+    is.numeric(seeds) && length(seeds) >= 1 && !anyNA(seeds),
+    "`seeds` must be numbers"
+  )
+  stop_unless(
+    is.numeric(n) && length(n) == 1 && n >= 1,
+    "`n` must be 1 or more"
+  )
+  stop_unless(
+    is.numeric(cores) &&
+      length(cores) == 1 &&
+      cores >= 1 &&
+      cores == floor(cores),
+    "`cores` must be a whole number, 1 or more"
+  )
+  if (!is.null(depth)) {
+    stop_unless(model == "ncrp", "`depth` is for `model = \"ncrp\"` only")
+    stop_unless(
+      is.numeric(depth) && length(depth) == 1 && !is.na(depth) && depth >= 1,
+      "`depth` must be one number, 1 or more (Inf for whole paths)"
+    )
+  }
+}
+
+# The fits whose lineages a split model (variants or trees) splits: one fit
+# for every seed, or a list of fits, one per seed (seed k splits fit k). Each
+# comes back as a data frame of `obs`, `lineage` and `date`, with the dates
+# (from `date`, else from the first fit, else NA).
+tune_split_inputs <- function(fit, seeds, ids, date) {
+  fits_in <- if (inherits(fit, "lineage_fit") || is.data.frame(fit)) {
+    list(fit)
+  } else {
+    fit
+  }
+  stop_unless(
+    is.list(fits_in) && length(fits_in) %in% c(1, length(seeds)),
+    "`fit` must be one lineage_fit (or data frame), or a list of them ",
+    "with one per seed"
+  )
+  known <- if (inherits(fits_in[[1]], "lineage_fit")) {
+    fits_in[[1]]$obs
+  } else {
+    fits_in[[1]]
+  }
+  dates <- if (!is.null(date)) {
+    as.Date(per_obs(date, ids, "date"))
+  } else if ("date" %in% names(known)) {
+    as.Date(known$date[match(ids, as.character(known$obs))])
+  } else {
+    rep(as.Date(NA), length(ids))
+  }
+  dates <- stats::setNames(dates, ids)
+  fits <- lapply(fits_in, function(f) {
+    lin <- lineage_table(f)
+    data.frame(
+      obs = ids,
+      lineage = lin$lineage[match(ids, lin$obs)],
+      date = dates,
+      stringsAsFactors = FALSE
+    )
+  })
+  list(dates = dates, fits = fits)
+}
+
+# Held-out score and stability by default (stability only for variants), plus
+# agreement with `truth` if given; stability needs two seeds or more, and the
+# halves are the fallback when nothing else is left.
+default_criteria <- function(model, truth, seeds) {
+  criteria <- if (model == "variants") {
+    "stability"
+  } else {
+    c("heldout", "stability")
+  }
+  if (!is.null(truth)) {
+    criteria <- c(criteria, "labels")
+  }
+  if (length(seeds) < 2) {
+    criteria <- setdiff(criteria, "stability")
+  }
+  if (length(criteria) == 0) {
+    criteria <- "halves"
+  }
+  criteria
+}
+
+# The held-out observations, drawn once and shared by every configuration:
+# `holdout` as given (TRUE or FALSE per observation), or a random share.
+tune_holdout <- function(holdout, ids, seed) {
+  if (is.logical(holdout)) {
+    held <- as.logical(per_obs(holdout, ids, "holdout"))
+    stop_unless(
+      !anyNA(held),
+      "`holdout` must be TRUE or FALSE for every observation"
+    )
+  } else {
+    stop_unless(
+      is.numeric(holdout) &&
+        length(holdout) == 1 &&
+        holdout > 0 &&
+        holdout < 1,
+      "`holdout` must be a share between 0 and 1, or a logical vector"
+    )
+    held <- with_seed(
+      seed,
+      seq_along(ids) %in% sample.int(length(ids), round(holdout * length(ids)))
+    )
+  }
+  stop_unless(any(held), "no observation is held out")
+  held
+}
+
+# One random half of the observations not held out per seed, drawn within
+# each slice (all observations are one stratum when a date is missing).
+tune_halves <- function(ids, dates, held, seeds, seed, slice_days) {
+  stratum <- if (anyNA(dates)) {
+    rep(1, length(ids))
+  } else {
+    floor(as.numeric(dates - min(dates)) / slice_days)
+  }
+  pool <- if (is.null(held)) rep(TRUE, length(ids)) else !held
+  lapply(seq_along(seeds), function(k) {
+    with_seed(seed + k, {
+      pick <- logical(length(ids))
+      for (s in split(which(pool), stratum[pool])) {
+        take <- if (length(s) == 1) {
+          s[stats::runif(1) < 0.5]
+        } else {
+          sample(s, round(length(s) / 2))
+        }
+        pick[take] <- TRUE
+      }
+      ids[pick]
+    })
+  })
+}
+
+# Arguments of one lineage fit (lineage_fit(), lineage_baseline() or
+# lineage_ncrp()) in a tuning run: the configuration on top of the fixed
+# arguments, on all observations or on one half (`half`).
+lineage_job_args <- function(
+  config,
+  fixed,
+  data,
+  keep_ids,
+  half,
+  dates,
+  labs,
+  holdout,
+  seed
+) {
+  rows <- if (half) {
+    as.character(data$obs) %in% keep_ids
+  } else {
+    rep(TRUE, nrow(data))
+  }
+  args <- fit_args(config, fixed, data[rows, , drop = FALSE])
+  args$date <- dates[keep_ids]
+  if (!is.null(labs)) {
+    args$label <- labs[keep_ids]
+  }
+  if (!is.null(holdout)) {
+    args$holdout <- holdout
+  }
+  args$seed <- seed
+  args
+}
+
+# Arguments of one split (lineage_tree() or lineage_variants()) in a tuning
+# run: the fit's lineages (`fit_df`) are split on the observations kept.
+split_job_args <- function(
+  config,
+  fixed,
+  data,
+  keep_ids,
+  fit_df,
+  dates,
+  holdout,
+  seed
+) {
+  rows <- as.character(data$obs) %in% keep_ids
+  args <- fit_args(config, fixed, data[rows, , drop = FALSE], tempering = FALSE)
+  args$fit <- fit_df[fit_df$obs %in% keep_ids, , drop = FALSE]
+  if (!is.null(dates)) {
+    args$date <- dates[keep_ids]
+  }
+  if (!is.null(holdout)) {
+    args$holdout <- holdout
+  }
+  args$seed <- seed
+  args
+}
+
+# The scores of one fitted job: each custom criterion's value, and the mean
+# held-out score if there is one.
+custom_scores <- function(custom, fitted) {
+  vapply(custom, function(g) as.numeric(g(fitted))[1], numeric(1))
+}
+
+mean_heldout <- function(heldout, type) {
+  if (!is.null(heldout)) mean(heldout[[type]]) else NA_real_
+}
+
+score_lineage_job <- function(f, heldout_type, custom, min_size) {
+  part <- stats::setNames(f$obs$lineage, f$obs$obs)
+  sizes <- table(part)
+  list(
+    partition = part,
+    heldout = mean_heldout(f$heldout, heldout_type),
+    lineages = sum(sizes >= min_size),
+    custom = custom_scores(custom, f)
+  )
+}
+
+# An nCRP fit's partition is its paths cut at `depth` (whole paths without);
+# lineages are the top-level nodes with min_size or more observations.
+score_ncrp_job <- function(f, depth, heldout_type, custom, min_size) {
+  placed <- !is.na(f$obs$path)
+  cut <- if (is.null(depth) || is.infinite(depth)) {
+    f$obs$path
+  } else {
+    ncrp_cut(f, depth)$obs$cut
+  }
+  sizes <- ncrp_subtree_sizes(f$obs$path[placed])
+  list(
+    partition = stats::setNames(cut, f$obs$obs)[placed],
+    heldout = mean_heldout(f$heldout, heldout_type),
+    lineages = sum(sizes >= min_size & !grepl(".", names(sizes), fixed = TRUE)),
+    nodes = sum(sizes >= min_size),
+    custom = custom_scores(custom, f)
+  )
+}
+
+score_tree_job <- function(tr, custom, min_size) {
+  fitted <- !tr$obs$held_out
+  list(
+    partition = stats::setNames(tr$obs$path, tr$obs$obs)[fitted],
+    lineage = stats::setNames(tr$obs$lineage, tr$obs$obs)[fitted],
+    heldout = if (!is.null(tr$heldout)) {
+      mean(tr$heldout$score, na.rm = TRUE)
+    } else {
+      NA_real_
+    },
+    lineages = sum(tr$nodes$depth > 0 & tr$nodes$n >= min_size),
+    custom = custom_scores(custom, tr)
+  )
+}
+
+# Variants are scored as "lineage variant" pairs; lineages counts the
+# variants with min_size or more observations in lineages that split.
+score_variants_job <- function(v, custom, min_size) {
+  part <- stats::setNames(
+    ifelse(is.na(v$obs$lineage), NA, paste(v$obs$lineage, v$obs$variant)),
+    v$obs$obs
+  )
+  split_lineages <- v$variants$lineage[v$variants$variant > 1]
+  big <- v$variants[
+    v$variants$lineage %in% split_lineages & v$variants$n >= min_size,
+  ]
+  list(
+    partition = part,
+    lineage = stats::setNames(v$obs$lineage, v$obs$obs),
+    heldout = NA_real_,
+    lineages = nrow(big),
+    custom = custom_scores(custom, v)
+  )
+}
+
+# One criterion of one configuration: its value per seed and its score (the
+# mean over seeds). Stability per seed is the seed's mean agreement with every
+# other seed.
+score_criterion <- function(
+  crit,
+  crit_name,
+  main,
+  half,
+  truth,
+  model,
+  across_fits,
+  split_model
+) {
+  ari <- NULL
+  per_seed <- if (is.function(crit)) {
+    vapply(main, function(x) x$custom[[crit_name]], numeric(1))
+  } else if (crit == "heldout") {
+    vapply(main, function(x) x$heldout, numeric(1))
+  } else if (crit == "labels") {
+    vapply(
+      main,
+      function(x) adjusted_rand(x$partition, truth[names(x$partition)]),
+      numeric(1)
+    )
+  } else if (crit == "stability") {
+    pairs <- utils::combn(length(main), 2)
+    ari <- apply(pairs, 2, function(p) {
+      agreement(main[[p[1]]], main[[p[2]]], model, across_fits)
+    })
+    vapply(
+      seq_along(main),
+      function(k2) {
+        mean(ari[pairs[1, ] == k2 | pairs[2, ] == k2], na.rm = split_model)
+      },
+      numeric(1)
+    )
+  } else if (crit == "halves") {
+    vapply(
+      seq_along(main),
+      function(k2) agreement(main[[k2]], half[[k2]], model),
+      numeric(1)
+    )
+  }
+  score <- if (identical(crit, "stability")) {
+    stability_score(ari, split_model)
+  } else {
+    mean(per_seed, na.rm = identical(crit, "halves") && split_model)
+  }
+  list(per_seed = per_seed, score = score)
 }
 
 #' Ranges and default search spaces for lineage_tune()
@@ -1030,8 +1114,7 @@ tune_space <- function(
   space
 }
 
-# ---- Methods
-# ------------------------------------------------------------------------------
+# ---- Methods ----------------------------------------------------------------
 
 #' @export
 print.lineage_tune <- function(x, ...) {
@@ -1345,8 +1428,7 @@ plot.lineage_tune <- function(
   invisible(x)
 }
 
-# ---- Helpers
-# ------------------------------------------------------------------------------
+# ---- Helpers ----------------------------------------------------------------
 
 # Run code with a seed, leaving the global random number stream as it was.
 with_seed <- function(seed, code) {
