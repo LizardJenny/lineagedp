@@ -1,5 +1,9 @@
 # lineagedp (development version)
 
+* `lineage_outcomes()` uses a fit's `obs_weights` when no `weights` are given (`weights = 1` counts every
+  observation once), and the flow view (`plot(fit, "flow")`, `autoplot(fit, "flow")`) draws bands as wide
+  as their summed weights and picks the heaviest lineages. Fits without weights are unchanged.
+
 * `plot(fit, "flow")` and `autoplot(fit, "flow")` draw the births, splits, merges and deaths of lineages
   as a flow over time. Each of the `top` biggest lineages is a band as wide as its observations in each
   slice, stacked by descent, so a split or offshoot grows out of its parent's edge and a dying lineage

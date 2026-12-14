@@ -164,3 +164,52 @@ test_that("an update needs weights if the fit had them, and may add them if it h
   expect_identical(fit$slices, full$slices)
   expect_true(fit$params$obs_weights)
 })
+
+test_that("lineage_outcomes() uses the fit's weights unless given others", {
+  set.seed(9)
+  w <- stats::setNames(stats::runif(nrow(sim$info), 0.3, 3), sim$info$obs)
+  fit <- fit_w(w)
+  plain <- fit_w()
+  y <- stats::rbinom(nrow(sim$info), 1, 0.5)
+  vote <- sample(c("A", "B"), nrow(sim$info), replace = TRUE)
+  for (out in list(y, vote)) {
+    for (by in c("slice", "lineage")) {
+      expect_identical(lineage_outcomes(fit, out, by = by),
+                       lineage_outcomes(fit, out, weights = fit$obs$weight, by = by))
+      expect_identical(lineage_outcomes(fit, out, weights = 1, by = by),
+                       lineage_outcomes(fit, out, weights = rep(1, nrow(fit$obs)), by = by))
+      # Without obs_weights in the fit, nothing changes.
+      expect_identical(lineage_outcomes(plain, out, by = by),
+                       lineage_outcomes(plain, out, weights = rep(1, nrow(plain$obs)), by = by))
+    }
+  }
+  weighted <- lineage_outcomes(fit, y, by = "lineage")
+  counted <- lineage_outcomes(fit, y, weights = 1, by = "lineage")
+  expect_false(isTRUE(all.equal(weighted$estimate, counted$estimate)))
+  expect_equal(weighted$weight, as.numeric(tapply(fit$obs$weight, fit$obs$lineage, sum)[as.character(weighted$lineage)]))
+})
+
+test_that("the flow view draws summed weights, and is unchanged without weights", {
+  set.seed(10)
+  w <- stats::setNames(stats::runif(nrow(sim$info), 0.3, 3), sim$info$obs)
+  fit <- fit_w(w)
+  fl <- flow_table(fit, sim$data, top = 3, min_n = 1)
+  expect_identical(fl$ylab, "Weighted observations")
+  # Each slice's bands stack up to its summed weights.
+  tops <- tapply(fl$bands$ymax, fl$bands$slice, max)
+  expect_equal(as.numeric(tops), as.numeric(tapply(fit$obs$weight, factor(fit$obs$slice, levels = seq_len(nrow(fit$slices))), sum, default = 0)),
+               tolerance = 1e-9)
+  # The top lineages are the heaviest (among those with at least min_n observations).
+  heavy <- names(sort(tapply(fit$obs$weight, fit$obs$lineage, sum), decreasing = TRUE))[1:3]
+  expect_setequal(stats::na.omit(fl$groups$lineage), as.integer(heavy))
+
+  # All weights 1: the same bands as the unweighted fit.
+  plain <- fit_w()
+  ones <- fit_w(rep(1, nrow(sim$info)))
+  a <- flow_table(plain, sim$data, top = 4, min_n = 2)
+  b <- flow_table(ones, sim$data, top = 4, min_n = 2)
+  expect_identical(a$ylab, "Observations")
+  b$ylab <- a$ylab
+  expect_equal(b, a)
+  expect_identical(a$bands$n, as.numeric(a$bands$n))
+})

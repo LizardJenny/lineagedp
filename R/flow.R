@@ -1,6 +1,7 @@
 # The flow view of a fit: plot(fit, "flow") and autoplot(fit, "flow").
 #
-# Each lineage is a band whose width is its observations in each slice, the bands stacked slice by slice.
+# Each lineage is a band whose width is its observations in each slice (their summed weights, for a fit
+# with obs_weights), the bands stacked slice by slice.
 # Bands are stacked by descent: a lineage that split or branched off (an offshoot) from another sits right
 # above its parent, so it grows out of the parent's edge, and a band narrows to nothing where its lineage
 # dies. Lineages beyond the `top` biggest are pooled as "other" at the bottom. Merges are drawn as dashed
@@ -16,8 +17,11 @@ flow_table <- function(fit, data, top, min_n) {
   days <- fit$params$slice_days
   mid <- fit$slices$from + days / 2
 
+  wt <- obs[["weight"]]  # NULL unless the fit has obs_weights
   sizes <- sort(table(obs$lineage), decreasing = TRUE)
   sizes <- sizes[sizes >= min_n]
+  # With weights, the top lineages are the heaviest; min_n still counts observations.
+  if (!is.null(wt)) sizes <- sizes[order(-tapply(wt, obs$lineage, sum)[names(sizes)])]
   ids <- utils::head(as.integer(names(sizes)), top)
 
   ev <- lineage_events(fit, data, min_n = min_n)
@@ -39,10 +43,16 @@ flow_table <- function(fit, data, top, min_n) {
   for (l in ids) visit(l)  # anything left (a parent that is its own descendant cannot happen, but be safe)
 
   slice_f <- factor(obs$slice, levels = seq_len(n_slices))
-  total <- as.numeric(table(slice_f))
+  per_slice <- if (is.null(wt)) {
+    function(keep) as.numeric(table(slice_f[keep]))
+  } else {
+    function(keep) as.numeric(tapply(wt[keep], slice_f[keep], sum, default = 0))
+  }
+  total <- per_slice(rep(TRUE, nrow(obs)))
   m <- matrix(0, n_slices, length(stacked))
-  for (j in seq_along(stacked)) m[, j] <- as.numeric(table(slice_f[obs$lineage == stacked[j]]))
+  for (j in seq_along(stacked)) m[, j] <- per_slice(obs$lineage == stacked[j])
   other <- total - rowSums(m)
+  if (!is.null(wt)) other[abs(other) < 1e-9 * max(1, total)] <- 0  # rounding left by summing weights
   has_other <- any(other > 0)
   if (has_other) m <- cbind(other, m)
 
@@ -114,7 +124,8 @@ flow_table <- function(fit, data, top, min_n) {
                        stringsAsFactors = FALSE)
   labels <- labels[width[cbind(widest, seq_along(widest))] >= 0.06 * top_y, ]
 
-  list(groups = groups, bands = bands, marks = marks, links = links, labels = labels, top = top_y)
+  list(groups = groups, bands = bands, marks = marks, links = links, labels = labels, top = top_y,
+       ylab = if (is.null(wt)) "Observations" else "Weighted observations")
 }
 
 flow_fill <- function(groups, col) {
@@ -135,7 +146,7 @@ plot_flow <- function(x, data, top, col, min_n, ...) {
   old <- graphics::par(mar = pmax(graphics::par("mar"), c(5, 4, 3, 1)))
   on.exit(graphics::par(old))
   graphics::plot(NA, xlim = range(x$slices$from) + c(0, days), ylim = c(0, fl$top), xaxt = "n",
-                 xlab = "Slice starting", ylab = "Observations", ...)
+                 xlab = "Slice starting", ylab = fl$ylab, ...)
   date_axis(x$slices$from)
   flux_starts <- x$slices$from[x$slices$flux]
   if (length(flux_starts) > 0) {
@@ -180,7 +191,7 @@ gg_flow <- function(fit, data, top, col, min_n) {
   p + ggplot2::geom_point(data = fl$marks, ggplot2::aes(.data$at, .data$y, shape = .data$event)) +
     ggplot2::scale_shape_manual(values = flow_shapes, name = NULL) +
     ggplot2::geom_text(data = fl$labels, ggplot2::aes(.data$at, .data$y, label = .data$name), size = 2.6) +
-    ggplot2::labs(x = "Slice starting", y = "Observations") +
+    ggplot2::labs(x = "Slice starting", y = fl$ylab) +
     ggplot2::theme_minimal() +
     ggplot2::theme(panel.grid.minor = ggplot2::element_blank(), legend.position = "bottom")
 }
