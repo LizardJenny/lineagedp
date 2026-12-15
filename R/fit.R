@@ -114,6 +114,18 @@
 #' still tempers the names' likelihood. With `label_accuracy = NULL` (the
 #' default) fits are bit for bit as without it.
 #'
+#' @section Dormant lineages:
+#' The carry holds a lineage's item mix equally firm however long it has gone
+#' without observations. A lineage that goes quiet for a few slices and changes
+#' meanwhile then comes back to a prior that still holds its old mix at full
+#' strength, and its changed observations are more likely to open a new
+#' lineage. With a finite `dormant_half_life`, the carry of a silent lineage
+#' fades with the time since it was last observed, so the longer it was away,
+#' the more it can have changed and still be recognised. Its carried size, and
+#' so its prior weight in the Chinese restaurant process, decays with
+#' `half_life` as before. Lineages observed in every slice are fitted exactly as
+#' without it.
+#'
 #' @section Flux:
 #' Some dates bring sudden change: a ban or a set release in a card game, an
 #' election, a major framework release. Lineages then change many items at once
@@ -232,6 +244,12 @@
 #'   named by observation id, or unnamed in the order observations first appear
 #'   in `data`. See the Weights section.
 #' @param carry Strength of the carried item mix as a prior, in weighted copies.
+#' @param dormant_half_life Half-life, in days, of the carry of a lineage that
+#'   has gone without observations: a lineage silent for the last `s` slices
+#'   brings `carry * 0.5^(s * slice_days / dormant_half_life)` into the next
+#'   one, and the full `carry` again once it has observations. `Inf` (the
+#'   default) keeps the full carry however long a lineage is silent. See the
+#'   Dormant lineages section.
 #' @param flux_dates Optional dates of sudden change; see the Flux section.
 #' @param flux_carry The carry in the `flux_days` days after a flux date.
 #' @param flux_days Length of the weaker carry after each flux date.
@@ -428,6 +446,7 @@ lineage_fit <- function(
   part_weights = NULL,
   obs_weights = NULL,
   carry = 500,
+  dormant_half_life = Inf,
   flux_dates = NULL,
   flux_carry = 300,
   flux_days = 21,
@@ -504,6 +523,7 @@ lineage_fit <- function(
       part_weights = part_weights,
       obs_weights = obs_weights,
       carry = carry,
+      dormant_half_life = dormant_half_life,
       flux_dates = flux_dates,
       flux_carry = flux_carry,
       flux_days = flux_days,
@@ -600,6 +620,7 @@ fit_temporal <- function(
   part_weights = NULL,
   obs_weights = NULL,
   carry = 500,
+  dormant_half_life = Inf,
   flux_dates = NULL,
   flux_carry = 300,
   flux_days = 21,
@@ -692,6 +713,13 @@ fit_temporal <- function(
     )
   ))
   stop_unless(is_whole(sweeps) && sweeps >= 0, "`sweeps` must be a count")
+  stop_unless(
+    is.numeric(dormant_half_life) &&
+      length(dormant_half_life) == 1 &&
+      !is.na(dormant_half_life) &&
+      dormant_half_life > 0,
+    "`dormant_half_life` must be one positive number (Inf: off)"
+  )
   check_flux_settings(
     flux_detect,
     flux_temper,
@@ -912,6 +940,7 @@ fit_temporal <- function(
     half_life = half_life,
     tight = carry,
     flux_tight = flux_carry,
+    dormant_half_life = dormant_half_life,
     flux_days = flux_days,
     min_mass = min_mass,
     sweeps = as.integer(sweeps),
@@ -1074,6 +1103,7 @@ fit_temporal <- function(
 
   params <- list(
     carry = carry,
+    dormant_half_life = dormant_half_life,
     flux_dates = if (is.null(flux_dates)) NULL else as.Date(flux_dates),
     flux_carry = flux_carry,
     flux_days = flux_days,

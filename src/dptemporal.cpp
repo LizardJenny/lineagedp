@@ -97,6 +97,9 @@ struct Cluster {
 
   // closed once its carried mass falls below min_mass; never reopened
   bool open = true;
+  // slices in a row, up to the last one fitted, in which it had no
+  // observation (its carried mix is weakened by dormant_half_life)
+  int silent = 0;
   // the cluster it was split from by an accepted split-merge split this slice
   // (-1: none)
   int split_from = -1;
@@ -268,7 +271,8 @@ List dp_temporal_cpp(
     IntegerVector pool_idx = IntegerVector(), double pool_mass = NA_REAL,
     int greedy = 0, SEXP resume_in = R_NilValue, int keep_state = 0,
     int forward = 0, IntegerVector lab_from = IntegerVector(),
-    NumericVector obs_w = NumericVector()) {
+    NumericVector obs_w = NumericVector(),
+    double dormant_half_life = 0) {
   // ---- Resume (lineage_update(); 13 Dec 2026) -------------------------------
   // `resume` is the state a fit ended with (its `state` below, as kept by
   // keep_state): the vocabulary, the generator, the clusters still open with
@@ -339,6 +343,22 @@ List dp_temporal_cpp(
   }
 
   const double b = beta;
+  // Dormant lineages (15 Dec 2026). A lineage's carried mix is rescaled to the
+  // carry however long it has gone without observations, so a lineage that
+  // changed while silent comes back to a prior that still holds its old mix
+  // at full strength, and its changed observations open a new lineage. With a
+  // finite dormant_half_life, the carry of a lineage silent for s slices is
+  // multiplied by 0.5^(s * slice_days / dormant_half_life); a lineage with
+  // observations in the last slice keeps the full carry. Inf (lineage_fit()'s
+  // default) and 0 (lineage_variants(), which does not pass it) leave every
+  // sum as it was.
+  const bool dormant_on =
+      std::isfinite(dormant_half_life) && dormant_half_life > 0;
+  auto dormant = [&](const Cluster& c) {
+    return c.silent > 0
+               ? std::pow(0.5, c.silent * slice_days / dormant_half_life)
+               : 1.0;
+  };
   // Vb, the Dirichlet's total smoothing, and Lt, the labels in use. With
   // `forward` (lineage_fit()'s default, smoothing = "forward"; 14 Dec 2026)
   // both count only what has been seen by the slice being fitted: Vb is beta x
@@ -1548,7 +1568,8 @@ List dp_temporal_cpp(
     for (int k = 0; k < static_cast<int>(K.size()); k++) {
       Cluster& c = K[k];
       if (!c.open || c.sparse || c.carry_total <= 0) continue;
-      const double f = s / c.carry_total;
+      const double sk = dormant_on ? s * dormant(c) : s;
+      const double f = sk / c.carry_total;
       for (int v = 0; v < V; v++) {
         const double x = (f + rho) * c.carry_tok[v] + c.now_tok[v];
         if (x != c.tot[v]) {
@@ -1557,7 +1578,7 @@ List dp_temporal_cpp(
           sync(k, v);
         }
       }
-      c.lik_total = s + rho * c.carry_total + c.now_total;
+      c.lik_total = sk + rho * c.carry_total + c.now_total;
     }
   };
 
@@ -1631,7 +1652,8 @@ List dp_temporal_cpp(
         if (C <= 0 || N <= 0) continue;
         double d = 0;
         for (int side = 0; side < 2; side++) {
-          const double st = side == 0 ? flux_tight : tight;
+          const double st = (side == 0 ? flux_tight : tight) *
+                            (dormant_on ? dormant(c) : 1.0);
           const double f = st / C + rho;
           const double A = st + rho * C;
           double l = lgam(A + pool_M) - lgam(A + N + pool_M);
@@ -1648,7 +1670,8 @@ List dp_temporal_cpp(
       }
       double d = 0;
       for (int side = 0; side < 2; side++) {
-        const double st = side == 0 ? flux_tight : tight;
+        const double st = (side == 0 ? flux_tight : tight) *
+                          (dormant_on ? dormant(c) : 1.0);
         const double f = st / c.carry_total + rho;
         const double A = st + rho * c.carry_total;
         double l = lgam(A + Vb) - lgam(A + c.now_total + Vb);
@@ -1858,6 +1881,7 @@ List dp_temporal_cpp(
       for (int v = 0; v < V; v++) ca.carry_tok[v] += cb.carry_tok[v];
       ca.carry_total += cb.carry_total;
       ca.mass += cb.mass;
+      ca.silent = std::min(ca.silent, cb.silent);
       for (int l = 0; l < L; l++) ca.carry_lab[l] += cb.carry_lab[l];
       ca.carry_lab_total += cb.carry_lab_total;
       if (use_acc) {
@@ -1922,6 +1946,11 @@ List dp_temporal_cpp(
     NumericVector r_lv = resume["lab_val"];
     IntegerVector r_ap = resume["acc_ptr"], r_as = resume["acc_seen"];
     IntegerVector r_seen = resume["seen_tok"];
+    // Slices each open cluster has gone without observations: only kept by a
+    // fit with dormant_half_life (0 for all otherwise).
+    IntegerVector r_silent = resume.containsElementNamed("silent")
+                                 ? IntegerVector(resume["silent"])
+                                 : IntegerVector();
     K.reserve(nK);
     for (int k = 0; k < nK; k++) {
       K.emplace_back(V, L, lgam_b, false);
@@ -1937,6 +1966,7 @@ List dp_temporal_cpp(
       Cluster c(V, L, lgam_b, true);
       c.mass = r_mass[q];
       c.carry_total = r_ct[q];
+      if (r_silent.size()) c.silent = r_silent[q];
       c.carry_lab_total = r_clt[q];
       for (int e = r_tp[q]; e < r_tp[q + 1]; e++)
         c.carry_tok[r_ti[e]] = r_tv[e];
@@ -2019,6 +2049,7 @@ List dp_temporal_cpp(
     for (int k = 0; k < static_cast<int>(K.size()); k++) {
       Cluster& c = K[k];
       if (!c.open) continue;
+      const double strength_k = dormant_on ? strength * dormant(c) : strength;
       if (carry_asked && c.carry_total > 0 && mix_all > 0) {
         double cp = 0;
         for (int v = 0; v < V; v++) {
@@ -2029,9 +2060,9 @@ List dp_temporal_cpp(
           double x = 0;
           if (slice_mix[v] > 0) {
             if (cp > 0 && seen_tok[v]) {
-              x = strength * (1 - w_new) * c.carry_tok[v] / cp;
+              x = strength_k * (1 - w_new) * c.carry_tok[v] / cp;
             } else if (!seen_tok[v] || cp == 0) {
-              x = strength * slice_mix[v] / mix_all;
+              x = strength_k * slice_mix[v] / mix_all;
             }
           }
           if (x != c.tot[v]) {
@@ -2040,10 +2071,10 @@ List dp_temporal_cpp(
             sync(k, v);
           }
         }
-        c.lik_total = strength;
+        c.lik_total = strength_k;
         continue;
       }
-      const double f = c.carry_total > 0 ? strength / c.carry_total : 0;
+      const double f = c.carry_total > 0 ? strength_k / c.carry_total : 0;
       for (int v = 0; v < V; v++) {
         const double x = (f + rho) * c.carry_tok[v];
         if (x != c.tot[v]) {
@@ -2052,7 +2083,7 @@ List dp_temporal_cpp(
           sync(k, v);
         }
       }
-      c.lik_total = c.carry_total > 0 ? strength + rho * c.carry_total : 0;
+      c.lik_total = c.carry_total > 0 ? strength_k + rho * c.carry_total : 0;
     }
 
     // The base measure for new clusters: the pooled mix of the previous slice's
@@ -2459,6 +2490,7 @@ List dp_temporal_cpp(
       c.carry_lab_total = delta * (c.carry_lab_total + c.now_lab_total);
       c.now_lab_total = 0;
 
+      c.silent = c.n_now > 0 ? 0 : c.silent + 1;
       c.mass = delta * (c.mass + c.n_now);
       c.n_now = 0;
       c.members = 0;
@@ -2514,9 +2546,11 @@ List dp_temporal_cpp(
     std::vector<int> s_open, s_tp(1, 0), s_ti, s_lp(1, 0), s_li, s_ap(1, 0),
         s_as;
     std::vector<double> s_mass, s_ct, s_clt, s_tv, s_lv;
+    std::vector<int> s_silent;
     for (int k : open_list) {
       const Cluster& c = K[k];
       if (!c.open) continue;
+      s_silent.push_back(c.silent);
       s_open.push_back(k);
       s_mass.push_back(c.mass);
       s_ct.push_back(c.carry_total);
@@ -2572,6 +2606,8 @@ List dp_temporal_cpp(
         _["lab_val"] = wrap(s_lv), _["acc_ptr"] = wrap(s_ap),
         _["acc_seen"] = wrap(s_as), _["seen_tok"] = wrap(s_seen),
         _["pending_merges"] = pending);
+    // Only with dormant_half_life, so a state saved without it is unchanged.
+    if (dormant_on) state["silent"] = wrap(s_silent);
     if (merge) {
       state["ghost_slice"] = wrap(gs);
       state["ghost_z"] = wrap(gz);

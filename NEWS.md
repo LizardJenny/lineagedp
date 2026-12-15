@@ -1,5 +1,13 @@
 # lineagedp (development version)
 
+* `lineage_fit()` has a new argument, `dormant_half_life`, for lineages that go quiet for a few slices and
+  come back changed. The carry held a silent lineage's item mix at full strength however long it was
+  away, so a lineage that changed while silent came back to its old mix and its observations opened a new
+  lineage. With a finite `dormant_half_life` the carry of a lineage silent for `s` slices is `carry *
+  0.5^(s * slice_days / dormant_half_life)`, back to the full carry once it has observations again.
+  Lineages observed in every slice are fitted exactly as before. `predict()` and `lineage_update()` follow
+  it. The default, `Inf`, gives the earlier fits bit for bit.
+
 * Code readability pass with no change in results. R follows the tidyverse style (formatted with air,
   80 columns; `air.toml`), C++ the Google style (clang-format; `.clang-format`), and comments are
   rewrapped to 80 columns. The longest functions are split into short helpers: `fit_temporal()` (argument
