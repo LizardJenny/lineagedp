@@ -214,6 +214,9 @@ reports the switch's probability (`flux_p`) and evidence (`flux_lbf`).
 `flux_prior` gives each slice its own prior, `flux_temper` weights the
 evidence, and `flux_pool` restricts the switch to the items available in each
 slice (a card pool), so a release that adds cards doesn't move it.
+If the switch is on in nearly every slice, the fit warns: the weaker carry
+fitting better slice after slice means `carry` is too strong for how fast the
+item mixes move, so lower it or leave `flux_detect` off.
 
 ### Sampler options
 

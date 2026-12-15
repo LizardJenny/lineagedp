@@ -106,7 +106,10 @@ and earlier). See the Dormant lineages section.}
 \item{flux_detect}{Shock detection: the prior probability that a slice is in
 flux, from 0 (off, the default) to below 1. With it, the fit finds its own
 flux slices instead of being given \code{flux_dates}; see the Flux section.
-\code{flux_days} is then not used.}
+\code{flux_days} is then not used. If the switch is on in 80\% or more of the
+slices after the first (and there are at least 5), the fit warns: the
+weaker carry fitting better slice after slice points to a \code{carry} that is
+too strong for the data, not to a sudden change every slice.}
 
 \item{flux_prior}{With \code{flux_detect}: optional per-slice prior probabilities
 of a flux slice, a named numeric vector whose names are slice start dates

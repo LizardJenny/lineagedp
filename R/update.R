@@ -121,7 +121,7 @@ lineage_update <- function(
     # slices, as one fit would.
     runs <- lapply(fit$runs, function(f) {
       f$runs <- NULL
-      lineage_update(
+      suppress_flux_everywhere(lineage_update(
         f,
         data,
         date,
@@ -132,14 +132,14 @@ lineage_update <- function(
         flux_pool = flux_pool,
         verbose = verbose,
         obs_weights = obs_weights
-      )
+      ))
     })
-    return(pick_restart(
+    return(warn_flux_everywhere(pick_restart(
       runs,
       fit$restarts$seed,
       fit$params$seed,
       fit$params$restarts
-    ))
+    )))
   }
   args <- fit$state$model_args
   # Fits made before dormant_half_life (0.4.1 and earlier) kept the full carry
@@ -176,7 +176,7 @@ lineage_update <- function(
   if (!is.null(flux_pool)) {
     args$flux_pool <- rbind(args$flux_pool, flux_pool)
   }
-  do.call(
+  warn_flux_everywhere(do.call(
     fit_temporal,
     c(
       list(
@@ -190,7 +190,7 @@ lineage_update <- function(
       ),
       args
     )
-  )
+  ))
 }
 
 #' Place new observations in a fit's lineages

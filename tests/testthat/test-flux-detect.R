@@ -69,11 +69,19 @@ test_that("flux_prior and flux_temper: defaults change nothing, a flat per-slice
   flat <- f(flux_prior = setNames(rep(0.02, length(starts)), starts))
   expect_identical(a$slices$flux, flat$slices$flux)
   # A prior near 1 on every slice and a tiny temper turn the switch on nearly
-  # everywhere.
-  hi <- f(
-    flux_prior = setNames(rep(0.99, length(starts)), starts),
-    flux_temper = 1e-6
+  # everywhere, which the fit warns about.
+  warned <- FALSE
+  hi <- withCallingHandlers(
+    f(
+      flux_prior = setNames(rep(0.99, length(starts)), starts),
+      flux_temper = 1e-6
+    ),
+    lineagedp_flux_everywhere = function(w) {
+      warned <<- TRUE
+      invokeRestart("muffleWarning")
+    }
   )
+  expect_true(warned)
   expect_gte(mean(hi$slices$flux[-1]), 0.8)
   expect_error(f(flux_temper = 0), "flux_temper")
   expect_error(f(flux_prior = c("2001-01-01" = 0.5)), "starts no slice")
@@ -122,5 +130,74 @@ test_that("flux_pool: every item always in, with mass beta x V, is the default s
   expect_error(
     lineage_fit(sim$data, sim$info$date, flux_pool = full),
     "flux_detect"
+  )
+})
+
+test_that("a flux switch that is on in nearly every slice warns, once", {
+  sim <- simulate_lineages(weeks = 12, obs_per_week = 40, drift = 3, seed = 2)
+  fit_it <- function(...) {
+    lineage_fit(
+      sim$data,
+      sim$info$date,
+      carry = 5000,
+      flux_carry = 50,
+      flux_detect = 0.1,
+      seed = 1,
+      ...
+    )
+  }
+  expect_warning(fit <- fit_it(), class = "lineagedp_flux_everywhere")
+  expect_gte(sum(fit$slices$flux_p[-1] > 0.5), 0.8 * (nrow(fit$slices) - 1))
+  # The warning changes nothing about the fit.
+  quiet <- withCallingHandlers(
+    fit_it(),
+    lineagedp_flux_everywhere = function(w) invokeRestart("muffleWarning")
+  )
+  expect_identical(fit$obs, quiet$obs)
+  # One warning with restarts, not one per run.
+  n <- 0
+  withCallingHandlers(
+    fit_it(restarts = 2),
+    lineagedp_flux_everywhere = function(w) {
+      n <<- n + 1
+      invokeRestart("muffleWarning")
+    }
+  )
+  expect_identical(n, 1)
+})
+
+test_that("a planted flux week and a plain fit don't warn", {
+  sim <- simulate_lineages(weeks = 26, flux_week = 13, flux_items = 6, seed = 1)
+  expect_no_warning(lineage_fit(
+    sim$data,
+    sim$info$date,
+    sim$info$label,
+    part_weights = sim$part_weights,
+    carry = 500,
+    flux_carry = 125,
+    flux_detect = 0.02,
+    seed = 1
+  ))
+  expect_no_warning(lineage_fit(sim$data, sim$info$date, seed = 1))
+})
+
+test_that("lineage_update() warns on the continued fit", {
+  sim <- simulate_lineages(weeks = 12, obs_per_week = 40, drift = 3, seed = 2)
+  early <- sim$info$date < min(sim$info$date) + 6 * 7
+  first <- suppressWarnings(lineage_fit(
+    sim$data[sim$data$obs %in% sim$info$obs[early], ],
+    sim$info$date[early],
+    carry = 5000,
+    flux_carry = 50,
+    flux_detect = 0.1,
+    seed = 1
+  ))
+  expect_warning(
+    lineage_update(
+      first,
+      sim$data[sim$data$obs %in% sim$info$obs[!early], ],
+      sim$info$date[!early]
+    ),
+    class = "lineagedp_flux_everywhere"
   )
 })

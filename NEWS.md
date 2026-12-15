@@ -1,5 +1,11 @@
 # lineagedp (development version)
 
+* `lineage_fit()` and `lineage_update()` with `flux_detect` warn when the flux switch is on in 80% or
+  more of the slices after the first (with at least 5 of them). On data whose item mixes move quickly
+  from slice to slice, the weaker carry fits better every slice, whatever `carry` is, so the switch
+  says nothing about sudden change; the warning suggests a lower `carry` or leaving `flux_detect` off.
+  The warning has class `lineagedp_flux_everywhere`. Tuning does not raise it for each configuration.
+
 * New `tune_compare()` tunes `lineage_fit()` and the baselines (`"rcrp"`, `"static"`, `"weekly"`) the
   same way, so that a comparison between them is not one between a tuned and an untuned method. Every
   method gets the same search budget, seeds, held-out observations, halves and criteria; arguments in

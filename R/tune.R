@@ -475,7 +475,7 @@ lineage_tune <- function(
     s <- seeds[job$seed_index]
     started <- proc.time()[["elapsed"]]
     out <- tryCatch(
-      {
+      suppress_flux_everywhere({
         keep_ids <- if (job$role == "half") halves[[job$seed_index]] else ids
         main_job <- heldout_wanted && job$role == "main"
         if (!split_model) {
@@ -518,7 +518,7 @@ lineage_tune <- function(
             score_variants_job(v, custom, min_size_report)
           }
         }
-      },
+      }),
       error = function(e) list(error = conditionMessage(e))
     )
     out$seconds <- proc.time()[["elapsed"]] - started
