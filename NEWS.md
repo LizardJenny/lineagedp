@@ -1,5 +1,15 @@
 # lineagedp (development version)
 
+* New `revive` and `revive_days` in `lineage_fit()` and `lineage_baseline(method = "rcrp")`: revival of
+  quiet lineages, off by default (`revive = 0`, fits bit for bit as before). A lineage with 5 or more
+  observations that goes quiet is never closed for good: it keeps a prior weight of `max(size, revive * r /
+  R)`, with `r = n / (1 + days away / revive_days)`, so the total weight of coming back is `revive`, shared
+  by size and falling with time away. Past the point where it would have been closed it goes into a
+  revival pool, with its item mix kept at the full carry and no label memory, so only its items can bring it
+  back. `lineage_update()` continues such fits exactly; `predict()` does not cover them yet.
+  `tune_space(revival = TRUE)`, and `lineage_tune()` when `revive` above 0 is given, search `revive` from 0
+  to 3 and `revive_days` from 2 to 52 slices.
+
 * New `tune_compare()` tunes `lineage_fit()` and the baselines (`"rcrp"`, `"static"`, `"weekly"`) the
   same way, so that a comparison between them is not one between a tuned and an untuned method. Every
   method gets the same search budget, seeds, held-out observations, halves and criteria; arguments in

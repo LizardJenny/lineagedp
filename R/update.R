@@ -147,6 +147,11 @@ lineage_update <- function(
   if (!"dormant_half_life" %in% names(args)) {
     args$dormant_half_life <- Inf
   }
+  # Fits made before revival (0.4.1 and earlier) have it off.
+  if (!"revive" %in% names(args)) {
+    args$revive <- 0
+    args$revive_days <- 84
+  }
   if (length(flux_dates)) {
     added <- tryCatch(as.Date(flux_dates), error = function(e) NA)
     if (anyNA(added)) {
@@ -267,6 +272,13 @@ predict.lineage_fit <- function(
   }
   a <- st$model_args
   p <- fit$params
+  if (isTRUE(p$revive > 0)) {
+    stop(
+      "predict() does not cover fits with `revive` yet: ",
+      "use lineage_update() to continue the fit",
+      call. = FALSE
+    )
+  }
   ids <- unique(as.character(newdata$obs))
   dates <- tryCatch(as.Date(per_obs(date, ids, "date")), error = function(e) {
     stop("`date` must be dates or \"YYYY-MM-DD\" strings", call. = FALSE)

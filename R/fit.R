@@ -126,6 +126,23 @@
 #' `half_life` as before. Lineages observed in every slice are fitted exactly as
 #' without it.
 #'
+#' @section Revival:
+#' A lineage whose carried size decays below `min_mass` is closed for good, so
+#' with the default settings a lineage that goes quiet for more than about ten
+#' slices can only come back as a new lineage. With `revive > 0`, a quiet
+#' lineage with 5 or more observations in all is never closed: it has the
+#' prior weight `max(size, revive * r / R)`, where `r = n / (1 + d /
+#' revive_days)` for its `n` observations and the `d` days since its last one,
+#' and `R` is the sum of `r` over all quiet lineages of 5 or more. The total
+#' weight of coming back is `revive`, shared by size and falling with the time
+#' away but never reaching 0. Where it would have been closed, a lineage goes
+#' into a revival pool instead: its carried item mix is kept as it was, at the
+#' full `carry` (no `dormant_half_life` fading), and it keeps no label memory,
+#' so only its items, not its name, can bring it back. A pooled lineage that
+#' gets observations is an ordinary lineage again. Pooled lineages take no part
+#' in `merge`. With `revive = 0` (the default) fits are bit for bit as without
+#' it.
+#'
 #' @section Flux:
 #' Some dates bring sudden change: a ban or a set release in a card game, an
 #' election, a major framework release. Lineages then change many items at once
@@ -250,6 +267,13 @@
 #'   one, and the full `carry` again once it has observations. `Inf` keeps the
 #'   full carry however long a lineage is silent (the fits of lineagedp 0.4.1
 #'   and earlier). See the Dormant lineages section.
+#' @param revive Total prior weight, like `alpha`, of a quiet lineage coming
+#'   back: 0 (the default) is off. With it, a lineage with 5 or more
+#'   observations that is quiet is never closed for good; see the Revival
+#'   section.
+#' @param revive_days With `revive`: days away at which a quiet lineage's share
+#'   of the revival weight has halved (it falls as `1 / (1 + days /
+#'   revive_days)`).
 #' @param flux_dates Optional dates of sudden change; see the Flux section.
 #' @param flux_carry The carry in the `flux_days` days after a flux date.
 #' @param flux_days Length of the weaker carry after each flux date.
@@ -447,6 +471,8 @@ lineage_fit <- function(
   obs_weights = NULL,
   carry = 500,
   dormant_half_life = 14,
+  revive = 0,
+  revive_days = 84,
   flux_dates = NULL,
   flux_carry = 300,
   flux_days = 21,
@@ -524,6 +550,8 @@ lineage_fit <- function(
       obs_weights = obs_weights,
       carry = carry,
       dormant_half_life = dormant_half_life,
+      revive = revive,
+      revive_days = revive_days,
       flux_dates = flux_dates,
       flux_carry = flux_carry,
       flux_days = flux_days,
@@ -621,6 +649,8 @@ fit_temporal <- function(
   obs_weights = NULL,
   carry = 500,
   dormant_half_life = Inf,
+  revive = 0,
+  revive_days = 84,
   flux_dates = NULL,
   flux_carry = 300,
   flux_days = 21,
@@ -720,6 +750,7 @@ fit_temporal <- function(
       dormant_half_life > 0,
     "`dormant_half_life` must be one positive number (Inf: off)"
   )
+  check_revival_settings(revive, revive_days)
   check_flux_settings(
     flux_detect,
     flux_temper,
@@ -940,7 +971,7 @@ fit_temporal <- function(
     half_life = half_life,
     tight = carry,
     flux_tight = flux_carry,
-    dormant_half_life = dormant_half_life,
+    quiet = c(dormant_half_life, revive, revive_days),
     flux_days = flux_days,
     min_mass = min_mass,
     sweeps = as.integer(sweeps),
@@ -1104,6 +1135,8 @@ fit_temporal <- function(
   params <- list(
     carry = carry,
     dormant_half_life = dormant_half_life,
+    revive = revive,
+    revive_days = revive_days,
     flux_dates = if (is.null(flux_dates)) NULL else as.Date(flux_dates),
     flux_carry = flux_carry,
     flux_days = flux_days,
@@ -1962,5 +1995,23 @@ accuracy_prior <- function(
     strength = strength,
     half_life = if (is.finite(half_life)) half_life else 0,
     day = as.numeric(day)
+  )
+}
+
+# revive and revive_days, as lineage_fit() and lineage_baseline() take them.
+check_revival_settings <- function(revive, revive_days) {
+  stop_unless(
+    is.numeric(revive) &&
+      length(revive) == 1 &&
+      is.finite(revive) &&
+      revive >= 0,
+    "`revive` must be one number, 0 or more (0: off)"
+  )
+  stop_unless(
+    is.numeric(revive_days) &&
+      length(revive_days) == 1 &&
+      is.finite(revive_days) &&
+      revive_days > 0,
+    "`revive_days` must be one positive number"
   )
 }
