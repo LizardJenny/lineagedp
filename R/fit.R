@@ -256,7 +256,10 @@
 #' @param flux_detect Shock detection: the prior probability that a slice is in
 #'   flux, from 0 (off, the default) to below 1. With it, the fit finds its own
 #'   flux slices instead of being given `flux_dates`; see the Flux section.
-#'   `flux_days` is then not used.
+#'   `flux_days` is then not used. If the switch is on in 80% or more of the
+#'   slices after the first (and there are at least 5), the fit warns: the
+#'   weaker carry fitting better slice after slice points to a `carry` that is
+#'   too strong for the data, not to a sudden change every slice.
 #' @param flux_prior With `flux_detect`: optional per-slice prior probabilities
 #'   of a flux slice, a named numeric vector whose names are slice start dates
 #'   (`"YYYY-MM-DD"`, as in the result's `slices$from`) and whose values are in
@@ -571,7 +574,7 @@ lineage_fit <- function(
     )
   }
   if (restarts == 1) {
-    return(run(seed))
+    return(warn_flux_everywhere(run(seed)))
   }
   # Restart r runs the sampler from seed + 100000 (r - 1), so restart 1 is the
   # fit at `seed` itself, and the fit with the highest log joint (summed over
@@ -583,7 +586,51 @@ lineage_fit <- function(
     }
     run(seeds[r])
   })
-  pick_restart(runs, seeds, seed, restarts)
+  warn_flux_everywhere(pick_restart(runs, seeds, seed, restarts))
+}
+
+# With flux_detect, a switch that is on in nearly every slice says more about
+# the carry than about the data: the weaker carry fits better week after week,
+# so the carry is too strong for how fast the item mixes move. Warn, and return
+# the fit unchanged. The first slice has no carry to switch, so it is left out.
+warn_flux_everywhere <- function(fit, share = 0.8, min_slices = 5) {
+  p <- fit$slices$flux_p
+  if (is.null(p)) {
+    return(fit)
+  }
+  p <- p[fit$slices$slice > 1]
+  p <- p[!is.na(p)]
+  on <- sum(p > 0.5)
+  if (length(p) >= min_slices && on >= share * length(p)) {
+    warning(
+      structure(
+        class = c("lineagedp_flux_everywhere", "warning", "condition"),
+        list(
+          message = sprintf(
+            paste0(
+              "the flux switch is on in %d of %d slices after the first. ",
+              "That usually means `carry` is too strong for how fast the ",
+              "item mixes move, not that every slice is a sudden change: ",
+              "try a lower `carry`, or leave `flux_detect` off"
+            ),
+            on,
+            length(p)
+          ),
+          call = NULL
+        )
+      )
+    )
+  }
+  fit
+}
+
+# Evaluate `expr` without the warning above, for fits made inside other
+# functions (tuning, restarts) that report on their own.
+suppress_flux_everywhere <- function(expr) {
+  withCallingHandlers(
+    expr,
+    lineagedp_flux_everywhere = function(w) invokeRestart("muffleWarning")
+  )
 }
 
 # Keep the run with the highest log joint, summed over slices (the first of

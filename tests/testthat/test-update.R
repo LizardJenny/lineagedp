@@ -471,7 +471,9 @@ test_that("on the paper's golden data, every cut gives the full fit's merges, sp
     "split-gibbs" = list(split_merge = 20, split_guard = NULL),
     "flux" = list(flux_detect = 0.2)
   )
-  for (id in names(cases)) {
+  # The flux case has the switch on in nearly every slice, so each fit warns;
+  # that warning is tested in test-flux-detect.R.
+  suppress_flux_everywhere(for (id in names(cases)) {
     g <- read_golden(id)
     ids <- unique(g$data$obs)
     d <- stats::setNames(as.Date(g$date), ids)
@@ -510,7 +512,7 @@ test_that("on the paper's golden data, every cut gives the full fit's merges, sp
       expect_gt(pending, 0)
     }
     if (id == "split-gibbs") expect_gt(nrow(r$full$splits), 0)
-  }
+  })
 })
 
 test_that("label accuracy updates the same when the first slices have fewer than two names", {
