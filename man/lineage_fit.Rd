@@ -12,6 +12,7 @@ lineage_fit(
   part_weights = NULL,
   obs_weights = NULL,
   carry = 500,
+  dormant_half_life = 14,
   flux_dates = NULL,
   flux_carry = 300,
   flux_days = 21,
@@ -88,6 +89,13 @@ named by observation id, or unnamed in the order observations first appear
 in \code{data}. See the Weights section.}
 
 \item{carry}{Strength of the carried item mix as a prior, in weighted copies.}
+
+\item{dormant_half_life}{Half-life, in days, of the carry of a lineage that
+has gone without observations: a lineage silent for the last \code{s} slices
+brings \code{carry * 0.5^(s * slice_days / dormant_half_life)} into the next
+one, and the full \code{carry} again once it has observations. \code{Inf} keeps the
+full carry however long a lineage is silent (the fits of lineagedp 0.4.1
+and earlier). See the Dormant lineages section.}
 
 \item{flux_dates}{Optional dates of sudden change; see the Flux section.}
 
@@ -348,7 +356,7 @@ same way.
 
 With \code{smoothing = "all"}, every slice is smoothed over all the data's items
 and labels, as in the paper's JavaScript, which it reproduces to the last
-draw. An item first seen late in the data then changes the earlier slices a
+draw with \code{dormant_half_life = Inf}. An item first seen late in the data then changes the earlier slices a
 little, so such a fit cannot be continued. The two give the same fit when
 every item and label is seen in the first slice.
 }
@@ -416,6 +424,20 @@ starting on day \code{t} is pulled towards \code{1 / L} (names carry no informat
 prior is the flat one with \code{label_beta = label_strength / L}. \code{label_weight}
 still tempers the names' likelihood. With \code{label_accuracy = NULL} (the
 default) fits are bit for bit as without it.
+}
+
+\section{Dormant lineages}{
+
+The carry holds a lineage's item mix equally firm however long it has gone
+without observations. A lineage that goes quiet for a few slices and changes
+meanwhile then comes back to a prior that still holds its old mix at full
+strength, and its changed observations are more likely to open a new
+lineage. With a finite \code{dormant_half_life}, the carry of a silent lineage
+fades with the time since it was last observed, so the longer it was away,
+the more it can have changed and still be recognised. Its carried size, and
+so its prior weight in the Chinese restaurant process, decays with
+\code{half_life} as before. Lineages observed in every slice are fitted exactly as
+without it.
 }
 
 \section{Flux}{

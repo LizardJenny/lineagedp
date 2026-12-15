@@ -139,6 +139,9 @@ test_that("fit then update is the fit of everything, bit for bit, across setting
     merge_names = list(merge = TRUE, merge_names = 0.5, merge_window = 4),
     flux_detect = list(flux_detect = 0.1),
     carry_asked = list(carry_items = "asked"),
+    dormant = list(dormant_half_life = 7),
+    dormant_flux = list(dormant_half_life = 14, flux_detect = 0.1),
+    dormant_asked = list(dormant_half_life = 7, carry_items = "asked"),
     greedy = list(greedy = 2),
     group_start_off = list(group_start = FALSE),
     label_accuracy = list(label_accuracy = 0.8),
@@ -426,7 +429,8 @@ test_that("predict() scores new observations as the update's held-out 'ahead' sc
   for (case in list(
     list(),
     list(flux_dates = u$t0 + 42),
-    list(alpha = 0.5, carry = 100)
+    list(alpha = 0.5, carry = 100),
+    list(dormant_half_life = 7)
   )) {
     fit <- do.call(
       lineage_fit,

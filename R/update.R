@@ -142,6 +142,11 @@ lineage_update <- function(
     ))
   }
   args <- fit$state$model_args
+  # Fits made before dormant_half_life (0.4.1 and earlier) kept the full carry
+  # for silent lineages: continue them that way.
+  if (!"dormant_half_life" %in% names(args)) {
+    args$dormant_half_life <- Inf
+  }
   if (length(flux_dates)) {
     added <- tryCatch(as.Date(flux_dates), error = function(e) NA)
     if (anyNA(added)) {
@@ -383,6 +388,16 @@ predict.lineage_fit <- function(
     mass <- sm$mass * p$delta^(t - sm$start)
     open <- mass >= p$min_mass
     strength <- if (p$flux_detect == 0 && in_flux(t)) p$flux_carry else p$carry
+    # A lineage silent for s slices brings carry x 0.5^(s slice_days /
+    # dormant_half_life), as in the sampler; one per open cluster.
+    dhl <- if (is.null(p$dormant_half_life)) Inf else p$dormant_half_life
+    if (is.finite(dhl)) {
+      silent <- sm$silent + (t - sm$start)
+      strength <- strength *
+        ifelse(silent > 0, 0.5^(silent * p$slice_days / dhl), 1)
+    } else {
+      strength <- rep(strength, n_open)
+    }
     # The prior each open cluster brings into slice t (its `tot`), rescaled as
     # the sampler does.
     tot <- carried * 0
@@ -391,7 +406,7 @@ predict.lineage_fit <- function(
       if (!(ct > 0)) {
         next
       }
-      tot[q, ] <- strength / ct * carried[q, ]
+      tot[q, ] <- strength[q] / ct * carried[q, ]
     }
     if (asked) {
       mix <- numeric(V)
@@ -406,13 +421,13 @@ predict.lineage_fit <- function(
           w_new <- if (cp > 0) mix_new / mix_all else 1
           tq <- numeric(V)
           if (cp > 0) {
-            tq[mix > 0 & seen] <- strength *
+            tq[mix > 0 & seen] <- strength[q] *
               (1 - w_new) *
               carried[q, mix > 0 & seen] /
               cp
           }
           fill <- mix > 0 & (!seen | cp == 0)
-          tq[fill] <- strength * mix[fill] / mix_all
+          tq[fill] <- strength[q] * mix[fill] / mix_all
           tot[q, ] <- tq
         }
       }
