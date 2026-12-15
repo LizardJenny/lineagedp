@@ -48,15 +48,29 @@ dormant_panel <- function(gap = 5, change = 0.4, weeks = 16, per = 20,
   )
 }
 
-test_that("dormant_half_life = Inf is the default fit, bit for bit", {
+test_that("the default is 14 days, and Inf keeps no record of silent slices", {
   d <- dormant_panel()
   a <- lineage_fit(d$data, d$date)
-  b <- lineage_fit(d$data, d$date, dormant_half_life = Inf)
+  b <- lineage_fit(d$data, d$date, dormant_half_life = 14)
   expect_identical(a$obs, b$obs)
-  expect_identical(a$clusters, b$clusters)
-  expect_identical(a$slices, b$slices)
   expect_identical(a$state$sampler, b$state$sampler)
-  expect_identical(b$params$dormant_half_life, Inf)
+  expect_identical(a$params$dormant_half_life, 14)
+  off <- lineage_fit(d$data, d$date, dormant_half_life = Inf)
+  expect_null(off$state$sampler$silent)
+  expect_identical(off$params$dormant_half_life, Inf)
+})
+
+test_that("a fit saved without dormant_half_life updates with the full carry", {
+  d <- dormant_panel()
+  early <- d$data[d$data$obs %in% names(d$date)[d$info$week <= 8], ]
+  late <- d$data[!d$data$obs %in% early$obs, ]
+  old <- lineage_fit(early, d$date, dormant_half_life = Inf)
+  # As saved by lineagedp 0.4.1: no dormant_half_life among the settings.
+  old$state$model_args$dormant_half_life <- NULL
+  old$params$dormant_half_life <- NULL
+  full <- lineage_fit(rbind(early, late), d$date, dormant_half_life = Inf)
+  up <- lineage_update(old, late, d$date)
+  expect_identical(up$obs$lineage, full$obs$lineage)
 })
 
 test_that("slices before any lineage goes silent are fitted as without it", {

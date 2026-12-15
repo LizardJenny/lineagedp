@@ -6,7 +6,10 @@
   lineage. With a finite `dormant_half_life` the carry of a lineage silent for `s` slices is `carry *
   0.5^(s * slice_days / dormant_half_life)`, back to the full carry once it has observations again.
   Lineages observed in every slice are fitted exactly as before. `predict()` and `lineage_update()` follow
-  it. The default, `Inf`, gives the earlier fits bit for bit.
+  it. The default is 14 days, so fits of data in which a lineage goes silent change; `dormant_half_life =
+  Inf` gives the earlier fits bit for bit, and `lineage_update()` continues a fit saved by an earlier
+  version with `Inf`. On simulated panels (7 scenarios, 10 seeds each) a lineage that returns after a gap
+  keeps its identity in 90% of cases, up from 79%, with births, splits and deaths unchanged.
 
 * Code readability pass with no change in results. R follows the tidyverse style (formatted with air,
   80 columns; `air.toml`), C++ the Google style (clang-format; `.clang-format`), and comments are

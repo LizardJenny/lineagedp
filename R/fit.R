@@ -50,7 +50,7 @@
 #'
 #' With `smoothing = "all"`, every slice is smoothed over all the data's items
 #' and labels, as in the paper's JavaScript, which it reproduces to the last
-#' draw. An item first seen late in the data then changes the earlier slices a
+#' draw with `dormant_half_life = Inf`. An item first seen late in the data then changes the earlier slices a
 #' little, so such a fit cannot be continued. The two give the same fit when
 #' every item and label is seen in the first slice.
 #'
@@ -247,9 +247,9 @@
 #' @param dormant_half_life Half-life, in days, of the carry of a lineage that
 #'   has gone without observations: a lineage silent for the last `s` slices
 #'   brings `carry * 0.5^(s * slice_days / dormant_half_life)` into the next
-#'   one, and the full `carry` again once it has observations. `Inf` (the
-#'   default) keeps the full carry however long a lineage is silent. See the
-#'   Dormant lineages section.
+#'   one, and the full `carry` again once it has observations. `Inf` keeps the
+#'   full carry however long a lineage is silent (the fits of lineagedp 0.4.1
+#'   and earlier). See the Dormant lineages section.
 #' @param flux_dates Optional dates of sudden change; see the Flux section.
 #' @param flux_carry The carry in the `flux_days` days after a flux date.
 #' @param flux_days Length of the weaker carry after each flux date.
@@ -446,7 +446,7 @@ lineage_fit <- function(
   part_weights = NULL,
   obs_weights = NULL,
   carry = 500,
-  dormant_half_life = Inf,
+  dormant_half_life = 14,
   flux_dates = NULL,
   flux_carry = 300,
   flux_days = 21,

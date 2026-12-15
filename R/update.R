@@ -142,6 +142,11 @@ lineage_update <- function(
     ))
   }
   args <- fit$state$model_args
+  # Fits made before dormant_half_life (0.4.1 and earlier) kept the full carry
+  # for silent lineages: continue them that way.
+  if (!"dormant_half_life" %in% names(args)) {
+    args$dormant_half_life <- Inf
+  }
   if (length(flux_dates)) {
     added <- tryCatch(as.Date(flux_dates), error = function(e) NA)
     if (anyNA(added)) {
