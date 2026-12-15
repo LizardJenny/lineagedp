@@ -65,6 +65,31 @@ carry 1200), with `flux_detect = 0.1`.
   which in practice is the damage type of the local NPC faction. Stable all half
   year, so a weak showcase for lineage dynamics.
 
+## Attacking gangs: ships in use
+
+Killmails also list every attacker: ship, the weapon that hit, corporation and
+alliance. Attackers survived, so this side is a rough record of ships in use, at
+least in PvP. It has no fits, so here each observation is one kill's attacking
+gang: attacker hulls (part `ship`) and weapons (part `weapon`, weighted 0.5),
+with counts, labelled by the alliance most attackers belong to.
+
+```sh
+python3 pull_attackers.py 2026-06-15 2026-12-13 data/eve      # about 14M attacker rows
+python3 prep_gangs.py data fleets 10                           # kills with 10+ player attackers
+Rscript fit_gangs.R fleets names.csv                           # names.csv: alliance id,name (optional)
+```
+
+First pass on 278k kills with 10 or more attackers (about 10 minutes, settings
+carried over from the Ishtar tuning): 301 lineages, and the big ones read as
+fleet doctrines with their owners. A Muninn, Huginn and Claymore fleet (53%
+Fraternity), a Cerberus fleet with the same support, a Drake Navy Issue fleet
+(Dracarys), a black ops drop (Redeemer, Widow, Panther, Sin; Snuffed Out among
+its main users), and a Retribution and Deimos gang (The Initiative and
+Fraternity) that falls from 2 to 3% of fleet kills to zero after early October.
+The biggest lineage is only about 2% of kills, and the fit flags flux in 25 of
+26 weeks, so these settings don't suit this data yet; tune them on a subsample
+before reading too much into births and deaths.
+
 ## Caveats
 
 - Only lost ships are seen, so lineage shares are shares of losses, not of use.
