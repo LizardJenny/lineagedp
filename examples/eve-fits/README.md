@@ -46,19 +46,21 @@ rather than what happened to be loaded, and it drops cargo.
 ## What a first pass found (Jun 15 to Dec 13 2026)
 
 Settings came from `lineage_tune()` on Ishtar fits (alpha 0.54, beta 0.13,
-carry 1200), with `flux_detect = 0.1`.
+carry 1200). `flux_detect` is off throughout: see "Flux in every week" below.
+The hull results below are from the rerun without it and match the first pass,
+which had it on.
 
 - **Catalyst** (44k fits): the lineages separate highsec suicide-gank fits by
   budget (a tech II blaster fit, a cheap "civilian afterburner" fit, a tech I
   sensor-booster fit), each 92 to 100% in highsec, from a nullsec armour brawler.
   The cheap gank lineage jumps from about 10% to 35% of losses in single weeks,
   which looks like organised gank campaigns, and the tech I sensor-booster
-  lineage falls from 25% of losses in August to zero by late November.
+  lineage falls from 25% of losses in early August to zero by late November.
 - **Caracal** (22k fits): a rapid light missile fleet fit (the biggest lineage,
   steady at about 20%), a heavy assault missile brawler, a heavy missile kiter,
   and two lowsec Faction Warfare fits that differ only in which launcher they
-  use. The 'Arbalest' launcher version falls from about 10% of losses in June to
-  zero by October while the SV-2000 version carries on: a module replacement
+  use. The 'Arbalest' launcher version falls from about 10% of losses in August
+  to 0 to 2% from late September while the SV-2000 version carries on: a module replacement
   inside one archetype, which `lineage_variants()` or `merge = TRUE` should
   treat as one lineage.
 - **Ishtar** (42k fits): almost all nullsec ratting fits, split by drone type,
@@ -79,46 +81,53 @@ python3 prep_gangs.py data fleets 10                           # kills with 10+ 
 Rscript fit_gangs.R fleets names.csv                           # names.csv: alliance id,name (optional)
 ```
 
-First pass on 278k kills with 10 or more attackers (about 10 minutes, settings
-carried over from the Ishtar tuning): 301 lineages, and the big ones read as
-fleet doctrines with their owners, but the biggest lineage was only about 2% of
-kills and flux was flagged in 25 of 26 weeks.
+A first pass with the Ishtar settings and `flux_detect = 0.1` gave 301
+lineages, the biggest about 2% of kills, and flux in 25 of 26 weeks.
 
-`tune_gangs.R` tunes on a sample of 1,500 kills a week (39k kills, about 5
-minutes on 4 cores), and `fit_gangs.R fleets names.csv fleets_tune.rds` refits
-everything with the result (alpha 0.22, beta 0.011, carry 1400, half-life 14
-days; about 24 minutes, 1,056 lineages). Beta was at the bottom of its range, so
-a wider range may go lower still. The tuned lineages are tighter doctrines with
-clearer owners than the first pass:
+`tune_gangs.R` tunes on a sample of 1,500 kills a week (39k kills), and
+`fit_gangs.R fleets names.csv fleets_tune.rds` refits everything with the
+result. Without `flux_detect` the tuning picks alpha 0.94, beta 0.058, carry
+1700 and a half-life of 9 days, none at the edge of its range, and seed
+agreement on the sample rises from 0.73 (the tuning with flux on) to 0.88. The
+full refit takes about 24 minutes and gives 1,734 lineages; the biggest are
+fleet doctrines with clear owners:
 
 | Lineage | Kills | Median gang | Main alliance | Signature hulls |
 |---|---|---|---|---|
-| Omen Navy Issue gang with Hyena, Stork, Bifrost | 4,642 | 21 | The Initiative. 70% | Omen Navy Issue, Hyena, Stork, Bifrost, Keres |
-| Typhoon battleship fleet | 2,370 | 38 | Brotherhood of Spacers 78% | Typhoon Fleet Issue, Typhoon, Damnation, Apocalypse Navy Issue |
-| Zealot and Deimos fleet | 2,279 | 56 | The Initiative. 65% | Zealot, Deimos, Damnation, Monitor, Eos |
-| Marauder gang | 1,962 | 14 | 7.62 69% | Paladin, Kronos, Golem, Succubus |
-| Raven fleet | 2,006 | 81 | Fraternity. 73% | Raven, Vulture, Hyena, Huginn, Raven Navy Issue |
-| Navy cruiser gang | 3,487 | 13 | Minmatar Fleet Alliance 51% | Exequror Navy Issue, Stabber Fleet Issue, Omen Navy Issue |
-| Black ops drop | 2,247 | 16 | The Initiative. 49% | Redeemer, Widow, Panther, Sin |
+| Kiting cruiser gang | 9,525 | 12 | Fraternity. 41% | Vagabond, Osprey Navy Issue, Orthrus, Malediction, Sleipnir |
+| Navy cruiser gang | 6,043 | 12 | Minmatar Fleet Alliance 48% | Exequror Navy Issue, Thrasher Fleet Issue, Stabber Fleet Issue |
+| Omen Navy Issue gang with Hyena, Stork, Bifrost | 5,715 | 20 | The Initiative. 60% | Omen Navy Issue, Hyena, Stork, Bifrost, Keres |
+| Black ops drop | 5,398 | 14 | Fraternity. 24%, The Initiative. 22%, Snuffed Out 11% | Redeemer, Widow, Panther, Sin, Marshal |
+| Retribution gang | 4,640 | 19 | The Initiative. 42%, Fraternity. 39% | Retribution, Pontifex, Magus, Deacon |
+| Cerberus fleet | 3,086 | 38 | Fraternity. 43% | Cerberus, Claymore, Huginn, Lachesis, Muninn |
+| Ferox fleet | 2,981 | 32 | Fraternity. 50% | Ferox, Drake, Ferox Navy Issue, Vulture |
+| Maelstrom fleet | 2,961 | 45 | Fraternity. 43% | Maelstrom, Vulture, Huginn, Vigil |
+| Marauder gang | 2,769 | 14 | 7.62 42% | Paladin, Kronos, Rokh |
+| Muninn fleet | 2,655 | 39 | Fraternity. 62% | Muninn, Claymore, Vigil, Huginn |
+
+The big lineages hold a steady 1 to 4% of fleet kills each week for the whole
+half year, and none is born or dies. The Retribution gang, which looked retired
+after early October in the first pass, dips to 0 to 1% in October and comes
+back to 2% in November. Doctrine changes in this data are slower than half a
+year, or happen in the many small lineages.
 
 ### Flux in every week
 
-Flux stays on in 25 of 26 weeks after tuning, and `flux_temper` down to 0.001
-does not change that. The switch prefers the weaker carry whatever the carry
-is: on the sample it fires in 25 weeks at carry 1400 (flux carry 1000), 25 at
-300 (100), 24 at 150 (50) and 12 at 100 (30). Gang compositions move week to week
-with who is online, so a strongly carried mix never fits. For this data, leave
-`flux_detect` off and read sudden changes from the lineages instead, or lower
-`carry` to about 100. A fit where flux fires in nearly every slice is a sign
-the carry is too strong, which the package could warn about.
+With `flux_detect` on, flux stays on in 25 of 26 weeks, tuned or not, and
+`flux_temper` down to 0.001 does not change that. The switch prefers the weaker
+carry whatever the carry is: on the sample it fires in 25 weeks at carry 1400
+(flux carry 1000), 25 at 300 (100), 24 at 150 (50) and 12 at 100 (30). Gang
+compositions move week to week with who is online, so a strongly carried mix
+never fits. The examples leave `flux_detect` off, and lineagedp now warns when
+the switch is on in nearly every slice.
 
 ## Caveats
 
 - Only lost ships are seen, so lineage shares are shares of losses, not of use.
   Fits that die more often are over-represented.
-- `flux_detect` turned on in the first 2 to 4 weeks of most hulls (and in most
-  weeks for the Raven, whose losses mix many unrelated PvE fits). That is more
-  likely the model settling in from an empty start than a real meta change; a
-  burn-in period, or checking against the patch calendar, would tell.
+- With `flux_detect` on, the switch turned on in the first 2 to 4 weeks of most
+  hulls (and in most weeks for the Raven, whose losses mix many unrelated PvE
+  fits). That looks like the model settling in from an empty start rather than
+  a real meta change. To use it on fits, check it against the patch calendar.
 - There is no community name for a fit, so `label` is unused. The victim's
   alliance is a candidate label, since fleet doctrines are set by alliances.

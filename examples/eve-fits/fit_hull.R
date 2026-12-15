@@ -26,7 +26,7 @@ if (length(args) > 1 && args[2] == "tune") {
   settings <- summary(tu)$recommended[c("alpha", "beta", "carry")]
 }
 
-fit <- do.call(lineage_fit, c(list(d, date = date, origin = origin, flux_detect = 0.1), settings))
+fit <- do.call(lineage_fit, c(list(d, date = date, origin = origin), settings))
 saveRDS(fit, paste0(nm, "_fit.rds"))
 print(fit)
 

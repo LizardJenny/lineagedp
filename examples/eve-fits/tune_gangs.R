@@ -22,7 +22,7 @@ cat(nrow(info), "kills in the sample\n")
 t0 <- Sys.time()
 tu <- lineage_tune(
   d, date = date, label = label, origin = min(date),
-  part_weights = c(weapon = 0.5), flux_detect = 0.1,
+  part_weights = c(weapon = 0.5),
   space = list(
     alpha = tune_range(0.1, 5, log = TRUE),
     beta = tune_range(0.01, 1, log = TRUE),

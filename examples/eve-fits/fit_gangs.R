@@ -1,4 +1,5 @@
 # Fit lineagedp to attacking gangs (ships and weapons per kill), labelled by the gang's main alliance.
+# flux_detect stays off: on this data the flux switch fires in nearly every week whatever the carry (see README).
 # Usage: Rscript fit_gangs.R OUTPREFIX [names.csv] [tune.rds]
 #   names.csv (id,name) turns alliance ids into names in the output.
 #   tune.rds (from tune_gangs.R) supplies the settings; without it, the Ishtar settings are used.
@@ -12,11 +13,11 @@ info$obs <- as.character(info$obs)
 date <- setNames(as.Date(info$date), info$obs)
 label <- setNames(info$label, info$obs)
 
-settings <- list(part_weights = c(weapon = 0.5), alpha = 0.54, beta = 0.13, carry = 1200, flux_detect = 0.1)
+settings <- list(part_weights = c(weapon = 0.5), alpha = 0.54, beta = 0.13, carry = 1200)
 tag <- ""
 if (length(args) > 2) {
   rec <- summary(readRDS(args[3]))$recommended
-  settings <- rec[setdiff(names(rec), "origin")]
+  settings <- rec[setdiff(names(rec), c("origin", "flux_detect"))]
   tag <- "_tuned"
 }
 print(settings)
