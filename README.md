@@ -444,7 +444,8 @@ leaves some observations out and scores each by its log predictive probability,
 both before its slice is fitted (`ahead`, a forecast) and after (`within`). A
 carry that is too weak forgets what each lineage holds, and one that is too
 strong can't follow a lineage that changes. `lineage_seeds()` refits with several
-seeds and reports how well they agree, and `plot_seeds()` draws it.
+seeds and reports how well they agree, and `plot_seeds()` draws it. `lineage_consensus()`
+combines those fits into one set of lineages by majority vote.
 
 `lineage_tune()` does this search for you, on any data. It fits many
 configurations (a random joint search by default, or a grid) over a search
@@ -538,7 +539,7 @@ on whole fit objects.
 | plot              | `plot()`, `autoplot()`, `plot_clusters()`, `cluster_map()`, `plot_labels()`, `plot_compare()`, `plot_seeds()`                                                                      |
 | variants          | `lineage_variants()`, `promote_variants()`, `variant_shares()`                                                                                                                     |
 | trees             | `lineage_tree()`, `tree_cut()`, `tree_consensus()`, `lineage_ncrp()`, `ncrp_cut()`, `parse_paths()`, `lineage_bhc()`                                                               |
-| tuning and checks | `lineage_tune()`, `tune_space()`, `tune_range()`, `tune_refit()`, `lineage_seeds()`, `adjusted_rand()`, `hellinger()`, `label_accuracy()`                                          |
+| tuning and checks | `lineage_tune()`, `tune_space()`, `tune_range()`, `tune_refit()`, `lineage_seeds()`, `lineage_consensus()`, `adjusted_rand()`, `hellinger()`, `label_accuracy()`                                          |
 | baselines         | `lineage_baseline()`                                                                                                                                                               |
 | simulated data    | `simulate_lineages()`, `simulate_tree()`                                                                                                                                           |
 

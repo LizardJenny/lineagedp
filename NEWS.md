@@ -1,5 +1,10 @@
 # lineagedp (development version)
 
+* New `lineage_consensus()` combines fits that differ only by seed (for example `lineage_seeds(...)$fits`)
+  into one set of lineages: average linkage on how often the fits put two observations together, cut at a
+  majority (`cut = 0.5`). It is exact but works on the distinct patterns of lineages across fits, so tens
+  of thousands of observations take about a second. The result has each fit's agreement with the consensus.
+
 * New `tune_compare()` tunes `lineage_fit()` and the baselines (`"rcrp"`, `"static"`, `"weekly"`) the
   same way, so that a comparison between them is not one between a tuned and an untuned method. Every
   method gets the same search budget, seeds, held-out observations, halves and criteria; arguments in
