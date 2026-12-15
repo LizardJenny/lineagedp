@@ -19,11 +19,25 @@
 #' defaults, or the values given in `...`) are always fitted too, as
 #' configuration 0, so each score can be read as a change from them.
 #'
+#' To choose the configurations yourself, give `space` as a data frame: one
+#' column per setting, named as in a space, and one row per configuration.
+#' Every row is fitted as given (with configuration 0 added, and a row equal to
+#' it dropped), and `search`, `n` and `grid_points` are not used. This fits a
+#' partial grid, settings that move together, or the best rows of an earlier
+#' run, for example `space = head(tuned$results[order(-tuned$results$score),
+#' c("carry", "beta")], 5)`.
+#'
 #' `space = NULL` uses [tune_space()]: for lineages, `alpha` from 1 to 10,
-#' `carry` from 100 to 2000, `half_life` from 3.5 to 14 days and `beta` from
-#' 0.01 to 0.1, all on the log scale, plus `label_weight` from 0 to 2 when there
-#' are labels and `flux_carry` from 100 to 500 when there are `flux_dates`.
-#' These are the ranges of the sensitivity analysis of Paper 1. There, on
+#' `carry` from 100 to 2000, `half_life` from half a slice to two slices (3.5
+#' to 14 days on the default weekly slices) and `beta` from 0.01 to 0.1, all on
+#' the log scale, plus `label_weight` from 0 to 2 when there are labels,
+#' `flux_carry` from 100 to 500 when there are `flux_dates`, and
+#' `dormant_half_life` from one slice to eight (7 to 56 days on weekly slices,
+#' log scale) when dormant fading is turned on, that is when a finite
+#' `dormant_half_life` is given in `...`; when it is not given (the fit then
+#' uses its default) or is `Inf`, it is left out. Time settings scale with `slice_days` from `...`, so the same
+#' space suits weekly, monthly or quarterly slices. On weekly slices these are
+#' the ranges of the sensitivity analysis of Paper 1. There, on
 #' decklists, `alpha`, `label_weight` and the item and part weights barely
 #' mattered; `carry`, `beta`, the half-life and the tempering mattered at the
 #' ends of their ranges. For variants: `evidence` from 0.2 to 0.6, `alpha` from
@@ -94,7 +108,8 @@
 #' and held fixed: tune one method at a time, so that each is tuned the same way
 #' as [lineage_fit()] and on the same criteria. The default spaces
 #' ([tune_space()] with `model = "baseline"`) are `alpha` and `beta` over the
-#' same ranges as for lineages, plus `half_life` for `"rcrp"`, `link_threshold`
+#' same ranges as for lineages, plus `half_life` for `"rcrp"` (in slices, as
+#' for lineages), `link_threshold`
 #' from 0.2 to 0.6 and `memory` of 1, 2, 4 or 8 slices for `"weekly"`, and
 #' `label_weight` when there are labels; `evidence`, `item_weight` and
 #' `part_weight` can be added. The criteria are as for lineages. A static or
@@ -110,7 +125,7 @@
 #' top-level lineage opens), `lambda` from 0.2 to 2 (the factor on it for each
 #' level down), `stop` from 0.2 to 0.8 and `stop_strength` from 0.3 to 10 (how
 #' readily an observation stops at an inner node), `carry` from 100 to 2000,
-#' `half_life` from 3.5 to 14 days, `base` from 10 to 500 (how strongly a new
+#' `half_life` from half a slice to two slices, `base` from 10 to 500 (how strongly a new
 #' child starts from its parent's mix) and `beta` from 0.01 to 0.1, on the log
 #' scale except `stop`, plus `label_weight` from 0 to 2 when there are labels.
 #' `item_weight`, `part_weight` and `evidence` can be added as for lineages, and
@@ -171,7 +186,8 @@
 #'   they are compared by `"stability"`, `"halves"` and `"labels"` (see
 #'   [ncrp_cut()]). `NULL` (the default) or `Inf` compares whole paths.
 #' @param space The settings to tune: a named list of value vectors and
-#'   [tune_range()]s. `NULL` uses [tune_space()].
+#'   [tune_range()]s, or a data frame of configurations, one per row (see the
+#'   Search section). `NULL` uses [tune_space()].
 #' @param search `"random"` or `"grid"`; see the Search section.
 #' @param n Random search: number of configurations drawn (besides configuration
 #'   0).
@@ -222,7 +238,8 @@
 #'     the examples).}
 #'   \item{`best`}{The row of `results` recommended.}
 #'   \item{`criteria`, `space`, `model`, `search`, `seeds`, `select`,
-#'   `depth`}{The settings of the search.}
+#'   `depth`}{The settings of the search. With a table of configurations,
+#'   `space` holds the values of each column and `search` is `"table"`.}
 #' }
 #'
 #' @seealso [tune_space()] and [tune_range()] to set up the search;
@@ -350,12 +367,23 @@ lineage_tune <- function(
   }
 
   # ---- The space and the criteria -------------------------------------------
+  # A table of configurations is fitted row by row as given; its columns, as
+  # vectors of the values they hold, are the space the checks, the summary and
+  # the plots read.
+  given <- NULL
+  if (is.data.frame(space)) {
+    given <- tune_table(space)
+    space <- lapply(given, function(v) sort(unique(v)))
+    search <- "table"
+  }
   if (is.null(space)) {
     space <- tune_space(
       model,
       labels = !is.null(labs),
       flux = !is.null(fixed$flux_dates) || isTRUE(fixed$flux_detect > 0),
-      method = method
+      method = method,
+      slice_days = if (is.null(fixed$slice_days)) 7 else fixed$slice_days,
+      dormant = model == "fit" && dormant_on(fixed)
     )
   }
   if ("method" %in% names(space)) {
@@ -401,7 +429,9 @@ lineage_tune <- function(
 
   # ---- Configurations -------------------------------------------------------
   baseline <- baseline_config(space, target, fixed, model)
-  configs <- if (search == "grid") {
+  configs <- if (!is.null(given)) {
+    given
+  } else if (search == "grid") {
     grid_configs(space, grid_points)
   } else {
     with_seed(seed, random_configs(space, n))
@@ -634,6 +664,38 @@ lineage_tune <- function(
 }
 
 # ---- Helpers of lineage_tune() ------------------------------------------------
+
+# A table of configurations given as `space`: named columns, at least one row,
+# no missing values; factors become text.
+tune_table <- function(tab) {
+  stop_unless(
+    nrow(tab) >= 1 && ncol(tab) >= 1 && !anyDuplicated(names(tab)),
+    "a table of configurations in `space` needs one or more rows and ",
+    "columns with different names"
+  )
+  for (k in names(tab)) {
+    if (is.factor(tab[[k]])) {
+      tab[[k]] <- as.character(tab[[k]])
+    }
+    stop_unless(
+      is.atomic(tab[[k]]) && !anyNA(tab[[k]]),
+      "column `",
+      k,
+      "` of the table in `space` must be values with none missing"
+    )
+  }
+  tab <- as.data.frame(as.list(tab), stringsAsFactors = FALSE)
+  rownames(tab) <- NULL
+  tab
+}
+
+# Whether dormant fading is turned on for the search: a finite
+# `dormant_half_life` given in `...`. lineage_fit()'s own default does not
+# count, so a run that does not name it searches the same space as before.
+dormant_on <- function(fixed) {
+  d <- fixed$dormant_half_life
+  is.numeric(d) && length(d) == 1 && is.finite(d)
+}
 
 check_tune_dots <- function(fixed) {
   reserved <- c("data", "date", "label", "seed", "holdout", "fit", "cores")
@@ -989,12 +1051,19 @@ score_criterion <- function(
 #'   the fit has labels).
 #' @param flux Include `flux_carry` (lineages only; set it when the fit has
 #'   `flux_dates`).
+#' @param slice_days Length of a slice in days, as given to the model. The
+#'   ranges of `half_life` and `dormant_half_life` are set in slices and given
+#'   in days: `half_life` from `0.5 * slice_days` to `2 * slice_days`,
+#'   `dormant_half_life` from `slice_days` to `8 * slice_days`.
+#' @param dormant Include `dormant_half_life` (lineages only; set it when the
+#'   fit is given a finite `dormant_half_life`).
 #'
 #' @return `tune_range()`: an object of class `tune_range`. `tune_space()`: a
 #'   named list of them.
 #'
 #' @examples
 #' tune_space()
+#' tune_space(slice_days = 91, dormant = TRUE) # quarterly slices
 #' space <- tune_space(labels = FALSE)
 #' space$half_life <- NULL             # keep the half-life fixed
 #' space$merge <- c(FALSE, TRUE)       # and try merges on and off
@@ -1050,9 +1119,23 @@ tune_space <- function(
   model = c("fit", "variants", "baseline", "tree", "ncrp"),
   labels = TRUE,
   flux = FALSE,
-  method = c("rcrp", "static", "weekly")
+  method = c("rcrp", "static", "weekly"),
+  slice_days = 7,
+  dormant = FALSE
 ) {
   model <- match.arg(model)
+  stop_unless(
+    is.numeric(slice_days) &&
+      length(slice_days) == 1 &&
+      is.finite(slice_days) &&
+      slice_days > 0,
+    "`slice_days` must be one positive number"
+  )
+  # Time settings are searched in slices, written in days: half a slice to two
+  # slices for the half-life (3.5 to 14 days on weekly slices), one to eight
+  # for the dormant half-life (7 to 56 days on weekly slices).
+  half_life_range <- tune_range(0.5 * slice_days, 2 * slice_days, log = TRUE)
+  dormant_range <- tune_range(slice_days, 8 * slice_days, log = TRUE)
   if (model == "baseline") {
     method <- match.arg(method)
     space <- list(
@@ -1060,7 +1143,7 @@ tune_space <- function(
       beta = tune_range(0.01, 0.1, log = TRUE)
     )
     if (method == "rcrp") {
-      space$half_life <- tune_range(3.5, 14, log = TRUE)
+      space$half_life <- half_life_range
     }
     if (method == "weekly") {
       space$link_threshold <- tune_range(0.2, 0.6)
@@ -1071,13 +1154,14 @@ tune_space <- function(
     space <- list(
       alpha = tune_range(1, 10, log = TRUE),
       carry = tune_range(100, 2000, log = TRUE),
-      half_life = tune_range(3.5, 14, log = TRUE),
+      half_life = half_life_range,
       beta = tune_range(0.01, 0.1, log = TRUE)
     )
     if (labels) {
       space$label_weight <- tune_range(0, 2)
     }
     if (flux) space$flux_carry <- tune_range(100, 500, log = TRUE)
+    if (dormant) space$dormant_half_life <- dormant_range
   } else if (model == "ncrp") {
     space <- list(
       gamma = tune_range(1, 10, log = TRUE),
@@ -1085,7 +1169,7 @@ tune_space <- function(
       stop = tune_range(0.2, 0.8),
       stop_strength = tune_range(0.3, 10, log = TRUE),
       carry = tune_range(100, 2000, log = TRUE),
-      half_life = tune_range(3.5, 14, log = TRUE),
+      half_life = half_life_range,
       base = tune_range(10, 500, log = TRUE),
       beta = tune_range(0.01, 0.1, log = TRUE)
     )
@@ -1134,8 +1218,8 @@ print.lineage_tune <- function(x, ...) {
     ": ",
     nrow(r) - 1,
     " configurations (",
-    x$search,
-    " search) and the current settings, ",
+    if (x$search == "table") "from a table" else paste(x$search, "search"),
+    ") and the current settings, ",
     length(x$seeds),
     " seed",
     if (length(x$seeds) > 1) "s",

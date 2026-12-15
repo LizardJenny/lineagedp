@@ -11,7 +11,9 @@ tune_space(
   model = c("fit", "variants", "baseline", "tree", "ncrp"),
   labels = TRUE,
   flux = FALSE,
-  method = c("rcrp", "static", "weekly")
+  method = c("rcrp", "static", "weekly"),
+  slice_days = 7,
+  dormant = FALSE
 )
 }
 \arguments{
@@ -34,6 +36,14 @@ the fit has labels).}
 
 \item{method}{For \code{model = "baseline"}: the baseline's method (see
 \code{\link[=lineage_tune]{lineage_tune()}}).}
+
+\item{slice_days}{Length of a slice in days, as given to the model. The
+ranges of \code{half_life} and \code{dormant_half_life} are set in slices and given
+in days: \code{half_life} from \code{0.5 * slice_days} to \code{2 * slice_days},
+\code{dormant_half_life} from \code{slice_days} to \code{8 * slice_days}.}
+
+\item{dormant}{Include \code{dormant_half_life} (lineages only; set it when the
+fit is given a finite \code{dormant_half_life}).}
 }
 \value{
 \code{tune_range()}: an object of class \code{tune_range}. \code{tune_space()}: a
@@ -46,6 +56,7 @@ sensitivity analysis of Paper 1; edit it to add or drop settings.
 }
 \examples{
 tune_space()
+tune_space(slice_days = 91, dormant = TRUE) # quarterly slices
 space <- tune_space(labels = FALSE)
 space$half_life <- NULL             # keep the half-life fixed
 space$merge <- c(FALSE, TRUE)       # and try merges on and off
