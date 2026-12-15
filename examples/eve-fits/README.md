@@ -81,14 +81,36 @@ Rscript fit_gangs.R fleets names.csv                           # names.csv: alli
 
 First pass on 278k kills with 10 or more attackers (about 10 minutes, settings
 carried over from the Ishtar tuning): 301 lineages, and the big ones read as
-fleet doctrines with their owners. A Muninn, Huginn and Claymore fleet (53%
-Fraternity), a Cerberus fleet with the same support, a Drake Navy Issue fleet
-(Dracarys), a black ops drop (Redeemer, Widow, Panther, Sin; Snuffed Out among
-its main users), and a Retribution and Deimos gang (The Initiative and
-Fraternity) that falls from 2 to 3% of fleet kills to zero after early October.
-The biggest lineage is only about 2% of kills, and the fit flags flux in 25 of
-26 weeks, so these settings don't suit this data yet; tune them on a subsample
-before reading too much into births and deaths.
+fleet doctrines with their owners, but the biggest lineage was only about 2% of
+kills and flux was flagged in 25 of 26 weeks.
+
+`tune_gangs.R` tunes on a sample of 1,500 kills a week (39k kills, about 5
+minutes on 4 cores), and `fit_gangs.R fleets names.csv fleets_tune.rds` refits
+everything with the result (alpha 0.22, beta 0.011, carry 1400, half-life 14
+days; about 24 minutes, 1,056 lineages). Beta was at the bottom of its range, so
+a wider range may go lower still. The tuned lineages are tighter doctrines with
+clearer owners than the first pass:
+
+| Lineage | Kills | Median gang | Main alliance | Signature hulls |
+|---|---|---|---|---|
+| Omen Navy Issue gang with Hyena, Stork, Bifrost | 4,642 | 21 | The Initiative. 70% | Omen Navy Issue, Hyena, Stork, Bifrost, Keres |
+| Typhoon battleship fleet | 2,370 | 38 | Brotherhood of Spacers 78% | Typhoon Fleet Issue, Typhoon, Damnation, Apocalypse Navy Issue |
+| Zealot and Deimos fleet | 2,279 | 56 | The Initiative. 65% | Zealot, Deimos, Damnation, Monitor, Eos |
+| Marauder gang | 1,962 | 14 | 7.62 69% | Paladin, Kronos, Golem, Succubus |
+| Raven fleet | 2,006 | 81 | Fraternity. 73% | Raven, Vulture, Hyena, Huginn, Raven Navy Issue |
+| Navy cruiser gang | 3,487 | 13 | Minmatar Fleet Alliance 51% | Exequror Navy Issue, Stabber Fleet Issue, Omen Navy Issue |
+| Black ops drop | 2,247 | 16 | The Initiative. 49% | Redeemer, Widow, Panther, Sin |
+
+### Flux in every week
+
+Flux stays on in 25 of 26 weeks after tuning, and `flux_temper` down to 0.001
+does not change that. The switch prefers the weaker carry whatever the carry
+is: on the sample it fires in 25 weeks at carry 1400 (flux carry 1000), 25 at
+300 (100), 24 at 150 (50) and 12 at 100 (30). Gang compositions move week to week
+with who is online, so a strongly carried mix never fits. For this data, leave
+`flux_detect` off and read sudden changes from the lineages instead, or lower
+`carry` to about 100. A fit where flux fires in nearly every slice is a sign
+the carry is too strong, which the package could warn about.
 
 ## Caveats
 

@@ -1,6 +1,7 @@
 # Fit lineagedp to attacking gangs (ships and weapons per kill), labelled by the gang's main alliance.
-# Usage: Rscript fit_gangs.R OUTPREFIX [names.csv]
+# Usage: Rscript fit_gangs.R OUTPREFIX [names.csv] [tune.rds]
 #   names.csv (id,name) turns alliance ids into names in the output.
+#   tune.rds (from tune_gangs.R) supplies the settings; without it, the Ishtar settings are used.
 library(lineagedp)
 args <- commandArgs(TRUE)
 nm <- args[1]
@@ -11,21 +12,26 @@ info$obs <- as.character(info$obs)
 date <- setNames(as.Date(info$date), info$obs)
 label <- setNames(info$label, info$obs)
 
-rds <- paste0(nm, "_fit.rds")
+settings <- list(part_weights = c(weapon = 0.5), alpha = 0.54, beta = 0.13, carry = 1200, flux_detect = 0.1)
+tag <- ""
+if (length(args) > 2) {
+  rec <- summary(readRDS(args[3]))$recommended
+  settings <- rec[setdiff(names(rec), "origin")]
+  tag <- "_tuned"
+}
+print(settings)
+rds <- paste0(nm, tag, "_fit.rds")
 if (file.exists(rds)) fit <- readRDS(rds) else {
 t0 <- Sys.time()
-fit <- lineage_fit(
-  d, date = date, label = label, origin = min(date),
-  part_weights = c(weapon = 0.5), # the hull says more about the doctrine than the weapon that landed a hit
-  alpha = 0.54, beta = 0.13, carry = 1200, flux_detect = 0.1
-)
+# Weapons get half weight: the hull says more about the doctrine than the weapon that landed a hit.
+fit <- do.call(lineage_fit, c(list(d, date = date, label = label, origin = min(date)), settings))
 cat("fit took", round(as.numeric(difftime(Sys.time(), t0, units = "mins")), 1), "minutes\n")
 saveRDS(fit, rds)
 }
 print(fit)
 
 alliance <- function(x) x
-if (length(args) > 1) {
+if (length(args) > 1 && nzchar(args[2])) {
   nmap <- read.csv(args[2], colClasses = "character")
   alliance <- function(x) ifelse(x %in% nmap$id, nmap$name[match(x, nmap$id)], x)
 }
