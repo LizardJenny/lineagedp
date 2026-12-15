@@ -1,5 +1,25 @@
 # lineagedp (development version)
 
+* New `tune_compare()` tunes `lineage_fit()` and the baselines (`"rcrp"`, `"static"`, `"weekly"`) the
+  same way, so that a comparison between them is not one between a tuned and an untuned method. Every
+  method gets the same search budget, seeds, held-out observations, halves and criteria; arguments in
+  `...` go to each method that takes them, and `spaces` and `args` set a method's own. With a static or
+  weekly baseline in the comparison, every method scores held-out observations within their slice (they
+  have no earlier slice to forecast from), so the held-out scores measure the same thing. The result has
+  each method's recommended and default settings side by side, its recommendation against a `reference`
+  method seed by seed, and every configuration ranked over the pool.
+
+* `lineage_tune()` takes a table of configurations: give `space` as a data frame, one column per setting
+  and one row per configuration, and each row is fitted as given (configuration 0 is still added). This
+  fits a partial grid, settings that move together, or the best rows of an earlier run.
+
+* The default search spaces (`tune_space()`) set the time settings in slices: `half_life` from half a
+  slice to two slices, which is 3.5 to 14 days on weekly slices as before, but 45 to 182 days on quarterly
+  ones. `lineage_tune()` reads `slice_days` from `...`. When dormant fading is turned on, by giving a
+  finite `dormant_half_life` in `...`, the space for `lineage_fit()` also has `dormant_half_life` from one
+  slice to eight (7 to 56 days on weekly slices). Without it the space is as before, so a run with the
+  default arguments on weekly slices gives the same results.
+
 * `lineage_fit()` has a new argument, `dormant_half_life`, for lineages that go quiet for a few slices and
   come back changed. The carry held a silent lineage's item mix at full strength however long it was
   away, so a lineage that changed while silent came back to its old mix and its observations opened a new

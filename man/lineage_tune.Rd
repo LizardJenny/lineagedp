@@ -65,7 +65,8 @@ they are compared by \code{"stability"}, \code{"halves"} and \code{"labels"} (se
 \code{\link[=ncrp_cut]{ncrp_cut()}}). \code{NULL} (the default) or \code{Inf} compares whole paths.}
 
 \item{space}{The settings to tune: a named list of value vectors and
-\code{\link[=tune_range]{tune_range()}}s. \code{NULL} uses \code{\link[=tune_space]{tune_space()}}.}
+\code{\link[=tune_range]{tune_range()}}s, or a data frame of configurations, one per row (see the
+Search section). \code{NULL} uses \code{\link[=tune_space]{tune_space()}}.}
 
 \item{search}{\code{"random"} or \code{"grid"}; see the Search section.}
 
@@ -130,7 +131,8 @@ settings in place, a named list ready for \code{\link[=do.call]{do.call()}} with
 the examples).}
 \item{\code{best}}{The row of \code{results} recommended.}
 \item{\code{criteria}, \code{space}, \code{model}, \code{search}, \code{seeds}, \code{select},
-\code{depth}}{The settings of the search.}
+\code{depth}}{The settings of the search. With a table of configurations,
+\code{space} holds the values of each column and \code{search} is \code{"table"}.}
 }
 }
 \description{
@@ -153,11 +155,24 @@ With \code{search = "grid"}, every combination is fitted, and a range contribute
 defaults, or the values given in \code{...}) are always fitted too, as
 configuration 0, so each score can be read as a change from them.
 
+To choose the configurations yourself, give \code{space} as a data frame: one
+column per setting, named as in a space, and one row per configuration.
+Every row is fitted as given (with configuration 0 added, and a row equal to
+it dropped), and \code{search}, \code{n} and \code{grid_points} are not used. This fits a
+partial grid, settings that move together, or the best rows of an earlier
+run, for example \code{space = head(tuned$results[order(-tuned$results$score), c("carry", "beta")], 5)}.
+
 \code{space = NULL} uses \code{\link[=tune_space]{tune_space()}}: for lineages, \code{alpha} from 1 to 10,
-\code{carry} from 100 to 2000, \code{half_life} from 3.5 to 14 days and \code{beta} from
-0.01 to 0.1, all on the log scale, plus \code{label_weight} from 0 to 2 when there
-are labels and \code{flux_carry} from 100 to 500 when there are \code{flux_dates}.
-These are the ranges of the sensitivity analysis of Paper 1. There, on
+\code{carry} from 100 to 2000, \code{half_life} from half a slice to two slices (3.5
+to 14 days on the default weekly slices) and \code{beta} from 0.01 to 0.1, all on
+the log scale, plus \code{label_weight} from 0 to 2 when there are labels,
+\code{flux_carry} from 100 to 500 when there are \code{flux_dates}, and
+\code{dormant_half_life} from one slice to eight (7 to 56 days on weekly slices,
+log scale) when dormant fading is turned on, that is when a finite
+\code{dormant_half_life} is given in \code{...}; when it is not given (the fit then
+uses its default) or is \code{Inf}, it is left out. Time settings scale with \code{slice_days} from \code{...}, so the same
+space suits weekly, monthly or quarterly slices. On weekly slices these are
+the ranges of the sensitivity analysis of Paper 1. There, on
 decklists, \code{alpha}, \code{label_weight} and the item and part weights barely
 mattered; \code{carry}, \code{beta}, the half-life and the tempering mattered at the
 ends of their ranges. For variants: \code{evidence} from 0.2 to 0.6, \code{alpha} from
@@ -235,7 +250,8 @@ With \code{model = "baseline"}, the model is \code{\link[=lineage_baseline]{line
 and held fixed: tune one method at a time, so that each is tuned the same way
 as \code{\link[=lineage_fit]{lineage_fit()}} and on the same criteria. The default spaces
 (\code{\link[=tune_space]{tune_space()}} with \code{model = "baseline"}) are \code{alpha} and \code{beta} over the
-same ranges as for lineages, plus \code{half_life} for \code{"rcrp"}, \code{link_threshold}
+same ranges as for lineages, plus \code{half_life} for \code{"rcrp"} (in slices, as
+for lineages), \code{link_threshold}
 from 0.2 to 0.6 and \code{memory} of 1, 2, 4 or 8 slices for \code{"weekly"}, and
 \code{label_weight} when there are labels; \code{evidence}, \code{item_weight} and
 \code{part_weight} can be added. The criteria are as for lineages. A static or
@@ -252,7 +268,7 @@ prior and the time settings together: \code{gamma} from 1 to 10 (how readily a n
 top-level lineage opens), \code{lambda} from 0.2 to 2 (the factor on it for each
 level down), \code{stop} from 0.2 to 0.8 and \code{stop_strength} from 0.3 to 10 (how
 readily an observation stops at an inner node), \code{carry} from 100 to 2000,
-\code{half_life} from 3.5 to 14 days, \code{base} from 10 to 500 (how strongly a new
+\code{half_life} from half a slice to two slices, \code{base} from 10 to 500 (how strongly a new
 child starts from its parent's mix) and \code{beta} from 0.01 to 0.1, on the log
 scale except \code{stop}, plus \code{label_weight} from 0 to 2 when there are labels.
 \code{item_weight}, \code{part_weight} and \code{evidence} can be added as for lineages, and

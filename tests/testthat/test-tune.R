@@ -116,6 +116,24 @@ test_that("grid search crosses every value, and ranges give grid_points values",
   expect_equal(sort(unique(r$beta[-1])), c(0.01, 0.032, 0.1))
 })
 
+test_that("a table of configurations is fitted row by row as given", {
+  tab <- data.frame(carry = c(200, 800, 500), beta = c(0.01, 0.1, 0.03))
+  tuned <- tune_sim(space = tab, seeds = 1:2)
+  r <- tuned$results
+  # Configuration 0 is the defaults (carry 500, beta 0.03): the third row
+  # equals it and is dropped.
+  expect_equal(nrow(r), 3)
+  expect_equal(r$carry, c(500, 200, 800))
+  expect_equal(r$beta, c(0.03, 0.01, 0.1))
+  expect_identical(tuned$search, "table")
+  expect_equal(tuned$space, list(carry = c(200, 500, 800), beta = c(0.01, 0.03, 0.1)))
+  expect_output(print(tuned), "from a table")
+  expect_s3_class(summary(tuned), "summary.lineage_tune")
+  expect_error(tune_sim(space = data.frame(nonsense = 1:2)), "not a setting")
+  expect_error(tune_sim(space = data.frame(carry = c(1, NA))), "none missing")
+  expect_error(tune_sim(space = data.frame(carry = numeric())), "one or more rows")
+})
+
 test_that("labels, halves and custom criteria are scored, and labels match adjusted_rand()", {
   n_lin <- function(f) nrow(lineages(f, 5))
   tuned <- tune_sim(
@@ -312,6 +330,45 @@ test_that("print, summary and plot work", {
   expect_invisible(plot(tuned))
   expect_invisible(plot(tuned, type = "criteria"))
   expect_invisible(plot(tuned, criterion = "labels"))
+})
+
+test_that("tune_space() sets time ranges in slices and adds dormant_half_life when it is on", {
+  weekly <- tune_space(labels = FALSE)
+  expect_equal(unlist(weekly$half_life[c("lower", "upper")]), c(lower = 3.5, upper = 14))
+  expect_false("dormant_half_life" %in% names(weekly))
+  quarterly <- tune_space(labels = FALSE, slice_days = 91, dormant = TRUE)
+  expect_equal(unlist(quarterly$half_life[c("lower", "upper")]), c(lower = 45.5, upper = 182))
+  expect_equal(
+    unlist(quarterly$dormant_half_life[c("lower", "upper")]),
+    c(lower = 91, upper = 728)
+  )
+  expect_equal(
+    unlist(tune_space("baseline", slice_days = 28)$half_life[c("lower", "upper")]),
+    c(lower = 14, upper = 56)
+  )
+  expect_error(tune_space(slice_days = 0), "slice_days")
+
+  # lineage_tune() searches dormant_half_life only when it is turned on (a
+  # finite value given), not by lineage_fit()'s default or with Inf, and
+  # scales by the slice_days it is given.
+  default <- lineage_tune(sim$data, sim$info$date, n = 2)
+  expect_false("dormant_half_life" %in% names(default$space))
+  on <- lineage_tune(
+    sim$data,
+    sim$info$date,
+    n = 2,
+    slice_days = 14,
+    dormant_half_life = 14
+  )
+  expect_true("dormant_half_life" %in% names(on$space))
+  expect_equal(on$space$half_life$upper, 28)
+  expect_equal(on$results$dormant_half_life[1], 14)
+  draws <- on$results$dormant_half_life[-1]
+  expect_true(all(draws >= 14 & draws <= 112))
+  off <- lineage_tune(sim$data, sim$info$date, n = 2, dormant_half_life = Inf)
+  expect_false("dormant_half_life" %in% names(off$space))
+  rcrp <- lineage_tune(sim$data, sim$info$date, n = 2, model = "baseline")
+  expect_false("dormant_half_life" %in% names(rcrp$space))
 })
 
 test_that("tune_space() follows labels and flux dates", {
