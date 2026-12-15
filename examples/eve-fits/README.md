@@ -1,0 +1,77 @@
+# EVE Online ship fittings as lineagedp observations
+
+A ship fitting in EVE Online is a decklist in everything but name. Each lost ship
+is published as a killmail that lists every module fitted to it, slot by slot,
+with a timestamp. So each fit is a dated observation made of counted items, in
+parts (high, mid and low slots, rigs, drone bay), which is exactly what
+`lineage_fit()` takes. Lineages are fit archetypes ("doctrines" in EVE terms)
+followed week to week: they drift as players swap modules, split, appear when a
+new fit catches on and die out when it falls out of use.
+
+No game account is needed. Killmails are public, and EVE Ref republishes every
+day of them as a bulk archive.
+
+## Steps
+
+```sh
+# 1. Victim fittings for a date range (about 10,000 fits and 2.5 MB of download a day).
+python3 pull_fits.py 2026-06-15 2026-12-13 data/eve_fits
+
+# 2. Module names and space classes, from the EVE Ref reference data.
+curl -O https://data.everef.net/reference-data/reference-data-latest.tar.xz
+python3 build_reference.py reference-data-latest.tar.xz data
+
+# 3. One hull in lineagedp's long format (621 is the Caracal).
+python3 prep.py data 621 caracal
+
+# 4. Fit and describe the biggest lineages. Add "tune" to tune on held-out weeks first.
+Rscript fit_hull.R caracal
+```
+
+`prep.py` drops loaded charges (ammunition, scripts), so a fit is what is fitted
+rather than what happened to be loaded, and it drops cargo.
+
+## The mapping
+
+| lineagedp            | EVE                                                      |
+|----------------------|----------------------------------------------------------|
+| observation          | one lost ship's fitting (a killmail victim)               |
+| `item`, `count`      | module name and how many are fitted                       |
+| `part`               | slot rack: `high`, `mid`, `low`, `rig`, `drone`            |
+| `date`               | killmail time                                             |
+| lineage              | a fit archetype, followed week to week                    |
+| `flux_dates`         | balance patches and expansions                            |
+| `lineage_outcomes()` | where the fit dies (highsec, lowsec, nullsec, wormhole), how many attackers |
+
+## What a first pass found (Jun 15 to Dec 13 2026)
+
+Settings came from `lineage_tune()` on Ishtar fits (alpha 0.54, beta 0.13,
+carry 1200), with `flux_detect = 0.1`.
+
+- **Catalyst** (44k fits): the lineages separate highsec suicide-gank fits by
+  budget (a tech II blaster fit, a cheap "civilian afterburner" fit, a tech I
+  sensor-booster fit), each 92 to 100% in highsec, from a nullsec armour brawler.
+  The cheap gank lineage jumps from about 10% to 35% of losses in single weeks,
+  which looks like organised gank campaigns, and the tech I sensor-booster
+  lineage falls from 25% of losses in August to zero by late November.
+- **Caracal** (22k fits): a rapid light missile fleet fit (the biggest lineage,
+  steady at about 20%), a heavy assault missile brawler, a heavy missile kiter,
+  and two lowsec Faction Warfare fits that differ only in which launcher they
+  use. The 'Arbalest' launcher version falls from about 10% of losses in June to
+  zero by October while the SV-2000 version carries on: a module replacement
+  inside one archetype, which `lineage_variants()` or `merge = TRUE` should
+  treat as one lineage.
+- **Ishtar** (42k fits): almost all nullsec ratting fits, split by drone type,
+  which in practice is the damage type of the local NPC faction. Stable all half
+  year, so a weak showcase for lineage dynamics.
+
+## Caveats
+
+- Only lost ships are seen, so lineage shares are shares of losses, not of use.
+  Fits that die more often are over-represented.
+- `flux_detect` turned on in the first 2 to 4 weeks of most hulls (and in most
+  weeks for the Raven, whose losses mix many unrelated PvE fits). That is more
+  likely the model settling in from an empty start than a real meta change; a
+  burn-in period, or checking against the patch calendar, would tell.
+- There is no community name for a fit, so `label` is unused. The victim's
+  alliance is a candidate label, since fleet doctrines are set by alliances.
