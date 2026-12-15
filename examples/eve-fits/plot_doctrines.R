@@ -1,5 +1,5 @@
 # Small multiples of the biggest doctrine lineages' weekly share of fleet kills.
-# Usage: Rscript plot_doctrines.R OUTPREFIX FIT.rds names.csv OUT.png [n]
+# Usage: Rscript plot_doctrines.R OUTPREFIX FIT.rds names.csv OUT.png [n] [model name]
 # Each panel is titled by the lineage's top signature hulls and its main alliance.
 library(lineagedp)
 args <- commandArgs(TRUE)
@@ -8,6 +8,7 @@ fit <- readRDS(args[2])
 nmap <- read.csv(args[3], colClasses = "character")
 out <- args[4]
 n_top <- if (length(args) > 4) as.integer(args[5]) else 12
+model <- if (length(args) > 5) args[6] else "lineageDP"
 
 d <- read.csv(paste0(nm, "_items.csv"))
 d$obs <- as.character(d$obs)
@@ -64,6 +65,6 @@ for (i in seq_along(top)) {
 }
 mtext("EVE Online fleet doctrines: weekly share of kills by gangs of 10+ pilots", side = 3, line = 2.6,
       outer = TRUE, adj = 0, cex = 1.05, font = 2, col = ink)
-mtext(sprintf("The %d biggest lineageDP lineages, Jun 15 to Dec 13 2026 (%s kills). Panels titled by signature hulls and main alliance.",
-              n_top, format(nrow(info), big.mark = ",")), side = 3, line = 1, outer = TRUE, adj = 0, cex = 0.75, col = ink2)
+mtext(sprintf("The %d biggest %s lineages, Jun 15 to Dec 13 2026 (%s kills). Panels titled by signature hulls and main alliance.",
+              n_top, model, format(nrow(info), big.mark = ",")), side = 3, line = 1, outer = TRUE, adj = 0, cex = 0.75, col = ink2)
 invisible(dev.off())
