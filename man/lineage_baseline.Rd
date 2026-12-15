@@ -21,6 +21,8 @@ lineage_baseline(
   min_label = 5,
   group_start = TRUE,
   min_mass = 0.05,
+  revive = 0,
+  revive_days = 84,
   sweeps = 30,
   seed = 1,
   holdout = NULL,
@@ -87,6 +89,11 @@ together, as a group, before the sweeps (the default). \code{FALSE} places them
 one at a time after the first slice (see the Labels section).}
 
 \item{min_mass}{A cluster whose carried mass falls below this is closed.}
+
+\item{revive, revive_days}{Revival of quiet lineages, as for \code{\link[=lineage_fit]{lineage_fit()}}
+(\code{"rcrp"} only; \code{revive = 0}, the default, is off). A pooled lineage keeps
+the decayed counts it had when it went into the pool, which are what the
+plain recurrent CRP carries.}
 
 \item{sweeps}{Gibbs sweeps per slice.}
 

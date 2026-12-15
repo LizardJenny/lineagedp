@@ -13,7 +13,8 @@ tune_space(
   flux = FALSE,
   method = c("rcrp", "static", "weekly"),
   slice_days = 7,
-  dormant = FALSE
+  dormant = FALSE,
+  revival = FALSE
 )
 }
 \arguments{
@@ -44,6 +45,9 @@ in days: \code{half_life} from \code{0.5 * slice_days} to \code{2 * slice_days},
 
 \item{dormant}{Include \code{dormant_half_life} (lineages only; set it when the
 fit is given a finite \code{dormant_half_life}).}
+
+\item{revival}{Include \code{revive} and \code{revive_days} (lineages and the \code{"rcrp"}
+baseline; set it when the fit is given \code{revive} above 0).}
 }
 \value{
 \code{tune_range()}: an object of class \code{tune_range}. \code{tune_space()}: a
