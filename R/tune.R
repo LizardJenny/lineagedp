@@ -35,7 +35,10 @@
 #' `dormant_half_life` from one slice to eight (7 to 56 days on weekly slices,
 #' log scale) when dormant fading is turned on, that is when a finite
 #' `dormant_half_life` is given in `...`; when it is not given (the fit then
-#' uses its default) or is `Inf`, it is left out. Time settings scale with `slice_days` from `...`, so the same
+#' uses its default) or is `Inf`, it is left out. When revival is turned on,
+#' by giving `revive` above 0 in `...`, the space for `lineage_fit()` and the
+#' `"rcrp"` baseline also has `revive` from 0 to 3 and `revive_days` from two
+#' slices to 52 (14 to 364 days on weekly slices, log scale). Time settings scale with `slice_days` from `...`, so the same
 #' space suits weekly, monthly or quarterly slices. On weekly slices these are
 #' the ranges of the sensitivity analysis of Paper 1. There, on
 #' decklists, `alpha`, `label_weight` and the item and part weights barely
@@ -383,7 +386,9 @@ lineage_tune <- function(
       flux = !is.null(fixed$flux_dates) || isTRUE(fixed$flux_detect > 0),
       method = method,
       slice_days = if (is.null(fixed$slice_days)) 7 else fixed$slice_days,
-      dormant = model == "fit" && dormant_on(fixed)
+      dormant = model == "fit" && dormant_on(fixed),
+      revival = revival_on(fixed) &&
+        (model == "fit" || (model == "baseline" && identical(method[1], "rcrp")))
     )
   }
   if ("method" %in% names(space)) {
@@ -695,6 +700,13 @@ tune_table <- function(tab) {
 dormant_on <- function(fixed) {
   d <- fixed$dormant_half_life
   is.numeric(d) && length(d) == 1 && is.finite(d)
+}
+
+# Whether revival is turned on for the search: `revive` above 0 given in
+# `...` (its value is configuration 0's). Without it the space is as before.
+revival_on <- function(fixed) {
+  r <- fixed$revive
+  is.numeric(r) && length(r) == 1 && is.finite(r) && r > 0
 }
 
 check_tune_dots <- function(fixed) {
@@ -1057,6 +1069,8 @@ score_criterion <- function(
 #'   `dormant_half_life` from `slice_days` to `8 * slice_days`.
 #' @param dormant Include `dormant_half_life` (lineages only; set it when the
 #'   fit is given a finite `dormant_half_life`).
+#' @param revival Include `revive` and `revive_days` (lineages and the `"rcrp"`
+#'   baseline; set it when the fit is given `revive` above 0).
 #'
 #' @return `tune_range()`: an object of class `tune_range`. `tune_space()`: a
 #'   named list of them.
@@ -1121,7 +1135,8 @@ tune_space <- function(
   flux = FALSE,
   method = c("rcrp", "static", "weekly"),
   slice_days = 7,
-  dormant = FALSE
+  dormant = FALSE,
+  revival = FALSE
 ) {
   model <- match.arg(model)
   stop_unless(
@@ -1136,6 +1151,14 @@ tune_space <- function(
   # for the dormant half-life (7 to 56 days on weekly slices).
   half_life_range <- tune_range(0.5 * slice_days, 2 * slice_days, log = TRUE)
   dormant_range <- tune_range(slice_days, 8 * slice_days, log = TRUE)
+  # Revival (declared in advance, lineagedp-revival/PREDECLARED.md): its total
+  # weight from 0 (off) to 3, below the scale of alpha so it stays weak, and the
+  # days at which a lineage's share has halved from 2 slices to 52 (14 to 364
+  # days on weekly slices), the span of real breaks in decklist data.
+  revival_space <- list(
+    revive = tune_range(0, 3),
+    revive_days = tune_range(2 * slice_days, 52 * slice_days, log = TRUE)
+  )
   if (model == "baseline") {
     method <- match.arg(method)
     space <- list(
@@ -1144,6 +1167,7 @@ tune_space <- function(
     )
     if (method == "rcrp") {
       space$half_life <- half_life_range
+      if (revival) space <- c(space, revival_space)
     }
     if (method == "weekly") {
       space$link_threshold <- tune_range(0.2, 0.6)
@@ -1162,6 +1186,7 @@ tune_space <- function(
     }
     if (flux) space$flux_carry <- tune_range(100, 500, log = TRUE)
     if (dormant) space$dormant_half_life <- dormant_range
+    if (revival) space <- c(space, revival_space)
   } else if (model == "ncrp") {
     space <- list(
       gamma = tune_range(1, 10, log = TRUE),

@@ -13,6 +13,8 @@ lineage_fit(
   obs_weights = NULL,
   carry = 500,
   dormant_half_life = 14,
+  revive = 0,
+  revive_days = 84,
   flux_dates = NULL,
   flux_carry = 300,
   flux_days = 21,
@@ -96,6 +98,14 @@ brings \code{carry * 0.5^(s * slice_days / dormant_half_life)} into the next
 one, and the full \code{carry} again once it has observations. \code{Inf} keeps the
 full carry however long a lineage is silent (the fits of lineagedp 0.4.1
 and earlier). See the Dormant lineages section.}
+
+\item{revive}{Total prior weight, like \code{alpha}, of a quiet lineage coming
+back: 0 (the default) is off. With it, a lineage with 5 or more
+observations that is quiet is never closed for good; see the Revival
+section.}
+
+\item{revive_days}{With \code{revive}: days away at which a quiet lineage's share
+of the revival weight has halved (it falls as \code{1 / (1 + days / revive_days)}).}
 
 \item{flux_dates}{Optional dates of sudden change; see the Flux section.}
 
@@ -438,6 +448,24 @@ the more it can have changed and still be recognised. Its carried size, and
 so its prior weight in the Chinese restaurant process, decays with
 \code{half_life} as before. Lineages observed in every slice are fitted exactly as
 without it.
+}
+
+\section{Revival}{
+
+A lineage whose carried size decays below \code{min_mass} is closed for good, so
+with the default settings a lineage that goes quiet for more than about ten
+slices can only come back as a new lineage. With \code{revive > 0}, a quiet
+lineage with 5 or more observations in all is never closed: it has the
+prior weight \code{max(size, revive * r / R)}, where \code{r = n / (1 + d / revive_days)} for its \code{n} observations and the \code{d} days since its last one,
+and \code{R} is the sum of \code{r} over all quiet lineages of 5 or more. The total
+weight of coming back is \code{revive}, shared by size and falling with the time
+away but never reaching 0. Where it would have been closed, a lineage goes
+into a revival pool instead: its carried item mix is kept as it was, at the
+full \code{carry} (no \code{dormant_half_life} fading), and it keeps no label memory,
+so only its items, not its name, can bring it back. A pooled lineage that
+gets observations is an ordinary lineage again. Pooled lineages take no part
+in \code{merge}. With \code{revive = 0} (the default) fits are bit for bit as without
+it.
 }
 
 \section{Flux}{

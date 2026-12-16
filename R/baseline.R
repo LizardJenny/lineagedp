@@ -49,6 +49,10 @@
 #'   [lineage_fit()]. For `"static"` and `"weekly"` only the `within` score
 #'   means anything: there is no earlier slice to forecast from.
 #' @param smoothing As for [lineage_fit()] (`"rcrp"` only).
+#' @param revive,revive_days Revival of quiet lineages, as for [lineage_fit()]
+#'   (`"rcrp"` only; `revive = 0`, the default, is off). A pooled lineage keeps
+#'   the decayed counts it had when it went into the pool, which are what the
+#'   plain recurrent CRP carries.
 #' @param link_threshold,memory,min_size For `"weekly"`: the largest Hellinger
 #'   distance accepted as a link (0 to 1), how many slices back a lineage can
 #'   still be matched, and the smallest cluster linked.
@@ -105,6 +109,8 @@ lineage_baseline <- function(
   min_label = 5,
   group_start = TRUE,
   min_mass = 0.05,
+  revive = 0,
+  revive_days = 84,
   sweeps = 30,
   seed = 1,
   holdout = NULL,
@@ -157,6 +163,9 @@ lineage_baseline <- function(
     holdout = holdout
   )
 
+  if (method != "rcrp" && revive != 0) {
+    stop("`revive` is for method = \"rcrp\" only", call. = FALSE)
+  }
   if (method == "rcrp") {
     fit <- do.call(
       fit_temporal,
@@ -167,6 +176,8 @@ lineage_baseline <- function(
           carry = 0,
           flux_carry = 0,
           rho = 1,
+          revive = revive,
+          revive_days = revive_days,
           slice_days = slice_days,
           origin = origin,
           smoothing = smoothing
