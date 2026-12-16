@@ -2747,7 +2747,12 @@ List dp_temporal_cpp(
         c.mass = 0;
         std::fill(c.carry_lab.begin(), c.carry_lab.end(), 0.0);
         c.carry_lab_total = 0;
-        if (use_acc) ac[k] = AccCache();
+        // As a new cluster's (make): no names seen yet. The pooled lineage is
+        // still scored, so its cache needs its per-name flags.
+        if (use_acc) {
+          ac[k] = AccCache();
+          ac[k].in.assign(L, 0);
+        }
       } else if (c.mass < min_mass) {
         for (int v = 0; v < V; v++) {
           if (c.pos[v] >= 0) {

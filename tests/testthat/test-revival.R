@@ -96,6 +96,15 @@ test_that("a pooled lineage keeps no name: a new deck under its name stays new",
   expect_false(impostor %in% deck_a)
 })
 
+test_that("revival works with the label-accuracy prior", {
+  # A pooled lineage is still scored, so its accuracy cache must be complete
+  # (this crashed before 16 Dec 2026).
+  d <- revival_panel()
+  fit <- lineage_fit(d$data, d$date, d$label, label_accuracy = 0.9, revive = 1)
+  on <- before_after(fit, d)
+  expect_identical(on$after, on$before)
+})
+
 test_that("lineage_update() continues a fit with revival exactly", {
   d <- revival_panel()
   whole <- lineage_fit(d$data, d$date, d$label, revive = 1, revive_days = 60)

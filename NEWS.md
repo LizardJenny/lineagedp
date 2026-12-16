@@ -8,7 +8,9 @@
   revival pool, with its item mix kept at the full carry and no label memory, so only its items can bring it
   back. `lineage_update()` continues such fits exactly; `predict()` does not cover them yet.
   `tune_space(revival = TRUE)`, and `lineage_tune()` when `revive` above 0 is given, search `revive` from 0
-  to 3 and `revive_days` from 2 to 52 slices.
+  to 3 and `revive_days` from 2 to 52 slices. Fits with revival run in about the time of fits without it:
+  pooled lineages that get no observation are scored once per slice instead of in every sweep (bit for
+  bit the same fits). Revival with `label_accuracy` no longer crashes.
 
 * New `tune_compare()` tunes `lineage_fit()` and the baselines (`"rcrp"`, `"static"`, `"weekly"`) the
   same way, so that a comparison between them is not one between a tuned and an untuned method. Every
