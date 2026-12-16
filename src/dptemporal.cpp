@@ -112,6 +112,11 @@ struct Cluster {
   double n_seen = 0;
   double lift = 0;
   bool pooled = false;
+  // Its slot among the frozen pooled lineages taken out of the Holders, or -1
+  // when it is in them, and while out, the tokens it carries (see "the frozen
+  // revival pool").
+  int frozen = -1;
+  std::vector<int> support;
 
   // Token arrays, either dense (one entry per vocabulary token) or sparse (see
   // below).
@@ -830,10 +835,24 @@ List dp_temporal_cpp(
     return acc_lml(acc_l.data(), acc_x.data(), acc_l.size());
   };
 
+  // Take cluster k out of token v's Holders, where it sits at place p, by
+  // swapping in the last holder.
+  auto drop_holder = [&](int k, int v, int p) {
+    Holders& h = holders[v];
+    const int last = h.k.back();
+    if (last != k) {
+      h.k[p] = last;
+      h.tot[p] = h.tot.back();
+      h.lgt[p] = h.lgt.back();
+      K[last].setP(v, p);
+    }
+    h.k.pop_back();
+    h.tot.pop_back();
+    h.lgt.pop_back();
+  };
   // Bring token v's Holders entry for cluster k in line with K[k].tot[v] and
-  // K[k].lgt[v]. A cluster whose count drops to zero is removed by swapping in
-  // the last holder. The same for a sparse cluster, given its entry for v
-  // (saves the lookups).
+  // K[k].lgt[v]. A cluster whose count drops to zero is removed. The same for
+  // a sparse cluster, given its entry for v (saves the lookups).
   auto sync_entry = [&](int k, int v, Cluster::Tok& e) {
     Holders& h = holders[v];
     const int p = e.pos;
@@ -848,21 +867,15 @@ List dp_temporal_cpp(
         h.lgt[p] = e.lgt;
       }
     } else if (p >= 0) {
-      const int last = h.k.back();
-      if (last != k) {
-        h.k[p] = last;
-        h.tot[p] = h.tot.back();
-        h.lgt[p] = h.lgt.back();
-        K[last].setP(v, p);
-      }
-      h.k.pop_back();
-      h.tot.pop_back();
-      h.lgt.pop_back();
+      drop_holder(k, v, p);
       e.pos = -1;
     }
   };
+  // A frozen lineage is out of the Holders until attach_frozen() puts it back
+  // with its counts as they are then, so it is skipped here.
   auto sync = [&](int k, int v) {
     Cluster& c = K[k];
+    if (c.frozen >= 0) return;
     Holders& h = holders[v];
     const int p = c.P(v);
     const double tv = c.T(v);
@@ -878,18 +891,93 @@ List dp_temporal_cpp(
         h.lgt[p] = c.G(v);
       }
     } else if (p >= 0) {
-      const int last = h.k.back();
-      if (last != k) {
-        h.k[p] = last;
-        h.tot[p] = h.tot.back();
-        h.lgt[p] = h.lgt.back();
-        K[last].setP(v, p);
-      }
-      h.k.pop_back();
-      h.tot.pop_back();
-      h.lgt.pop_back();
+      drop_holder(k, v, p);
       c.setP(v, -1);
     }
+  };
+
+  // ---- Speed: the frozen revival pool (bit for bit; 15 Dec 2026) ----------
+  // A pooled lineage with no observation this slice ("frozen") does not change
+  // while the slice's sweeps run: its counts, its weight and its (empty) label
+  // memory stay as they are, so its score for an observation is the same in
+  // every sweep. With revival on, the pool holds most of the open lineages
+  // late in a fit, and scoring each of them in every draw doubled the time of
+  // a fit. So frozen lineages are taken out of the Holders (detach_frozen, at
+  // the start of each slice's sweeps), and draw() scores each observation
+  // against them once and reuses the scores (frozen_scores_for, below draw's
+  // helpers). One that gets an observation is put back (attach_frozen) and is
+  // scored like any other. Only draw() reads the Holders, so a lineage that
+  // stays frozen stays out of them from slice to slice; attach_frozen() puts
+  // it back with its counts as they are by then. A reused score is the double
+  // draw() would have computed (the same terms in the same order), and the
+  // order of the Holders never changes a sum (see defer_sync), so fits are the
+  // same bit for bit. With revival off nothing is ever pooled, so nothing here
+  // runs.
+  std::vector<int> frozen;  // this slice's frozen lineages, by slot
+  // A frozen lineage's counts are set by the carry strength alone, and with
+  // shock detection set_strength() switches it back and forth within a slice,
+  // so the scores are kept per strength ("state"): frozen_keys[s] is state s's
+  // strength, NaN for the counts as the start of the slice left them
+  // (strength_key is the strength last set by set_strength(), NaN once a slice
+  // has rescaled the carried mixes itself).
+  double strength_key = R_NaN;
+  std::vector<double> frozen_keys;
+  int frozen_state = 0;
+  auto set_frozen_state = [&](double key) {
+    for (size_t s = 0; s < frozen_keys.size(); s++) {
+      if (frozen_keys[s] == key) {  // never true for NaN
+        frozen_state = static_cast<int>(s);
+        return;
+      }
+    }
+    frozen_state = static_cast<int>(frozen_keys.size());
+    frozen_keys.push_back(key);
+  };
+  // Number this slice's frozen lineages, taking out of the Holders those not
+  // already out.
+  auto detach_frozen = [&]() {
+    frozen.clear();
+    frozen_keys.clear();
+    set_frozen_state(strength_key);
+    for (int k = 0; k < static_cast<int>(K.size()); k++) {
+      Cluster& c = K[k];
+      if (!c.open || !c.pooled || c.n_now != 0 || c.sparse) continue;
+      if (c.frozen < 0) {
+        c.support.clear();
+        for (int v = 0; v < V; v++) {
+          if (c.carry_tok[v] != 0) c.support.push_back(v);
+          if (c.pos[v] < 0) continue;
+          drop_holder(k, v, c.pos[v]);
+          c.pos[v] = -1;
+        }
+      }
+      c.frozen = static_cast<int>(frozen.size());
+      frozen.push_back(k);
+    }
+  };
+  // The tokens whose counts a rescaling of cluster c's carried mix can change,
+  // in token order: all of them, or for a frozen lineage only those it
+  // carries. A frozen lineage has no observations and its carried mix does
+  // not change, so every other token's count is 0 at every strength (rescaled
+  // from a carried 0) and stays 0. Not with carry_asked, which also gives
+  // tokens nobody carries a count.
+  auto each_rescaled_token = [&](const Cluster& c, auto&& visit) {
+    if (c.frozen >= 0 && !carry_asked) {
+      for (int v : c.support) visit(v);
+    } else {
+      for (int v = 0; v < V; v++) visit(v);
+    }
+  };
+  auto attach_frozen = [&](int k) {
+    Cluster& c = K[k];
+    // read before c.frozen is cleared: the tokens it may hold
+    std::vector<int> held;
+    each_rescaled_token(c, [&](int v) {
+      if (c.tot[v] != 0) held.push_back(v);
+    });
+    c.frozen = -1;
+    std::vector<int>().swap(c.support);
+    for (int v : held) sync(k, v);
   };
 
   // The clusters an observation might join, in the order the JavaScript keeps
@@ -962,6 +1050,7 @@ List dp_temporal_cpp(
     }
     const Obs& o = obs[i];
     Cluster& c = K[k];
+    if (c.frozen >= 0) attach_frozen(k);
     memo_for(o.tok.size());
     if (s < 0) {
       Memo& m0 = memo[0];
@@ -1157,6 +1246,65 @@ List dp_temporal_cpp(
   LgamTable lgam_lik_table(table_bits);
   auto lgam_with = [&](double x) { return lgam_cache.get(x, &lgam_lik_table); };
 
+  // Draw's log score of observation i in cluster k, given its item term acc_k
+  // (the all-absent sum plus the corrections for the tokens k holds; see
+  // "Speed" at the top).
+  auto draw_score = [&](int k, int i, double acc_k) {
+    Cluster& cl = K[k];
+    const Obs& o = obs[i];
+    double s = cl.log_w() + cl.lgam_lik(Vb) -
+               lgam_with(cl.lik_total + o.total + Vb) + acc_k;
+    // The label, if any, is a second observation of the cluster, tempered by
+    // label_weight.
+    if (!bag[i].empty() && lam > 0) {
+      s += lam * (acc_on ? acc_pred(k, i)
+                         : lab_pred(i, cl.carry_lab, cl.now_lab,
+                                    cl.carry_lab_total + cl.now_lab_total));
+    }
+    return s;
+  };
+
+  // Draw's item term for a frozen lineage, read from its own arrays instead of
+  // the Holders: the same corrections, added in the same (token) order.
+  auto frozen_item_term = [&](const Cluster& c, int i) {
+    const Obs& o = obs[i];
+    double a = czsum[i];
+    for (size_t j = 0; j < o.tok.size(); j++) {
+      const int v = o.tok[j];
+      if (c.tot[v] == 0) continue;  // not one of token v's holders
+      const double q = b + o.val[j];
+      a += lgt_table.get(c.tot[v] + q) - c.lgt[v] - czero[i][j];
+    }
+    return a;
+  };
+
+  // Observation i's scores for the frozen lineages, one row of slots per frozen
+  // state, each filled at its first draw in that state. Cleared at the end of
+  // the slice.
+  struct FrozenScores {
+    std::vector<std::vector<double>> row;
+    std::vector<char> filled;
+  };
+  std::vector<FrozenScores> frozen_score(n);
+  auto frozen_scores_for = [&](int i) -> const std::vector<double>& {
+    FrozenScores& fs = frozen_score[i];
+    if (fs.row.size() < frozen_keys.size()) {
+      fs.row.resize(frozen_keys.size());
+      fs.filled.resize(frozen_keys.size(), 0);
+    }
+    std::vector<double>& s = fs.row[frozen_state];
+    if (!fs.filled[frozen_state]) {
+      s.resize(frozen.size());
+      for (size_t f = 0; f < frozen.size(); f++) {
+        const int k = frozen[f];
+        if (K[k].frozen < 0) continue;  // attached since: scored by draw()
+        s[f] = draw_score(k, i, frozen_item_term(K[k], i));
+      }
+      fs.filled[frozen_state] = 1;
+    }
+    return s;
+  };
+
   // Draw a cluster for observation i (already removed from its old one).
   // Returns a new cluster's index if the draw is "new".
   std::vector<int> z(n, -1);
@@ -1198,19 +1346,12 @@ List dp_temporal_cpp(
     }
 
     lgam_cache.clear();
+    const std::vector<double>* frozen_s =
+        frozen.empty() ? nullptr : &frozen_scores_for(i);
     int c = 0;
     for (int k : ks) {
-      Cluster& cl = K[k];
-      double s = cl.log_w() + cl.lgam_lik(Vb) -
-                 lgam_with(cl.lik_total + o.total + Vb) + acc[k];
-      // The label, if any, is a second observation of the cluster, tempered by
-      // label_weight.
-      if (!bag[i].empty() && lam > 0) {
-        s += lam * (acc_on ? acc_pred(k, i)
-                           : lab_pred(i, cl.carry_lab, cl.now_lab,
-                                      cl.carry_lab_total + cl.now_lab_total));
-      }
-      lp[c] = s;
+      const int f = K[k].frozen;
+      lp[c] = f >= 0 ? (*frozen_s)[f] : draw_score(k, i, acc[k]);
       cand[c++] = k;
     }
     lp[c] = std::log(alpha) + new_ll[i] +
@@ -1624,16 +1765,18 @@ List dp_temporal_cpp(
       if (!c.open || c.sparse || c.carry_total <= 0) continue;
       const double sk = dormant_on ? s * dormant(c) : s;
       const double f = sk / c.carry_total;
-      for (int v = 0; v < V; v++) {
+      each_rescaled_token(c, [&](int v) {
         const double x = (f + rho) * c.carry_tok[v] + c.now_tok[v];
         if (x != c.tot[v]) {
           c.tot[v] = x;
           c.lgt[v] = lgam(x + b);
           sync(k, v);
         }
-      }
+      });
       c.lik_total = sk + rho * c.carry_total + c.now_total;
     }
+    strength_key = s;
+    if (!frozen.empty()) set_frozen_state(s);
   };
 
   // The log Bayes factor for the switch (flux_tight over tight): the sum over
@@ -1978,6 +2121,7 @@ List dp_temporal_cpp(
   std::vector<double> group_count(V, 0.0);
   // scratch: tokens with group_count != 0
   std::vector<int> group_tok;
+  std::vector<double> group_absent;  // per group token: see the group start
 
   const auto started = std::chrono::steady_clock::now();
   // carry_asked: this slice's pooled item mix, and the items seen in the fitted
@@ -2092,6 +2236,7 @@ List dp_temporal_cpp(
     // know whether a shock is coming); the switch is set below, before the
     // slice is fitted.
     const double strength = (!detect && flux[t]) ? flux_tight : tight;
+    strength_key = R_NaN;  // the loop below rescales every carried mix
     // carry_asked: the carried mix is rescaled over the items asked this slice
     // (those in its fitted observations), and items asked for the first time
     // get every lineage the same prior, this slice's pooled mix of them, with
@@ -2141,14 +2286,14 @@ List dp_temporal_cpp(
         continue;
       }
       const double f = c.carry_total > 0 ? strength_k / c.carry_total : 0;
-      for (int v = 0; v < V; v++) {
+      each_rescaled_token(c, [&](int v) {
         const double x = (f + rho) * c.carry_tok[v];
         if (x != c.tot[v]) {
           c.tot[v] = x;
           c.lgt[v] = lgt_table.get(x + b);
           sync(k, v);
         }
-      }
+      });
       c.lik_total = c.carry_total > 0 ? strength_k + rho * c.carry_total : 0;
     }
 
@@ -2199,6 +2344,7 @@ List dp_temporal_cpp(
 
     if (!E.empty()) {
       std::vector<int> order(E);
+      if (revive_on) detach_frozen();
 
       if (t == 0) {
         // Nothing to carry yet: start with one cluster per label, and one per
@@ -2274,6 +2420,15 @@ List dp_temporal_cpp(
           const double g = static_cast<double>(G.size());
           const int yl = y[G[0]];
 
+          // Speed (bit for bit; 15 Dec 2026): a cluster that holds none of
+          // token v scores lgam(b + count) - lgam(b) for it, the same double
+          // for every such cluster (0 + b is b). Most live clusters, the
+          // revival pool above all, hold few of a group's tokens, so the term
+          // is looked up once per group instead of once per cluster.
+          group_absent.clear();
+          for (int v : group_tok)
+            group_absent.push_back(lgt_table.get(b + group_count[v]) - lgam_b);
+
           // Score of a new cluster: CRP term for g joining an empty table,
           // items, and the label.
           double best_score =
@@ -2301,10 +2456,16 @@ List dp_temporal_cpp(
                         lgam(c.lik_total + XG + Vb);
             // lgam(T + b) is the cluster's cached lgt (kept equal to lgam(tot +
             // b) wherever tot changes), and lgam(T + b + count) comes from the
-            // table by its argument: the same doubles as calling lgam.
-            for (int v : group_tok) {
-              const double tb = c.T(v) + b;
-              sc += lgt_table.get(tb + group_count[v]) - c.G(v);
+            // table by its argument: the same doubles as calling lgam. A token
+            // the cluster holds none of takes the group's shared term.
+            for (size_t u = 0; u < group_tok.size(); u++) {
+              const int v = group_tok[u];
+              const double tv = c.T(v), gv = c.G(v);
+              if (tv == 0 && gv == lgam_b) {
+                sc += group_absent[u];
+              } else {
+                sc += lgt_table.get(tv + b + group_count[v]) - gv;
+              }
             }
             if (lam > 0 && acc_on) {
               sc += lam *
@@ -2414,6 +2575,9 @@ List dp_temporal_cpp(
           still = same ? still + 1 : 0;
           if (still >= stop_after) break;
         }
+      }
+      if (revive_on) {
+        for (int i : E) frozen_score[i] = FrozenScores();
       }
     }
 
