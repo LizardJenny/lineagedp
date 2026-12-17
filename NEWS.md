@@ -1,5 +1,9 @@
 # lineagedp (development version)
 
+* `item_mix()` is about a quarter faster on long data (one call per week of a year of lists: 0.66 s to
+  0.50 s), with the same matrix to the last bit: only the distinct groups and items are turned into text
+  and sorted, not every row.
+
 * New `revive` and `revive_days` in `lineage_fit()` and `lineage_baseline(method = "rcrp")`: revival of
   quiet lineages, off by default (`revive = 0`, fits bit for bit as before). A lineage with 5 or more
   observations that goes quiet is never closed for good: it keeps a prior weight of `max(size, revive * r /

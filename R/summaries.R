@@ -268,30 +268,61 @@ item_mix <- function(
   part_weights <- check_weights(part_weights, "part_weights")
   x <- row_weights(data, item_weights, part_weights)
 
-  key <- as.character(data$item)
-  if ("part" %in% names(data)) {
-    key <- paste(data$part, data$item, sep = ": ")
-  }
-
   if (is.null(group)) {
     group <- rep("all", nrow(data))
   }
   stopifnot(length(group) == nrow(data))
 
   # As tapply(x, list(group = as.character(group), item = key), sum, default =
-  # 0), without a call to sum() per cell: the same factors (levels, so the same
-  # rows and columns), and each cell's values added in data order as sum() adds
-  # them (cell_sums_cpp), so every number is the one tapply gives.
-  g <- factor(as.character(group))
-  k <- factor(key)
-  ng <- nlevels(g)
-  cell <- as.integer(g) + ng * (as.integer(k) - 1L)
+  # 0), key the item or "part: item", without a call to sum() per cell: the
+  # same factors (levels, so the same rows and columns), and each cell's values
+  # added in data order as sum() adds them (cell_sums_cpp), so every number is
+  # the one tapply gives.
+  g <- text_factor(group)
+  k <- if ("part" %in% names(data)) {
+    part_item_factor(data$part, data$item)
+  } else {
+    text_factor(data$item)
+  }
+  ng <- length(g$levels)
+  nk <- length(k$levels)
+  cell <- g$code + ng * (k$code - 1L)
   m <- array(
-    cell_sums_cpp(cell, as.numeric(x), as.double(ng) * nlevels(k)),
-    dim = c(ng, nlevels(k)),
-    dimnames = list(group = levels(g), item = levels(k))
+    cell_sums_cpp(cell, as.numeric(x), as.double(ng) * nk),
+    dim = c(ng, nk),
+    dimnames = list(group = g$levels, item = k$levels)
   )
   m / rowSums(m)
+}
+
+# The integer codes and the levels of factor(text(x)), with only the distinct
+# values of x turned into text and sorted. Sorting text is slow, and a long
+# data frame names the same few groups and items over and over, so this is
+# most of the time item_mix() took in R. The levels are worked out the way
+# factor() does it (distinct values in order of first appearance, then
+# order()), so they are the same levels in the same order in every locale.
+text_factor <- function(x, text = as.character) {
+  distinct <- unique(x)
+  labels <- text(distinct)
+  levels <- unique(labels[order(labels)])
+  levels <- levels[!is.na(levels)]
+  list(code = match(labels, levels)[match(x, distinct)], levels = levels)
+}
+
+# As text_factor() for the keys paste(part, item, sep = ": "): each distinct
+# pair of a part and an item is numbered, and only those are pasted.
+part_item_factor <- function(part, item) {
+  parts <- unique(part)
+  items <- unique(item)
+  n_items <- length(items)
+  pair <- match(item, items) + n_items * (match(part, parts) - 1L)
+  text_factor(pair, function(pair) {
+    paste(
+      parts[(pair - 1L) %/% n_items + 1L],
+      items[(pair - 1L) %% n_items + 1L],
+      sep = ": "
+    )
+  })
 }
 
 #' @rdname item_mix
