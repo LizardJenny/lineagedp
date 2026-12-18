@@ -209,6 +209,47 @@ test_that("revive_min_obs counts observations, not their weights", {
   expect_false(any(off$after %in% off$before))
 })
 
+test_that("a merge passes the merged lineage's counts to the one it joins", {
+  # One deck under two names: the label-guided start opens a lineage per name,
+  # and the merge step joins them. Every observation then belongs to the
+  # survivor, and so do their counts for revival.
+  set.seed(1)
+  items <- sprintf("i%02d", 1:40)
+  p <- stats::rgamma(40, 1)
+  rows <- list()
+  info <- list()
+  for (t in 0:5) {
+    for (j in 1:20) {
+      o <- sprintf("o%03d", 20 * t + j)
+      x <- table(sample(items, 30, TRUE, p))
+      rows[[o]] <- data.frame(obs = o, item = names(x), count = as.numeric(x))
+      info[[o]] <- data.frame(
+        obs = o,
+        date = as.Date("2020-01-06") + 7 * t,
+        name = if (j <= 10) "a" else "b"
+      )
+    }
+  }
+  d <- do.call(rbind, rows)
+  info <- do.call(rbind, info)
+  fit <- lineage_fit(
+    d,
+    stats::setNames(info$date, info$obs),
+    label = stats::setNames(info$name, info$obs),
+    min_label = 1,
+    label_weight = 5,
+    merge = TRUE,
+    merge_names = NULL,
+    revive = 1
+  )
+  expect_gte(nrow(fit$merges), 1)
+  st <- fit$state$sampler
+  lin <- match(st$open, fit$state$first_seen)
+  n <- as.numeric(table(factor(fit$obs$lineage, levels = lin)))
+  expect_equal(st$n_obs, n)
+  expect_equal(st$n_seen, n)
+})
+
 test_that("revival works with the label-accuracy prior", {
   # A pooled lineage is still scored, so its accuracy cache must be complete
   # (this crashed before 16 Dec 2026).

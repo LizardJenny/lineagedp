@@ -1,5 +1,13 @@
 # lineagedp (development version)
 
+* A merge (`merge = TRUE`) with revival on now passes the merged lineage's observation counts to the
+  lineage it joins, so they count towards `revive_min_obs` and the revival weight; before, the survivor
+  kept only its own. A pooled lineage that had observations join and leave within a slice has its slice
+  counts cleared at the end of the slice (weighted counts could leave a rounding residue there). Held-out
+  observations are scored faster, with the same scores bit for bit: the sampler reads lgam from its
+  caches and tables. The baselines no longer build the saved state that `lineage_update()` would need,
+  as they cannot be continued.
+
 * New `revive`, `revive_days`, `revive_max_days`, `revive_min_obs` and `revive_label_weight` in
   `lineage_fit()` and `lineage_baseline(method = "rcrp")`: revival of quiet lineages, off by default
   (`revive = 0`, fits bit for bit as before). A lineage with `revive_min_obs` (default 5) or more

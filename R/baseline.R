@@ -164,7 +164,10 @@ lineage_baseline <- function(
     min_mass = min_mass,
     sweeps = sweeps,
     seed = seed,
-    holdout = holdout
+    holdout = holdout,
+    # a baseline cannot be continued (as_baseline() drops the state), so the
+    # sampler does not build it
+    keep_state = FALSE
   )
 
   check_revival_settings(
