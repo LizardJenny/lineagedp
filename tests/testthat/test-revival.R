@@ -148,6 +148,13 @@ test_that("revive and revive_days are checked", {
       "`revive_days`"
     )
   }
+  # The baselines check them too, before using them.
+  for (method in c("rcrp", "weekly")) {
+    expect_error(
+      lineage_baseline(d$data, d$date, method = method, revive = NA),
+      "`revive` must be"
+    )
+  }
 })
 
 test_that("tune_space() adds the declared revival ranges when asked", {

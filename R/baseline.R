@@ -163,6 +163,7 @@ lineage_baseline <- function(
     holdout = holdout
   )
 
+  check_revival_settings(revive, revive_days)
   if (method != "rcrp" && revive != 0) {
     stop("`revive` is for method = \"rcrp\" only", call. = FALSE)
   }
