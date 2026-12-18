@@ -42,7 +42,16 @@ test_that("events find the birth, the offshoot's split from its parent, and noth
   ev <- lineage_events(fit_p, sim_p$data)
   expect_named(
     ev,
-    c("slice", "date", "event", "lineage", "other", "distance", "label")
+    c(
+      "slice",
+      "date",
+      "event",
+      "lineage",
+      "other",
+      "distance",
+      "last_seen",
+      "label"
+    )
   )
   expect_true(all(
     ev$event %in%

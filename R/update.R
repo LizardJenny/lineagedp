@@ -242,6 +242,9 @@ lineage_update <- function(
 #' @param date Their dates, on or after the first day after the fit's last
 #'   slice.
 #' @param label Optional labels, as for [lineage_fit()] (one per observation).
+#'   Not yet for fits with `label_accuracy` or with several labels per
+#'   observation (`label` a list), which stop with an error: leave it out to
+#'   place the observations by their items alone.
 #' @param type `"lineage"` for one row per observation, or `"prob"` for a matrix
 #'   of probabilities with one row per observation and one column per open
 #'   lineage, then `new`.
@@ -296,6 +299,25 @@ predict.lineage_fit <- function(
       "use lineage_update() to continue the fit",
       call. = FALSE
     )
+  }
+  # The label term below is the flat prior's, for one name per observation:
+  # with the label-accuracy prior or bags of names it would not be the fit's,
+  # so such fits are scored on their items only (without `label`).
+  if (!is.null(label)) {
+    if (!is.null(p$label_accuracy)) {
+      stop(
+        "predict() does not cover `label` for fits with `label_accuracy` ",
+        "yet: leave `label` out to place the observations by their items",
+        call. = FALSE
+      )
+    }
+    if (isTRUE(p$label_bags) || is.list(label)) {
+      stop(
+        "predict() does not cover several labels per observation yet: ",
+        "leave `label` out to place the observations by their items",
+        call. = FALSE
+      )
+    }
   }
   ids <- unique(as.character(newdata$obs))
   dates <- tryCatch(as.Date(per_obs(date, ids, "date")), error = function(e) {

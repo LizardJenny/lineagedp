@@ -26,8 +26,17 @@
 #'     `lineage` joined `other` from this slice on.}
 #'   \item{`return`}{A lineage has observations again after `gap` or more slices
 #'   without any.}
-#'   \item{`death`}{A lineage's last slice with observations, if it is not the
-#'   last slice of the fit.}
+#'   \item{`death`}{The slice at whose end the sampler closed the lineage for
+#'   good, so that it can no longer come back as itself (from the fit's
+#'   `closed`): its carried size fell below `min_mass` and it did not go into
+#'   the revival pool, or it was in the pool longer than `revive_max_days`.
+#'   Until then a quiet lineage is dormant, and one still open at the end of the
+#'   fit, in the pool or not, has no death. A merged lineage ends with its
+#'   `merge` instead. Fits without `closed` (made before it was recorded, the
+#'   static and weekly baselines, and updates of such fits) date a death by the
+#'   lineage's last slice with observations, if that is not the last slice of
+#'   the fit. `last_seen` is the lineage's last slice with observations either
+#'   way.}
 #' }
 #'
 #' Small lineages are mostly noise: only lineages with `min_n` or more
@@ -49,8 +58,9 @@
 #' @return A data frame with one row per event: `slice`, `date` (the slice's
 #'   first day), `event`, `lineage`, `other` (the parent of a split or offshoot,
 #'   or the lineage a merge joined; `NA` otherwise), `distance` (Hellinger
-#'   distance of an offshoot found by item mix; `NA` otherwise) and `label` (the
-#'   lineage's most common label).
+#'   distance of an offshoot found by item mix; `NA` otherwise), `last_seen`
+#'   (for a death, the lineage's last slice with observations; `NA` otherwise)
+#'   and `label` (the lineage's most common label).
 #'
 #' @examples
 #' sim <- simulate_lineages(
@@ -121,7 +131,8 @@ lineage_events <- function(
     event,
     lineage,
     other = NA_integer_,
-    distance = NA_real_
+    distance = NA_real_,
+    last_seen = NA_integer_
   ) {
     events[[length(events) + 1]] <<- data.frame(
       slice = as.integer(slice),
@@ -129,6 +140,7 @@ lineage_events <- function(
       lineage = as.integer(lineage),
       other = as.integer(other),
       distance = distance,
+      last_seen = as.integer(last_seen),
       stringsAsFactors = FALSE
     )
   }
@@ -195,8 +207,19 @@ lineage_events <- function(
       add(r, "return", l)
     }
 
+    # A lineage is dormant until it can no longer come back as itself: it dies
+    # in the slice at whose end the sampler closed it (fit$closed). One still
+    # open at the end of the data, in the revival pool or not, has not died,
+    # and a merged lineage ends with its merge. Fits without the table (made
+    # before it was recorded, and the static and weekly baselines) date a
+    # death by the last slice with observations, as before.
     last <- s[length(s)]
-    if (last < n_slices) add(last, "death", l)
+    if (is.null(fit$closed)) {
+      if (last < n_slices) add(last, "death", l, last_seen = last)
+    } else {
+      gone <- fit$closed$slice[fit$closed$lineage == l]
+      if (length(gone)) add(min(gone), "death", l, last_seen = last)
+    }
   }
 
   if (!is.null(fit$merges) && nrow(fit$merges) > 0) {
@@ -214,6 +237,7 @@ lineage_events <- function(
       lineage = integer(),
       other = integer(),
       distance = numeric(),
+      last_seen = integer(),
       label = character(),
       stringsAsFactors = FALSE
     )
@@ -240,6 +264,7 @@ lineage_events <- function(
     "lineage",
     "other",
     "distance",
+    "last_seen",
     "label"
   )]
   rownames(out) <- NULL

@@ -340,6 +340,12 @@ lineage_baseline <- function(
 as_baseline <- function(fit, method, extra) {
   fit$params$method <- method
   fit$state <- NULL # lineage_update() continues lineage_fit() fits only
+  # A static or weekly fit is cut into slices after the fact, so its sampler's
+  # closures are not lineage deaths (lineage_events() then dates deaths by the
+  # last slice seen). The RCRP's are.
+  if (method != "rcrp") {
+    fit$closed <- NULL
+  }
   if (method == "rcrp") {
     fit$params[c("carry", "flux_carry")] <- list(0, 0)
   }

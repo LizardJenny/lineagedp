@@ -1926,6 +1926,11 @@ List dp_temporal_cpp(
   // them labelled, are merged only if their label shares overlap by merge_names
   // (Inf: never; NaN: no guard).
   std::vector<int> mg_slice, mg_from, mg_into;
+  // Clusters closed for good at the end of a slice (18 Dec 2026), and why: 0
+  // its carried size fell below min_mass, 1 it was away from the revival pool
+  // longer than revive_max_days. Recorded only; nothing reads them here.
+  // Merges are listed with the merges, not here.
+  std::vector<int> cs_slice, cs_id, cs_why;
   // Accepted split-merge splits whose new cluster still has observations at the
   // end of the slice.
   std::vector<int> sp_slice, sp_from, sp_into;
@@ -2765,7 +2770,12 @@ List dp_temporal_cpp(
           c.now_total = 0;
         }
         c.silent++;
-        if (expired(c)) close_dense(k);
+        if (expired(c)) {
+          close_dense(k);
+          cs_slice.push_back(t);
+          cs_id.push_back(k);
+          cs_why.push_back(1);
+        }
         continue;
       }
       c.pooled = false;
@@ -2791,6 +2801,9 @@ List dp_temporal_cpp(
         c.free_tokens();
         c.free_labels();
         if (use_acc) ac[k] = AccCache();
+        cs_slice.push_back(t);
+        cs_id.push_back(k);
+        cs_why.push_back(0);
         continue;
       }
       c.make_dense(V);
@@ -2842,6 +2855,9 @@ List dp_temporal_cpp(
         }
       } else if (c.mass < min_mass) {
         close_dense(k);
+        cs_slice.push_back(t);
+        cs_id.push_back(k);
+        cs_why.push_back(0);
       }
     }
     if (merge && t + 1 < T) merge_step(t);
@@ -2987,6 +3003,9 @@ List dp_temporal_cpp(
           List::create(_["tried"] = IntegerVector(sm_tried, sm_tried + 3),
                        _["taken"] = IntegerVector(sm_taken, sm_taken + 3),
                        _["guarded"] = sm_guarded));
+  // (List::create takes at most 20 entries.)
+  out["closed"] = List::create(_["slice"] = wrap(cs_slice),
+                               _["id"] = wrap(cs_id), _["why"] = wrap(cs_why));
   if (keep_state) out["state"] = state;
   if (weighted) out["cl_w"] = wrap(out_w);
   return out;

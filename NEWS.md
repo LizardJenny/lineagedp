@@ -1,5 +1,18 @@
 # lineagedp (development version)
 
+* `lineage_events()` dates a death when the lineage can no longer come back as itself: the slice at whose
+  end the sampler closed it, because its carried size fell below `min_mass` outside the revival pool, or
+  because it was in the pool longer than `revive_max_days`. Until then a quiet lineage is dormant: one
+  still open at the end of the fit, pooled or not, has no death, and a merged lineage ends with its merge
+  only. Deaths used to be the last slice with observations; that slice is now the new `last_seen` column,
+  and fits that do not record closures (made by earlier versions, and the static and weekly baselines)
+  keep the old rule. Fits record their closures in a new `closed` table, and `lineage_update()` joins
+  them. The timeline and flow plots and `summary()` follow the new deaths.
+
+* `predict()` stops with an error when given `label` for a fit made with `label_accuracy` or with several
+  labels per observation: its label term is the flat prior's for one label, which is not those fits'.
+  Without `label` such fits are placed by their items as before.
+
 * A merge (`merge = TRUE`) with revival on now passes the merged lineage's observation counts to the
   lineage it joins, so they count towards `revive_min_obs` and the revival weight; before, the survivor
   kept only its own. A pooled lineage that had observations join and leave within a slice has its slice
