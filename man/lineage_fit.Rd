@@ -310,6 +310,13 @@ whose new lineage still had observations at the end of the slice:
 if that cluster kept no observations). \code{NULL} otherwise. Without
 split-merge the sampler never splits a lineage: every new lineage is
 opened from the base measure, with no parent.}
+\item{\code{closed}}{One row per lineage closed for good, so that it can no
+longer come back as itself: \code{slice} (the slice at whose end it was
+closed), \code{lineage} (as in \code{obs$lineage_raw} with merges, \code{obs$lineage}
+without) and \code{reason}: \code{"faded"} (its carried size fell below \code{min_mass}
+and it did not go into the revival pool) or \code{"expired"} (away from the
+pool longer than \code{revive_max_days}). Merged lineages are in \code{merges}
+instead. \code{\link[=lineage_events]{lineage_events()}} dates deaths by it.}
 \item{\code{restarts}}{With \code{restarts} above 1, one row per run: \code{restart},
 \code{seed}, \code{log_joint} (summed over slices) and \code{chosen}. \code{NULL} otherwise.}
 \item{\code{runs}}{With \code{restarts} above 1, every run's fit, for

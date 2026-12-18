@@ -437,6 +437,13 @@
 #'     if that cluster kept no observations). `NULL` otherwise. Without
 #'     split-merge the sampler never splits a lineage: every new lineage is
 #'     opened from the base measure, with no parent.}
+#'   \item{`closed`}{One row per lineage closed for good, so that it can no
+#'     longer come back as itself: `slice` (the slice at whose end it was
+#'     closed), `lineage` (as in `obs$lineage_raw` with merges, `obs$lineage`
+#'     without) and `reason`: `"faded"` (its carried size fell below `min_mass`
+#'     and it did not go into the revival pool) or `"expired"` (away from the
+#'     pool longer than `revive_max_days`). Merged lineages are in `merges`
+#'     instead. [lineage_events()] dates deaths by it.}
 #'   \item{`restarts`}{With `restarts` above 1, one row per run: `restart`,
 #'     `seed`, `log_joint` (summed over slices) and `chosen`. `NULL` otherwise.}
 #'   \item{`runs`}{With `restarts` above 1, every run's fit, for
@@ -1136,6 +1143,20 @@ fit_temporal <- function(
   if (!is.null(w_obs)) {
     cluster_table$weight <- out$cl_w
   }
+  # Lineages closed for good, by the slice they were closed at the end of:
+  # "faded" when their carried size fell below min_mass outside the revival
+  # pool, "expired" when they were away from the pool longer than
+  # revive_max_days. lineage_events() dates deaths by them. Merged lineages are
+  # in the merges instead. Clusters that never held an observation (spares of
+  # the split-merge moves) are left out.
+  closed_table <- data.frame(
+    slice = out$closed$slice + 1L,
+    lineage = match(out$closed$id, first_seen),
+    reason = c("faded", "expired")[out$closed$why + 1L],
+    stringsAsFactors = FALSE
+  )
+  closed_table <- closed_table[!is.na(closed_table$lineage), , drop = FALSE]
+  rownames(closed_table) <- NULL
   sm_table <- NULL
   split_table <- NULL
   if (split_merge > 0) {
@@ -1201,6 +1222,8 @@ fit_temporal <- function(
       )
     },
     min_label = min_label,
+    # each observation given a bag of names (label as a list)
+    label_bags = multi,
     group_start = group_start,
     item_weights = item_weights,
     part_weights = part_weights,
@@ -1268,6 +1291,7 @@ fit_temporal <- function(
       merges = merge_table,
       split_merge = sm_table,
       splits = split_table,
+      closed = closed_table,
       params = params
     ),
     class = "lineage_fit"
@@ -1304,6 +1328,10 @@ join_fits <- function(old, new) {
     obs_old$lineage <- alias[obs_old$lineage_raw]
   }
   out$obs <- rbind(obs_old, new$obs)
+  # A fit saved before closures were recorded has none for its slices, so the
+  # joined fit has no table (lineage_events() then dates deaths by the last
+  # slice seen).
+  out$closed <- if (is.null(old$closed)) NULL else rbind(old$closed, new$closed)
   out$slices <- rbind(old$slices, new$slices)
   out$clusters <- rbind(old$clusters, new$clusters)
   out$heldout <- if (is.null(old$heldout) && is.null(new$heldout)) {

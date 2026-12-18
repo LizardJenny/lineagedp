@@ -32,7 +32,7 @@ flow_table <- function(fit, data, top, min_n) {
   }
   ids <- utils::head(as.integer(names(sizes)), top)
 
-  ev <- lineage_events(fit, data, min_n = min_n)
+  ev <- marks_at_last_seen(lineage_events(fit, data, min_n = min_n), fit)
   ev <- ev[ev$lineage %in% ids & ev$event != "present", ]
 
   # Order by descent: roots by first slice, each lineage followed by its

@@ -15,7 +15,10 @@
 \item{date}{Their dates, on or after the first day after the fit's last
 slice.}
 
-\item{label}{Optional labels, as for \code{\link[=lineage_fit]{lineage_fit()}} (one per observation).}
+\item{label}{Optional labels, as for \code{\link[=lineage_fit]{lineage_fit()}} (one per observation).
+Not yet for fits with \code{label_accuracy} or with several labels per
+observation (\code{label} a list), which stop with an error: leave it out to
+place the observations by their items alone.}
 
 \item{type}{\code{"lineage"} for one row per observation, or \code{"prob"} for a matrix
 of probabilities with one row per observation and one column per open

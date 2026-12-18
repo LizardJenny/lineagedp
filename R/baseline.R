@@ -164,7 +164,10 @@ lineage_baseline <- function(
     min_mass = min_mass,
     sweeps = sweeps,
     seed = seed,
-    holdout = holdout
+    holdout = holdout,
+    # a baseline cannot be continued (as_baseline() drops the state), so the
+    # sampler does not build it
+    keep_state = FALSE
   )
 
   check_revival_settings(
@@ -337,6 +340,12 @@ lineage_baseline <- function(
 as_baseline <- function(fit, method, extra) {
   fit$params$method <- method
   fit$state <- NULL # lineage_update() continues lineage_fit() fits only
+  # A static or weekly fit is cut into slices after the fact, so its sampler's
+  # closures are not lineage deaths (lineage_events() then dates deaths by the
+  # last slice seen). The RCRP's are.
+  if (method != "rcrp") {
+    fit$closed <- NULL
+  }
   if (method == "rcrp") {
     fit$params[c("carry", "flux_carry")] <- list(0, 0)
   }

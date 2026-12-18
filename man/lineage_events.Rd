@@ -37,8 +37,9 @@ swaps four core items is about 0.55 from its parent, and unrelated lineages
 A data frame with one row per event: \code{slice}, \code{date} (the slice's
 first day), \code{event}, \code{lineage}, \code{other} (the parent of a split or offshoot,
 or the lineage a merge joined; \code{NA} otherwise), \code{distance} (Hellinger
-distance of an offshoot found by item mix; \code{NA} otherwise) and \code{label} (the
-lineage's most common label).
+distance of an offshoot found by item mix; \code{NA} otherwise), \code{last_seen}
+(for a death, the lineage's last slice with observations; \code{NA} otherwise)
+and \code{label} (the lineage's most common label).
 }
 \description{
 Reads a fit as a list of events, one row per event, in date order. These are
@@ -68,8 +69,17 @@ first slice. A birth that matches neither way stays a \code{birth}.}
 \code{lineage} joined \code{other} from this slice on.}
 \item{\code{return}}{A lineage has observations again after \code{gap} or more slices
 without any.}
-\item{\code{death}}{A lineage's last slice with observations, if it is not the
-last slice of the fit.}
+\item{\code{death}}{The slice at whose end the sampler closed the lineage for
+good, so that it can no longer come back as itself (from the fit's
+\code{closed}): its carried size fell below \code{min_mass} and it did not go into
+the revival pool, or it was in the pool longer than \code{revive_max_days}.
+Until then a quiet lineage is dormant, and one still open at the end of the
+fit, in the pool or not, has no death. A merged lineage ends with its
+\code{merge} instead. Fits without \code{closed} (made before it was recorded, the
+static and weekly baselines, and updates of such fits) date a death by the
+lineage's last slice with observations, if that is not the last slice of
+the fit. \code{last_seen} is the lineage's last slice with observations either
+way.}
 }
 
 Small lineages are mostly noise: only lineages with \code{min_n} or more

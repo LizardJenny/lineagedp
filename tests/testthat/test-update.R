@@ -464,6 +464,28 @@ test_that("predict() scores new observations as the update's held-out 'ahead' sc
   }
 })
 
+test_that("predict() refuses labels it would score with the wrong prior", {
+  u <- update_data(seed = 9)
+  old <- u$data[u$data$obs %in% names(u$date)[u$date < u$t0 + 42], ]
+  new <- u$data[!u$data$obs %in% old$obs, ]
+  ids <- unique(old$obs)
+  acc <- lineage_fit(old, u$date, u$label, label_accuracy = 0.8)
+  expect_error(predict(acc, new, u$date, label = u$label), "label_accuracy")
+  # Without labels it places them by their items.
+  expect_s3_class(predict(acc, new, u$date), "data.frame")
+  bags <- stats::setNames(as.list(u$label[ids]), ids)
+  bagged <- lineage_fit(old, u$date, bags)
+  expect_error(
+    predict(bagged, new, u$date, label = u$label),
+    "several labels"
+  )
+  plain <- lineage_fit(old, u$date, u$label)
+  expect_error(
+    predict(plain, new, u$date, label = as.list(u$label)),
+    "several labels"
+  )
+})
+
 test_that("on the paper's golden data, every cut gives the full fit's merges, splits and flux slices", {
   skip_if_not_installed("jsonlite")
   cases <- list(

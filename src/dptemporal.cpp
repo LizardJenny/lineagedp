@@ -386,9 +386,9 @@ List dp_temporal_cpp(
   // at full strength, and its changed observations open a new lineage. With a
   // finite dormant_half_life, the carry of a lineage silent for s slices is
   // multiplied by 0.5^(s * slice_days / dormant_half_life); a lineage with
-  // observations in the last slice keeps the full carry. Inf (lineage_fit()'s
-  // default) and 0 (lineage_variants(), which does not pass it) leave every
-  // sum as it was.
+  // observations in the last slice keeps the full carry. Inf (fit_temporal()'s
+  // default, so lineage_baseline()'s; lineage_fit()'s is 14 days) and 0
+  // (lineage_variants(), which does not pass it) leave every sum as it was.
   const bool dormant_on =
       std::isfinite(dormant_half_life) && dormant_half_life > 0;
   // A lineage in the revival pool keeps the faded carry it had when it went
@@ -1222,20 +1222,28 @@ List dp_temporal_cpp(
     list_live();
     terms.clear();
 
+    // Speed (bit for bit; 18 Dec 2026): every lgam is read from a cache or a
+    // table by its argument, which gives exactly lgam's double. lgam(tot + b)
+    // is the cluster's cached lgt, and lgam(tot + b + x) and the totals come
+    // from the tables. The terms are added in the same order as before, so the
+    // scores are the same to the last bit. With revival the pool makes most of
+    // the live clusters, and calling lgam for each was a large share of a fit
+    // with held-out observations.
     double W = alpha;
     for (int k : ks) {
-      const Cluster& c = K[k];
+      Cluster& c = K[k];
       const double w = c.weight();
       W += w;
-      double s = std::log(w) + lgam(c.lik_total + Vb) -
-                 lgam(c.lik_total + o.total + Vb);
+      double s = std::log(w) + c.lgam_lik(Vb) -
+                 lgt_table.get(c.lik_total + o.total + Vb);
       for (size_t j = 0; j < o.tok.size(); j++) {
-        const double tv = c.T(o.tok[j]);
+        const int v = o.tok[j];
+        const double tv = c.T(v);
         if (tv == 0) {
           s += czero[i][j];
         } else {
           const double q = tv + b;
-          s += lgam(q + o.val[j]) - lgam(q);
+          s += lgt_table.get(q + o.val[j]) - c.G(v);
         }
       }
       terms.push_back(s);
@@ -1918,6 +1926,11 @@ List dp_temporal_cpp(
   // them labelled, are merged only if their label shares overlap by merge_names
   // (Inf: never; NaN: no guard).
   std::vector<int> mg_slice, mg_from, mg_into;
+  // Clusters closed for good at the end of a slice (18 Dec 2026), and why: 0
+  // its carried size fell below min_mass, 1 it was away from the revival pool
+  // longer than revive_max_days. Recorded only; nothing reads them here.
+  // Merges are listed with the merges, not here.
+  std::vector<int> cs_slice, cs_id, cs_why;
   // Accepted split-merge splits whose new cluster still has observations at the
   // end of the slice.
   std::vector<int> sp_slice, sp_from, sp_into;
@@ -2097,6 +2110,10 @@ List dp_temporal_cpp(
       ca.carry_total += cb.carry_total;
       ca.mass += cb.mass;
       ca.silent = std::min(ca.silent, cb.silent);
+      // Revival counts: the merged lineage's observations are the survivor's
+      // now (they count towards revive_min_obs and the revival weight).
+      ca.n_seen += cb.n_seen;
+      ca.n_obs += cb.n_obs;
       for (int l = 0; l < L; l++) ca.carry_lab[l] += cb.carry_lab[l];
       ca.carry_lab_total += cb.carry_lab_total;
       if (use_acc) {
@@ -2744,8 +2761,21 @@ List dp_temporal_cpp(
       // observations (counted) is pooled instead of closed.
       c.lift = 0;
       if (c.pooled && c.n_now == 0) {
+        // Observations that joined it this slice and left again can leave a
+        // rounding residue in its slice counts (weighted counts do not always
+        // cancel exactly): it has none, so they are cleared. Only one that was
+        // attached can have any (a frozen one was never touched).
+        if (c.frozen < 0) {
+          std::fill(c.now_tok.begin(), c.now_tok.end(), 0.0);
+          c.now_total = 0;
+        }
         c.silent++;
-        if (expired(c)) close_dense(k);
+        if (expired(c)) {
+          close_dense(k);
+          cs_slice.push_back(t);
+          cs_id.push_back(k);
+          cs_why.push_back(1);
+        }
         continue;
       }
       c.pooled = false;
@@ -2771,6 +2801,9 @@ List dp_temporal_cpp(
         c.free_tokens();
         c.free_labels();
         if (use_acc) ac[k] = AccCache();
+        cs_slice.push_back(t);
+        cs_id.push_back(k);
+        cs_why.push_back(0);
         continue;
       }
       c.make_dense(V);
@@ -2822,6 +2855,9 @@ List dp_temporal_cpp(
         }
       } else if (c.mass < min_mass) {
         close_dense(k);
+        cs_slice.push_back(t);
+        cs_id.push_back(k);
+        cs_why.push_back(0);
       }
     }
     if (merge && t + 1 < T) merge_step(t);
@@ -2967,6 +3003,9 @@ List dp_temporal_cpp(
           List::create(_["tried"] = IntegerVector(sm_tried, sm_tried + 3),
                        _["taken"] = IntegerVector(sm_taken, sm_taken + 3),
                        _["guarded"] = sm_guarded));
+  // (List::create takes at most 20 entries.)
+  out["closed"] = List::create(_["slice"] = wrap(cs_slice),
+                               _["id"] = wrap(cs_id), _["why"] = wrap(cs_why));
   if (keep_state) out["state"] = state;
   if (weighted) out["cl_w"] = wrap(out_w);
   return out;

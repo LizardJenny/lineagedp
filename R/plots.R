@@ -756,7 +756,7 @@ top_shares <- function(fit, top, other = FALSE) {
 # The rows of the timeline: runs of consecutive slices with observations, and
 # the events.
 timeline_table <- function(fit, data, top, min_n) {
-  ev <- lineage_events(fit, data, min_n = min_n)
+  ev <- marks_at_last_seen(lineage_events(fit, data, min_n = min_n), fit)
   obs <- fit$obs
   if (!is.null(obs$lineage_raw)) {
     obs$lineage <- obs$lineage_raw
@@ -794,6 +794,15 @@ timeline_table <- function(fit, data, top, min_n) {
     runs = runs,
     events = ev[ev$lineage %in% ids & ev$event != "present", ]
   )
+}
+
+# The plots mark a death where the lineage's line or band ends, its last slice
+# with observations, rather than at the slice it was closed in.
+marks_at_last_seen <- function(ev, fit) {
+  dead <- ev$event == "death"
+  ev$slice[dead] <- ev$last_seen[dead]
+  ev$date[dead] <- fit$slices$from[ev$last_seen[dead]]
+  ev
 }
 
 stacked_area <- function(at, m, col, ylab, ...) {
