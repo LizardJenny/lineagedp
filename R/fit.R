@@ -132,11 +132,11 @@
 #' slices can only come back as a new lineage. With `revive > 0`, a lineage
 #' with `revive_min_obs` or more observations in all (counted, whatever its
 #' `obs_weights`) goes into a revival pool instead of being closed. A pooled
-#' lineage has the prior weight `revive * r / R`, where `r = n / (1 + d /
-#' revive_days)` for its `n` observations (weighted) and the `d` days since its
-#' last one, and `R` is the sum of `r` over the pool, so the total weight of
-#' coming back is `revive`, shared by size and falling with the time away. Its
-#' carried item mix is kept as it was, at the carry it had faded to by
+#' lineage has the prior weight `revive * r / R`, where its share `r` is
+#' `n / (1 + d / revive_days)` for its `n` observations (weighted) and the `d`
+#' days since its last one, and `R` is the sum of `r` over the pool, so the
+#' total weight of coming back is `revive`, shared by size and falling with
+#' the time away. Its carried item mix is kept as it was, at the carry it had faded to by
 #' `dormant_half_life` when it went in, neither back to the full `carry` nor
 #' fading further. Its label memory is scaled by `revive_label_weight`: at 0
 #' only its items can bring it back, and at 1 its name helps as much as before

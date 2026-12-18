@@ -181,11 +181,24 @@ test_that("a pooled lineage away more than revive_max_days is closed", {
 test_that("revive_min_obs counts observations, not their weights", {
   d <- revival_panel()
   early <- d$data[d$data$obs %in% d$info$obs[d$info$week <= 20], ]
+  # Deck 1 (100 observations before its break) weighs a tenth of the others,
+  # so its weighted count is about 14: pooled at revive_min_obs = 50 on its
+  # count all the same.
   ids <- unique(early$obs)
-  w <- stats::setNames(rep(0.5, length(ids)), ids)
-  st <- lineage_fit(early, d$date, obs_weights = w, revive = 1)$state$sampler
+  deck <- d$info$truth[match(ids, d$info$obs)]
+  w <- stats::setNames(ifelse(deck == 1, 0.1, 1), ids)
+  st <- lineage_fit(
+    early,
+    d$date,
+    obs_weights = w,
+    revive = 1,
+    revive_min_obs = 50
+  )$state$sampler
   expect_equal(st$n_obs, round(st$n_obs))
-  expect_equal(st$n_seen, st$n_obs / 2)
+  pooled <- st$pooled == 1
+  expect_equal(sum(pooled), 1)
+  expect_equal(st$n_obs[pooled], 100)
+  expect_lt(st$n_seen[pooled], 50)
   # The deck has 100 observations before its break: pooled at 5, not at 200.
   never <- lineage_fit(early, d$date, revive = 1, revive_min_obs = 200)
   expect_false(any(never$state$sampler$pooled == 1))

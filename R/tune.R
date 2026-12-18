@@ -1769,6 +1769,15 @@ check_criteria <- function(criteria, model, seeds, truth, space) {
 # The current value of each tuned setting: from `...`, else the model's default.
 baseline_config <- function(space, target, fixed, model) {
   defaults <- formals(target)
+  # A default that is a call, such as revive_max_days = 8 * revive_days, is
+  # evaluated with the other settings as given in `...` or by their defaults.
+  env <- new.env(parent = environment(target))
+  for (n in names(defaults)) {
+    if (!is.call(defaults[[n]]) && !is.symbol(defaults[[n]])) {
+      assign(n, defaults[[n]], envir = env)
+    }
+  }
+  list2env(fixed, envir = env)
   out <- lapply(names(space), function(s) {
     if (!is.null(fixed[[s]])) {
       return(fixed[[s]])
@@ -1784,7 +1793,7 @@ baseline_config <- function(space, target, fixed, model) {
     }
     d <- defaults[[s]]
     if (is.call(d)) {
-      d <- eval(d)
+      d <- eval(d, env)
     }
     if (is.null(d) && model == "variants") {
       temporal <- is.null(fixed$method) || fixed$method[1] == "temporal"

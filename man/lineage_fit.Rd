@@ -15,6 +15,9 @@ lineage_fit(
   dormant_half_life = 14,
   revive = 0,
   revive_days = 84,
+  revive_max_days = 8 * revive_days,
+  revive_min_obs = 5,
+  revive_label_weight = 0.5,
   flux_dates = NULL,
   flux_carry = 300,
   flux_days = 21,
@@ -100,12 +103,24 @@ full carry however long a lineage is silent (the fits of lineagedp 0.4.1
 and earlier). See the Dormant lineages section.}
 
 \item{revive}{Total prior weight, like \code{alpha}, of a quiet lineage coming
-back: 0 (the default) is off. With it, a lineage with 5 or more
-observations that is quiet is never closed for good; see the Revival
-section.}
+back: 0 (the default) is off. With it, a lineage with \code{revive_min_obs} or
+more observations goes into a revival pool instead of being closed; see the
+Revival section.}
 
 \item{revive_days}{With \code{revive}: days away at which a quiet lineage's share
 of the revival weight has halved (it falls as \code{1 / (1 + days / revive_days)}).}
+
+\item{revive_max_days}{With \code{revive}: days away after which a pooled lineage
+is closed for good. The default, \code{8 * revive_days}, is where its share has
+fallen to a ninth; \code{Inf} keeps it in the pool for ever.}
+
+\item{revive_min_obs}{With \code{revive}: the fewest observations, counted
+(not weighted by \code{obs_weights}), a lineage needs to go into the revival
+pool.}
+
+\item{revive_label_weight}{With \code{revive}: the share, from 0 to 1, of its
+label memory a lineage keeps when it goes into the pool. 0 keeps none, so
+only its items can bring it back; 1 keeps it all.}
 
 \item{flux_dates}{Optional dates of sudden change; see the Flux section.}
 
@@ -454,18 +469,21 @@ without it.
 
 A lineage whose carried size decays below \code{min_mass} is closed for good, so
 with the default settings a lineage that goes quiet for more than about ten
-slices can only come back as a new lineage. With \code{revive > 0}, a quiet
-lineage with 5 or more observations in all is never closed: it has the
-prior weight \code{max(size, revive * r / R)}, where \code{r = n / (1 + d / revive_days)} for its \code{n} observations and the \code{d} days since its last one,
-and \code{R} is the sum of \code{r} over all quiet lineages of 5 or more. The total
-weight of coming back is \code{revive}, shared by size and falling with the time
-away but never reaching 0. Where it would have been closed, a lineage goes
-into a revival pool instead: its carried item mix is kept as it was, at the
-full \code{carry} (no \code{dormant_half_life} fading), and it keeps no label memory,
-so only its items, not its name, can bring it back. A pooled lineage that
-gets observations is an ordinary lineage again. Pooled lineages take no part
-in \code{merge}. With \code{revive = 0} (the default) fits are bit for bit as without
-it.
+slices can only come back as a new lineage. With \code{revive > 0}, a lineage
+with \code{revive_min_obs} or more observations in all (counted, whatever its
+\code{obs_weights}) goes into a revival pool instead of being closed. A pooled
+lineage has the prior weight \code{revive * r / R}, where its share \code{r} is
+\code{n / (1 + d / revive_days)} for its \code{n} observations (weighted) and the \code{d}
+days since its last one, and \code{R} is the sum of \code{r} over the pool, so the
+total weight of coming back is \code{revive}, shared by size and falling with
+the time away. Its carried item mix is kept as it was, at the carry it had faded to by
+\code{dormant_half_life} when it went in, neither back to the full \code{carry} nor
+fading further. Its label memory is scaled by \code{revive_label_weight}: at 0
+only its items can bring it back, and at 1 its name helps as much as before
+it went quiet. A pooled lineage that gets observations is an ordinary
+lineage again; one away more than \code{revive_max_days} is closed for good, so
+the pool does not grow without end. Pooled lineages take no part in \code{merge}.
+With \code{revive = 0} (the default) fits are bit for bit as without it.
 }
 
 \section{Flux}{

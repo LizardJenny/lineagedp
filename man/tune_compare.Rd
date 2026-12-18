@@ -133,8 +133,9 @@ the sampler are the same for all of them. The criteria are fixed once for
 all methods (by default \code{"heldout"} and \code{"stability"}, plus \code{"labels"} when
 \code{truth} is given). Arguments in \code{...} are given to every method that takes
 them, and dropped for those that do not (for example \code{carry} and
-\code{dormant_half_life} for the baselines, and \code{revive} and \code{revive_days} for
-the static and weekly baselines); \code{args} adds arguments for one method
+\code{dormant_half_life} for the baselines, and the revival settings (\code{revive},
+\code{revive_days}, \code{revive_max_days}, \code{revive_min_obs}, \code{revive_label_weight})
+for the static and weekly baselines); \code{args} adds arguments for one method
 only. Each method searches its own default space (\code{\link[=tune_space]{tune_space()}}, with
 \code{slice_days} from \code{...}), or the one given in \code{spaces}. With a grid search,
 methods with fewer settings have fewer configurations; the \code{configs} column

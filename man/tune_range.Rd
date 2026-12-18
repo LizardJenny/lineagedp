@@ -46,8 +46,10 @@ in days: \code{half_life} from \code{0.5 * slice_days} to \code{2 * slice_days},
 \item{dormant}{Include \code{dormant_half_life} (lineages only; set it when the
 fit is given a finite \code{dormant_half_life}).}
 
-\item{revival}{Include \code{revive} and \code{revive_days} (lineages and the \code{"rcrp"}
-baseline; set it when the fit is given \code{revive} above 0).}
+\item{revival}{Include the revival settings: \code{revive}, \code{revive_days},
+\code{revive_max_days}, \code{revive_min_obs} and, with \code{labels},
+\code{revive_label_weight} (lineages and the \code{"rcrp"} baseline; set it when the
+fit is given \code{revive} above 0).}
 }
 \value{
 \code{tune_range()}: an object of class \code{tune_range}. \code{tune_space()}: a

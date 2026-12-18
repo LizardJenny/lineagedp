@@ -144,6 +144,7 @@ test_that("revive goes to the fit and the RCRP baseline, not to static or weekly
     methods = c("rcrp", "static"),
     n = 1,
     revive = 1,
+    revive_days = 60,
     revive_max_days = 300,
     revive_min_obs = 3,
     revive_label_weight = 0
