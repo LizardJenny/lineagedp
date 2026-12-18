@@ -1,5 +1,6 @@
-# revive: a quiet lineage with 5 or more observations is never closed for
-# good, and can come back on its items (not its name) after a long break.
+# revive: a quiet lineage with revive_min_obs or more observations goes into a
+# revival pool instead of being closed, and can come back after a long break
+# until it has been away revive_max_days.
 
 # A panel of three decks. Deck 1 is away for `gap` weeks, long enough for a fit
 # without revival to close it, and comes back with the same items. With
@@ -86,14 +87,113 @@ test_that("without revival a long break opens a new lineage; with it the deck co
   }
 })
 
-test_that("a pooled lineage keeps no name: a new deck under its name stays new", {
+test_that("a new deck under a pooled lineage's name stays new", {
   d <- revival_panel(impostor = TRUE)
-  fit <- lineage_fit(d$data, d$date, d$label, revive = 1, label_weight = 1)
-  lin <- fit$obs$lineage[match(d$info$obs, fit$obs$obs)]
-  deck_a <- unique(lin[d$info$truth == 1 & d$info$week < min(d$silent)])
-  impostor <- unique(lin[d$info$truth == 4])
-  expect_length(impostor, 1)
-  expect_false(impostor %in% deck_a)
+  # With no label memory (revive_label_weight = 0), and with the default share
+  # of it: the name helps, but the items decide.
+  for (w in c(0, 0.5)) {
+    fit <- lineage_fit(
+      d$data,
+      d$date,
+      d$label,
+      revive = 1,
+      label_weight = 1,
+      revive_label_weight = w
+    )
+    lin <- fit$obs$lineage[match(d$info$obs, fit$obs$obs)]
+    deck_a <- unique(lin[d$info$truth == 1 & d$info$week < min(d$silent)])
+    impostor <- unique(lin[d$info$truth == 4])
+    expect_length(impostor, 1)
+    expect_false(impostor %in% deck_a)
+  }
+})
+
+test_that("a pooled lineage keeps revive_label_weight of its label memory", {
+  d <- revival_panel()
+  early <- d$data[d$data$obs %in% d$info$obs[d$info$week <= 20], ]
+  memory <- function(w) {
+    st <- lineage_fit(
+      early,
+      d$date,
+      d$label,
+      revive = 1,
+      revive_label_weight = w
+    )$state$sampler
+    expect_true(any(st$pooled == 1))
+    st$carry_lab_total[st$pooled == 1]
+  }
+  none <- memory(0)
+  half <- memory(0.5)
+  all <- memory(1)
+  expect_true(all(none == 0))
+  expect_true(all(half > 0))
+  expect_equal(half, all / 2)
+})
+
+test_that("a pooled lineage keeps its faded carry", {
+  d <- revival_panel()
+  early <- d$data[d$data$obs %in% d$info$obs[d$info$week <= 20], ]
+  st <- lineage_fit(early, d$date, revive = 1)$state$sampler
+  pooled <- st$pooled == 1
+  expect_true(any(pooled))
+  # Frozen where dormant_half_life (14 days) had faded it, not back at 1.
+  expect_true(all(st$fade[pooled] > 0 & st$fade[pooled] < 1))
+  s <- -log2(st$fade[pooled]) * 14 / 7
+  expect_equal(s, round(s))
+  # Without dormant fading there is nothing to keep.
+  st <- lineage_fit(
+    early,
+    d$date,
+    revive = 1,
+    dormant_half_life = Inf
+  )$state$sampler
+  expect_true(all(st$fade == 1))
+})
+
+test_that("a pooled lineage away more than revive_max_days is closed", {
+  d <- revival_panel()
+  # The deck is away 20 weeks: kept with a long enough limit (and with none),
+  # closed with a short one, so it comes back as a new lineage.
+  for (max_days in c(200, Inf)) {
+    on <- before_after(
+      lineage_fit(d$data, d$date, revive = 1, revive_max_days = max_days),
+      d
+    )
+    expect_identical(on$after, on$before)
+  }
+  off <- before_after(
+    lineage_fit(d$data, d$date, revive = 1, revive_max_days = 70),
+    d
+  )
+  expect_false(any(off$after %in% off$before))
+  # The pool shrinks: by week 20 the deck has been away 15 weeks.
+  early <- d$data[d$data$obs %in% d$info$obs[d$info$week <= 20], ]
+  kept <- lineage_fit(early, d$date, revive = 1)$state$sampler
+  short <- lineage_fit(
+    early,
+    d$date,
+    revive = 1,
+    revive_max_days = 70
+  )$state$sampler
+  expect_lt(sum(short$pooled), sum(kept$pooled))
+})
+
+test_that("revive_min_obs counts observations, not their weights", {
+  d <- revival_panel()
+  early <- d$data[d$data$obs %in% d$info$obs[d$info$week <= 20], ]
+  ids <- unique(early$obs)
+  w <- stats::setNames(rep(0.5, length(ids)), ids)
+  st <- lineage_fit(early, d$date, obs_weights = w, revive = 1)$state$sampler
+  expect_equal(st$n_obs, round(st$n_obs))
+  expect_equal(st$n_seen, st$n_obs / 2)
+  # The deck has 100 observations before its break: pooled at 5, not at 200.
+  never <- lineage_fit(early, d$date, revive = 1, revive_min_obs = 200)
+  expect_false(any(never$state$sampler$pooled == 1))
+  off <- before_after(
+    lineage_fit(d$data, d$date, revive = 1, revive_min_obs = 200),
+    d
+  )
+  expect_false(any(off$after %in% off$before))
 })
 
 test_that("revival works with the label-accuracy prior", {
@@ -122,6 +222,25 @@ test_that("lineage_update() continues a fit with revival exactly", {
   )
 })
 
+test_that("lineage_update() continues an earlier form of revival, warning", {
+  d <- revival_panel()
+  early_ids <- d$info$obs[d$info$week <= 20]
+  early <- d$data[d$data$obs %in% early_ids, ]
+  late <- d$data[!d$data$obs %in% early_ids, ]
+  old <- lineage_fit(early, d$date, d$label, revive = 1)
+  for (a in c("revive_max_days", "revive_min_obs", "revive_label_weight")) {
+    old$state$model_args[[a]] <- NULL
+  }
+  old$state$sampler$n_obs <- NULL
+  old$state$sampler$fade <- NULL
+  expect_warning(
+    continued <- lineage_update(old, late, d$date, d$label),
+    "earlier form of revival"
+  )
+  expect_identical(continued$params$revive_max_days, Inf)
+  expect_identical(continued$params$revive_label_weight, 0)
+})
+
 test_that("the RCRP baseline takes revival; the other baselines refuse it", {
   d <- revival_panel(weeks = 12, gap = 3)
   a <- lineage_baseline(d$data, d$date, method = "rcrp")
@@ -137,7 +256,7 @@ test_that("the RCRP baseline takes revival; the other baselines refuse it", {
   )
 })
 
-test_that("revive and revive_days are checked", {
+test_that("the revival settings are checked", {
   d <- revival_panel(weeks = 3, gap = 1)
   for (bad in list(-1, NA, Inf, c(1, 2), "1")) {
     expect_error(lineage_fit(d$data, d$date, revive = bad), "`revive`")
@@ -146,6 +265,24 @@ test_that("revive and revive_days are checked", {
     expect_error(
       lineage_fit(d$data, d$date, revive = 1, revive_days = bad),
       "`revive_days`"
+    )
+  }
+  for (bad in list(0, -5, NA, c(1, 2))) {
+    expect_error(
+      lineage_fit(d$data, d$date, revive = 1, revive_max_days = bad),
+      "`revive_max_days`"
+    )
+  }
+  for (bad in list(0, 2.5, NA, Inf)) {
+    expect_error(
+      lineage_fit(d$data, d$date, revive = 1, revive_min_obs = bad),
+      "`revive_min_obs`"
+    )
+  }
+  for (bad in list(-0.1, 1.5, NA)) {
+    expect_error(
+      lineage_fit(d$data, d$date, revive = 1, revive_label_weight = bad),
+      "`revive_label_weight`"
     )
   }
   # The baselines check them too, before using them.
@@ -168,8 +305,26 @@ test_that("tune_space() adds the declared revival ranges when asked", {
     c(lower = 14, upper = 364)
   )
   expect_true(on$revive_days$log)
+  expect_equal(
+    unlist(on$revive_max_days[c("lower", "upper")]),
+    c(lower = 56, upper = 2912)
+  )
+  expect_true(on$revive_max_days$log)
+  expect_equal(
+    unlist(on$revive_min_obs[c("lower", "upper")]),
+    c(lower = 2, upper = 20)
+  )
+  expect_true(on$revive_min_obs$integer)
+  expect_equal(
+    unlist(on$revive_label_weight[c("lower", "upper")]),
+    c(lower = 0, upper = 1)
+  )
+  # revive_label_weight only with labels.
+  expect_false(
+    "revive_label_weight" %in% names(tune_space(labels = FALSE, revival = TRUE))
+  )
   rcrp <- tune_space("baseline", method = "rcrp", revival = TRUE)
-  expect_true(all(c("revive", "revive_days") %in% names(rcrp)))
+  expect_true(all(revival_settings %in% names(rcrp)))
   weekly <- tune_space("baseline", method = "weekly", revival = TRUE)
   expect_false("revive" %in% names(weekly))
 })

@@ -104,14 +104,19 @@ struct Cluster {
   // (-1: none)
   int split_from = -1;
 
-  // Revival (revive > 0; 15 Dec 2026). Observations it has had in all
-  // (weighted), the extra CRP weight it gets this slice as a quiet lineage
-  // that may come back (0 unless revival is on), and whether it is in the
-  // revival pool: past the point where it would have been closed, with its
-  // carried mix frozen and no label memory.
+  // Revival (revive > 0; 15 Dec 2026, reworked 18 Dec 2026). Observations it
+  // has had in all, weighted (n_seen, its share of the revival weight) and
+  // counted (n_obs, against revive_min_obs), the extra CRP weight it gets this
+  // slice as a pooled lineage that may come back (0 unless revival is on),
+  // whether it is in the revival pool (past the point where it would have been
+  // closed, with its carried mix frozen and its label memory scaled by
+  // revive_label_weight), and the dormant fading of its carry, frozen when it
+  // went into the pool.
   double n_seen = 0;
+  double n_obs = 0;
   double lift = 0;
   bool pooled = false;
+  double fade = 1;
   // Its slot among the frozen pooled lineages taken out of the Holders, or -1
   // when it is in them, and while out, the tokens it carries (see "the frozen
   // revival pool").
@@ -289,13 +294,22 @@ List dp_temporal_cpp(
     int greedy = 0, SEXP resume_in = R_NilValue, int keep_state = 0,
     int forward = 0, IntegerVector lab_from = IntegerVector(),
     NumericVector obs_w = NumericVector(),
-    NumericVector quiet = NumericVector()) {
-  // Settings for quiet lineages, in one vector because .Call() takes at most
-  // 65 arguments: dormant_half_life (0: off), then revive and revive_days
-  // (revival; absent or revive 0: off).
-  const double dormant_half_life = quiet.size() > 0 ? quiet[0] : 0;
-  const double revive = quiet.size() > 2 ? quiet[1] : 0;
-  const double revive_days = quiet.size() > 2 ? quiet[2] : 84;
+    SEXP quiet = R_NilValue) {
+  // Settings for quiet lineages, in one named list because .Call() takes at
+  // most 65 arguments: dormant_half_life (absent or 0: off), and for revival
+  // revive (absent or 0: off), revive_days, revive_max_days, revive_min_obs and
+  // revive_label_weight. A setting not in the list takes its default.
+  List q = Rf_isNull(quiet) ? List() : List(quiet);
+  auto setting = [&](const char* name, double dflt) {
+    return q.containsElementNamed(name) ? Rcpp::as<double>(q[name]) : dflt;
+  };
+  const double dormant_half_life = setting("dormant_half_life", 0);
+  const double revive = setting("revive", 0);
+  const double revive_days = setting("revive_days", 84);
+  const double revive_max_days =
+      setting("revive_max_days", 8 * revive_days);
+  const double revive_min_obs = setting("revive_min_obs", 5);
+  const double revive_label_weight = setting("revive_label_weight", 0.5);
   // ---- Resume (lineage_update(); 13 Dec 2026) -------------------------------
   // `resume` is the state a fit ended with (its `state` below, as kept by
   // keep_state): the vocabulary, the generator, the clusters still open with
@@ -377,10 +391,11 @@ List dp_temporal_cpp(
   // sum as it was.
   const bool dormant_on =
       std::isfinite(dormant_half_life) && dormant_half_life > 0;
-  // A lineage in the revival pool keeps the full carry: a return has to match
-  // its cards as they last looked.
+  // A lineage in the revival pool keeps the faded carry it had when it went
+  // in (c.fade): it neither snaps back to the full carry nor fades further, so
+  // its frozen scores stay valid from slice to slice.
   auto dormant = [&](const Cluster& c) {
-    if (c.pooled) return 1.0;
+    if (c.pooled) return c.fade;
     return c.silent > 0
                ? std::pow(0.5, c.silent * slice_days / dormant_half_life)
                : 1.0;
@@ -681,17 +696,19 @@ List dp_temporal_cpp(
   // advance, lineagedp-revival/PREDECLARED.md). Without it a lineage whose
   // decayed size falls below min_mass is closed for good, so any break longer
   // than about ten weekly slices starts a new lineage. With it, a lineage with
-  // revive_min or more observations in all that is quiet (silent >= 1) gets the
-  // CRP weight max(mass, revive * r / R), with r = n_seen / (1 + d /
-  // revive_days), d the days since its last observation and R the sum of r
-  // over all such lineages: the total weight of coming back is `revive`, shared
-  // by size and falling hyperbolically with time away. The extra over its own
-  // size is its `lift`. Where it would be closed it goes into the revival pool
-  // instead (see the end of the slice). At revive = 0 no lift is ever set.
+  // revive_min_obs or more observations in all (counted, not weighted) goes
+  // into the revival pool instead of being closed (see the end of the slice),
+  // and stays there until it comes back or has been away more than
+  // revive_max_days. A pooled lineage has no carried size; its CRP weight is
+  // its `lift`, revive * r / R, with r = n_seen / (1 + d / revive_days), d the
+  // days since its last observation and R the sum of r over the pool: the
+  // total weight of coming back is `revive`, shared by size and falling
+  // hyperbolically with time away. At revive = 0 no lift is ever set.
   const bool revive_on = revive > 0;
-  const double revive_min = 5;
-  auto revivable = [&](const Cluster& c) {
-    return c.open && c.silent > 0 && c.n_seen >= revive_min;
+  auto revivable = [&](const Cluster& c) { return c.open && c.pooled; };
+  // Away too long to stay in (or go into) the pool, after `silent` slices.
+  auto expired = [&](const Cluster& c) {
+    return c.silent * slice_days > revive_max_days;
   };
   auto set_revival_lifts = [&]() {
     double R = 0;
@@ -704,7 +721,7 @@ List dp_temporal_cpp(
     for (Cluster& c : K) {
       if (!revivable(c)) continue;
       const double r = c.n_seen / (1 + c.silent * slice_days / revive_days);
-      c.lift = std::max(0.0, revive * r / R - c.mass);
+      c.lift = revive * r / R;
     }
   };
 
@@ -898,8 +915,8 @@ List dp_temporal_cpp(
 
   // ---- Speed: the frozen revival pool (bit for bit; 15 Dec 2026) ----------
   // A pooled lineage with no observation this slice ("frozen") does not change
-  // while the slice's sweeps run: its counts, its weight and its (empty) label
-  // memory stay as they are, so its score for an observation is the same in
+  // while the slice's sweeps run: its counts, its weight and its label memory
+  // stay as they are, so its score for an observation is the same in
   // every sweep. With revival on, the pool holds most of the open lineages
   // late in a fit, and scoring each of them in every draw doubled the time of
   // a fit. So frozen lineages are taken out of the Holders (detach_frozen, at
@@ -2157,6 +2174,15 @@ List dp_temporal_cpp(
     IntegerVector r_pooled = resume.containsElementNamed("pooled")
                                  ? IntegerVector(resume["pooled"])
                                  : IntegerVector();
+    // Observations counted and the pool's frozen fading: kept since the
+    // revival rework (18 Dec 2026). A state saved before it continues with the
+    // weighted count and the full carry it had then (lineage_update() warns).
+    NumericVector r_obs_n = resume.containsElementNamed("n_obs")
+                                ? NumericVector(resume["n_obs"])
+                                : NumericVector();
+    NumericVector r_fade = resume.containsElementNamed("fade")
+                               ? NumericVector(resume["fade"])
+                               : NumericVector();
     K.reserve(nK);
     for (int k = 0; k < nK; k++) {
       K.emplace_back(V, L, lgam_b, false);
@@ -2174,6 +2200,8 @@ List dp_temporal_cpp(
       c.carry_total = r_ct[q];
       if (r_silent.size()) c.silent = r_silent[q];
       if (r_seen_n.size()) c.n_seen = r_seen_n[q];
+      c.n_obs = r_obs_n.size() ? r_obs_n[q] : c.n_seen;
+      if (r_fade.size()) c.fade = r_fade[q];
       if (r_pooled.size()) c.pooled = r_pooled[q] != 0;
       c.carry_lab_total = r_clt[q];
       for (int e = r_tp[q]; e < r_tp[q + 1]; e++)
@@ -2681,22 +2709,50 @@ List dp_temporal_cpp(
     // End of slice: fold this slice's counts into the carried ones and decay
     // everything by delta. Clusters whose carried mass has decayed below
     // min_mass are closed and their memory freed.
+    //
+    // Close dense cluster k for good: out of the Holders (a frozen pooled
+    // lineage already is) and its memory freed.
+    auto close_dense = [&](int k) {
+      Cluster& c = K[k];
+      for (int v = 0; v < V; v++) {
+        if (c.pos[v] >= 0) {
+          c.tot[v] = 0;
+          sync(k, v);
+        }
+      }
+      c.open = false;
+      c.pooled = false;
+      c.frozen = -1;
+      std::vector<int>().swap(c.support);
+      c.free_labels();
+      if (use_acc) ac[k] = AccCache();
+      std::vector<double>().swap(c.carry_tok);
+      std::vector<double>().swap(c.now_tok);
+      std::vector<double>().swap(c.tot);
+      std::vector<double>().swap(c.lgt);
+      std::vector<int>().swap(c.pos);
+    };
     for (int k = 0; k < static_cast<int>(K.size()); k++) {
       Cluster& c = K[k];
       c.split_from = -1;
       if (!c.open) continue;
 
       // Revival: the lift is set afresh each slice. A pooled lineage with no
-      // observation stays frozen; one with observations is an ordinary
-      // lineage again. A lineage with revive_min or more observations is
-      // pooled instead of closed.
+      // observation stays frozen until it has been away more than
+      // revive_max_days, and is then closed; one with observations is an
+      // ordinary lineage again. A lineage with revive_min_obs or more
+      // observations (counted) is pooled instead of closed.
       c.lift = 0;
       if (c.pooled && c.n_now == 0) {
         c.silent++;
+        if (expired(c)) close_dense(k);
         continue;
       }
       c.pooled = false;
-      const bool poolable = revive_on && c.n_seen + c.n_now >= revive_min;
+      // Observations this slice, counted: n_now is the weighted sum with
+      // observation weights, and the count without them.
+      const double counted = weighted ? c.members : c.n_now;
+      const bool poolable = revive_on && c.n_obs + counted >= revive_min_obs;
 
       // A sparse cluster (opened this slice) that is about to close needs no
       // dense arrays: take it out of the Holders and free it. Any other is made
@@ -2736,38 +2792,36 @@ List dp_temporal_cpp(
       c.silent = c.n_now > 0 ? 0 : c.silent + 1;
       c.mass = delta * (c.mass + c.n_now);
       c.n_seen += c.n_now;
+      c.n_obs += counted;
       c.n_now = 0;
       c.members = 0;
 
-      if (c.mass < min_mass && poolable) {
+      if (c.mass < min_mass && poolable && !expired(c)) {
         // Into the revival pool: no carried size (its weight is the revival
-        // share alone), its carried mix frozen from here, and no label memory,
-        // so only its cards can bring it back.
+        // share alone), its carried mix frozen from here at the faded strength
+        // it has now (the one it would have next slice), and its label memory
+        // scaled by revive_label_weight (0: none, so only its cards can bring
+        // it back).
+        c.fade = dormant_on ? dormant(c) : 1.0;
         c.pooled = true;
         c.mass = 0;
-        std::fill(c.carry_lab.begin(), c.carry_lab.end(), 0.0);
-        c.carry_lab_total = 0;
-        // As a new cluster's (make): no names seen yet. The pooled lineage is
-        // still scored, so its cache needs its per-name flags.
-        if (use_acc) {
-          ac[k] = AccCache();
-          ac[k].in.assign(L, 0);
+        if (revive_label_weight == 0) {
+          std::fill(c.carry_lab.begin(), c.carry_lab.end(), 0.0);
+          c.carry_lab_total = 0;
+          // As a new cluster's (make): no names seen yet. The pooled lineage
+          // is still scored, so its cache needs its per-name flags.
+          if (use_acc) {
+            ac[k] = AccCache();
+            ac[k].in.assign(L, 0);
+          }
+        } else if (revive_label_weight != 1) {
+          for (int l = 0; l < L; l++) c.carry_lab[l] *= revive_label_weight;
+          c.carry_lab_total *= revive_label_weight;
+          // the names it has held stay; their counts changed
+          if (use_acc) ac[k].dirty = true;
         }
       } else if (c.mass < min_mass) {
-        for (int v = 0; v < V; v++) {
-          if (c.pos[v] >= 0) {
-            c.tot[v] = 0;
-            sync(k, v);
-          }
-        }
-        c.open = false;
-        c.free_labels();
-        if (use_acc) ac[k] = AccCache();
-        std::vector<double>().swap(c.carry_tok);
-        std::vector<double>().swap(c.now_tok);
-        std::vector<double>().swap(c.tot);
-        std::vector<double>().swap(c.lgt);
-        std::vector<int>().swap(c.pos);
+        close_dense(k);
       }
     }
     if (merge && t + 1 < T) merge_step(t);
@@ -2805,12 +2859,14 @@ List dp_temporal_cpp(
         s_as;
     std::vector<double> s_mass, s_ct, s_clt, s_tv, s_lv;
     std::vector<int> s_silent, s_pooled;
-    std::vector<double> s_seen_n;
+    std::vector<double> s_seen_n, s_obs_n, s_fade;
     for (int k : open_list) {
       const Cluster& c = K[k];
       if (!c.open) continue;
       s_silent.push_back(c.silent);
       s_seen_n.push_back(c.n_seen);
+      s_obs_n.push_back(c.n_obs);
+      s_fade.push_back(c.fade);
       s_pooled.push_back(c.pooled ? 1 : 0);
       s_open.push_back(k);
       s_mass.push_back(c.mass);
@@ -2872,7 +2928,9 @@ List dp_temporal_cpp(
     // Only with revival, likewise.
     if (revive_on) {
       state["n_seen"] = wrap(s_seen_n);
+      state["n_obs"] = wrap(s_obs_n);
       state["pooled"] = wrap(s_pooled);
+      state["fade"] = wrap(s_fade);
     }
     if (merge) {
       state["ghost_slice"] = wrap(gs);

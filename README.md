@@ -424,6 +424,10 @@ you are most likely to change:
 | `carry`        | 500     | strength of the carried item mix, in weighted copies            | lineages are cut in two (lower) or merge with neighbours (raise)   |
 | `dormant_half_life` | 14 | days for the carry of a lineage with no observations to halve | lineages that come back after a gap open new ones (lower)          |
 | `revive`       | 0       | total prior weight of a quiet lineage coming back (0: off)      | lineages that come back after long breaks open new ones (raise)    |
+| `revive_days`  | 84      | days away at which a quiet lineage's share of `revive` halves   | old lineages come back too rarely (raise) or too readily (lower)   |
+| `revive_max_days` | 8 × `revive_days` | days away after which a pooled lineage is closed for good | long fits slow down as the pool grows (lower)                      |
+| `revive_min_obs` | 5     | fewest observations (counted) for a lineage to be pooled        | small one-off lineages come back (raise)                           |
+| `revive_label_weight` | 0.5 | share of its label memory a pooled lineage keeps             | new decks under an old name are absorbed (lower)                   |
 | `flux_carry`   | 300     | the carry during a flux window                                  | lineages still break at flux dates (lower)                         |
 | `flux_days`    | 21      | length of the flux window after each flux date, in days         | the change after a flux date takes shorter or longer to settle     |
 | `alpha`        | 3       | prior weight of a new lineage in each slice                     | too many tiny lineages (lower) or new ones are missed (raise)      |

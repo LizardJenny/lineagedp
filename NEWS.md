@@ -1,17 +1,25 @@
 # lineagedp (development version)
 
-* New `revive` and `revive_days` in `lineage_fit()` and `lineage_baseline(method = "rcrp")`: revival of
-  quiet lineages, off by default (`revive = 0`, fits bit for bit as before). A lineage with 5 or more
-  observations that goes quiet is never closed for good: it keeps a prior weight of `max(size, revive * r /
-  R)`, with `r = n / (1 + days away / revive_days)`, so the total weight of coming back is `revive`, shared
-  by size and falling with time away. Past the point where it would have been closed it goes into a
-  revival pool, with its item mix kept at the full carry and no label memory, so only its items can bring it
-  back. `lineage_update()` continues such fits exactly; `predict()` does not cover them yet.
-  `tune_space(revival = TRUE)`, and `lineage_tune()` when `revive` above 0 is given, search `revive` from 0
-  to 3 and `revive_days` from 2 to 52 slices. Fits with revival now take about 15% longer than fits without it, down from about 70%:
-  pooled lineages that get no observation are scored once per slice instead of in every sweep (bit for
-  bit the same fits). Revival with `label_accuracy` no longer crashes. `tune_compare()` given `revive` no longer passes it to the
-  static and weekly baselines, which refuse it, and `lineage_baseline()` checks `revive` and `revive_days` before using them.
+* New `revive`, `revive_days`, `revive_max_days`, `revive_min_obs` and `revive_label_weight` in
+  `lineage_fit()` and `lineage_baseline(method = "rcrp")`: revival of quiet lineages, off by default
+  (`revive = 0`, fits bit for bit as before). A lineage with `revive_min_obs` (default 5) or more
+  observations, counted whatever its `obs_weights`, goes into a revival pool instead of being closed. A
+  pooled lineage has a prior weight of `revive * r / R`, with `r = n / (1 + days away / revive_days)` and
+  `R` the sum of `r` over the pool, so the total weight of coming back is `revive`, shared by size and
+  falling with time away. Its item mix is frozen at the carry it had faded to by `dormant_half_life` when it
+  went in (it does not jump back to the full carry), and it keeps `revive_label_weight` (default 0.5) of its
+  label memory, so its name still helps it come back; 0 keeps none, so only its items can. A pooled lineage
+  away more than `revive_max_days` (default `8 * revive_days`, where its share has fallen to a ninth) is
+  closed for good, so the pool no longer grows without end. `lineage_update()` continues such fits
+  exactly, and continues a fit made with the first form of revival (pooled for ever, on weighted counts,
+  at the full carry, with no label memory) as closely as it can, with a warning; `predict()` does not cover
+  them yet. `tune_space(revival = TRUE)`, and `lineage_tune()` when `revive` above 0 is given, search
+  `revive` from 0 to 3, `revive_days` from 2 to 52 slices, `revive_max_days` from 8 to 416 slices,
+  `revive_min_obs` from 2 to 20 and, with labels, `revive_label_weight` from 0 to 1. Fits with revival take
+  about 15% longer than fits without it: pooled lineages that get no observation are scored once per slice
+  instead of in every sweep (bit for bit the same fits). Revival with `label_accuracy` no longer crashes.
+  `tune_compare()` given revival settings no longer passes them to the static and weekly baselines, which
+  refuse them, and `lineage_baseline()` checks the revival settings before using them.
 
 * New `tune_compare()` tunes `lineage_fit()` and the baselines (`"rcrp"`, `"static"`, `"weekly"`) the
   same way, so that a comparison between them is not one between a tuned and an untuned method. Every
