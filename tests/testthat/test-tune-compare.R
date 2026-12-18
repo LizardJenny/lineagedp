@@ -137,4 +137,18 @@ test_that("revive goes to the fit and the RCRP baseline, not to static or weekly
   expect_false("revive" %in% names(cmp$tunes$static$space))
   expect_true("revive" %in% cmp$dropped$static)
   expect_false("revive" %in% cmp$dropped$rcrp)
+  # The other revival settings are dropped for static and weekly too.
+  cmp <- tune_compare(
+    sim_c$data,
+    sim_c$info$date,
+    methods = c("rcrp", "static"),
+    n = 1,
+    revive = 1,
+    revive_days = 60,
+    revive_max_days = 300,
+    revive_min_obs = 3,
+    revive_label_weight = 0
+  )
+  expect_true(all(revival_settings %in% cmp$dropped$static))
+  expect_false(any(revival_settings %in% cmp$dropped$rcrp))
 })

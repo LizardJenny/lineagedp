@@ -37,8 +37,11 @@
 #' `dormant_half_life` is given in `...`; when it is not given (the fit then
 #' uses its default) or is `Inf`, it is left out. When revival is turned on,
 #' by giving `revive` above 0 in `...`, the space for `lineage_fit()` and the
-#' `"rcrp"` baseline also has `revive` from 0 to 3 and `revive_days` from two
-#' slices to 52 (14 to 364 days on weekly slices, log scale). Time settings scale with `slice_days` from `...`, so the same
+#' `"rcrp"` baseline also has `revive` from 0 to 3, `revive_days` from two
+#' slices to 52 (14 to 364 days on weekly slices, log scale), `revive_max_days`
+#' from 8 slices to 416 (log scale), `revive_min_obs` from 2 to 20 (whole
+#' numbers, log scale) and, when there are labels, `revive_label_weight` from 0
+#' to 1. Time settings scale with `slice_days` from `...`, so the same
 #' space suits weekly, monthly or quarterly slices. On weekly slices these are
 #' the ranges of the sensitivity analysis of Paper 1. There, on
 #' decklists, `alpha`, `label_weight` and the item and part weights barely
@@ -709,6 +712,16 @@ revival_on <- function(fixed) {
   is.numeric(r) && length(r) == 1 && is.finite(r) && r > 0
 }
 
+# The settings of revival, which only lineage_fit() and the "rcrp" baseline
+# take.
+revival_settings <- c(
+  "revive",
+  "revive_days",
+  "revive_max_days",
+  "revive_min_obs",
+  "revive_label_weight"
+)
+
 check_tune_dots <- function(fixed) {
   reserved <- c("data", "date", "label", "seed", "holdout", "fit", "cores")
   if (any(names(fixed) %in% reserved)) {
@@ -1069,8 +1082,10 @@ score_criterion <- function(
 #'   `dormant_half_life` from `slice_days` to `8 * slice_days`.
 #' @param dormant Include `dormant_half_life` (lineages only; set it when the
 #'   fit is given a finite `dormant_half_life`).
-#' @param revival Include `revive` and `revive_days` (lineages and the `"rcrp"`
-#'   baseline; set it when the fit is given `revive` above 0).
+#' @param revival Include the revival settings: `revive`, `revive_days`,
+#'   `revive_max_days`, `revive_min_obs` and, with `labels`,
+#'   `revive_label_weight` (lineages and the `"rcrp"` baseline; set it when the
+#'   fit is given `revive` above 0).
 #'
 #' @return `tune_range()`: an object of class `tune_range`. `tune_space()`: a
 #'   named list of them.
@@ -1154,11 +1169,19 @@ tune_space <- function(
   # Revival (declared in advance, lineagedp-revival/PREDECLARED.md): its total
   # weight from 0 (off) to 3, below the scale of alpha so it stays weak, and the
   # days at which a lineage's share has halved from 2 slices to 52 (14 to 364
-  # days on weekly slices), the span of real breaks in decklist data.
+  # days on weekly slices), the span of real breaks in decklist data. The days
+  # after which a pooled lineage is closed run from 4 times the shortest
+  # revive_days to 8 times the longest (8 to 416 slices): a range cannot depend
+  # on another tuned setting, so it is set in days, not as a multiple. The
+  # fewest observations to be pooled run from 2 to 20, and the share of label
+  # memory kept in the pool from 0 (none) to 1 (all), with labels only.
   revival_space <- list(
     revive = tune_range(0, 3),
-    revive_days = tune_range(2 * slice_days, 52 * slice_days, log = TRUE)
+    revive_days = tune_range(2 * slice_days, 52 * slice_days, log = TRUE),
+    revive_max_days = tune_range(8 * slice_days, 416 * slice_days, log = TRUE),
+    revive_min_obs = tune_range(2, 20, log = TRUE, integer = TRUE)
   )
+  if (labels) revival_space$revive_label_weight <- tune_range(0, 1)
   if (model == "baseline") {
     method <- match.arg(method)
     space <- list(
@@ -1746,6 +1769,15 @@ check_criteria <- function(criteria, model, seeds, truth, space) {
 # The current value of each tuned setting: from `...`, else the model's default.
 baseline_config <- function(space, target, fixed, model) {
   defaults <- formals(target)
+  # A default that is a call, such as revive_max_days = 8 * revive_days, is
+  # evaluated with the other settings as given in `...` or by their defaults.
+  env <- new.env(parent = environment(target))
+  for (n in names(defaults)) {
+    if (!is.call(defaults[[n]]) && !is.symbol(defaults[[n]])) {
+      assign(n, defaults[[n]], envir = env)
+    }
+  }
+  list2env(fixed, envir = env)
   out <- lapply(names(space), function(s) {
     if (!is.null(fixed[[s]])) {
       return(fixed[[s]])
@@ -1761,7 +1793,7 @@ baseline_config <- function(space, target, fixed, model) {
     }
     d <- defaults[[s]]
     if (is.call(d)) {
-      d <- eval(d)
+      d <- eval(d, env)
     }
     if (is.null(d) && model == "variants") {
       temporal <- is.null(fixed$method) || fixed$method[1] == "temporal"

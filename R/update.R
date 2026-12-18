@@ -152,6 +152,24 @@ lineage_update <- function(
     args$revive <- 0
     args$revive_days <- 84
   }
+  # Fits made with the first form of revival (15 Dec 2026) kept every pooled
+  # lineage for ever, pooled on weighted counts, at the full carry and with no
+  # label memory: continue them as close to that as the sampler allows.
+  if (!"revive_max_days" %in% names(args)) {
+    args$revive_max_days <- Inf
+    args$revive_min_obs <- 5
+    args$revive_label_weight <- 0
+    if (isTRUE(args$revive > 0)) {
+      warning(
+        "`fit` was made with an earlier form of revival: continued with ",
+        "`revive_max_days = Inf`, `revive_min_obs = 5` and ",
+        "`revive_label_weight = 0`, with its pooled lineages at the full ",
+        "carry and counting weighted observations. Refit to use the ",
+        "current revival.",
+        call. = FALSE
+      )
+    }
+  }
   if (length(flux_dates)) {
     added <- tryCatch(as.Date(flux_dates), error = function(e) NA)
     if (anyNA(added)) {

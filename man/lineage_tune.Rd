@@ -172,8 +172,11 @@ log scale) when dormant fading is turned on, that is when a finite
 \code{dormant_half_life} is given in \code{...}; when it is not given (the fit then
 uses its default) or is \code{Inf}, it is left out. When revival is turned on,
 by giving \code{revive} above 0 in \code{...}, the space for \code{lineage_fit()} and the
-\code{"rcrp"} baseline also has \code{revive} from 0 to 3 and \code{revive_days} from two
-slices to 52 (14 to 364 days on weekly slices, log scale). Time settings scale with \code{slice_days} from \code{...}, so the same
+\code{"rcrp"} baseline also has \code{revive} from 0 to 3, \code{revive_days} from two
+slices to 52 (14 to 364 days on weekly slices, log scale), \code{revive_max_days}
+from 8 slices to 416 (log scale), \code{revive_min_obs} from 2 to 20 (whole
+numbers, log scale) and, when there are labels, \code{revive_label_weight} from 0
+to 1. Time settings scale with \code{slice_days} from \code{...}, so the same
 space suits weekly, monthly or quarterly slices. On weekly slices these are
 the ranges of the sensitivity analysis of Paper 1. There, on
 decklists, \code{alpha}, \code{label_weight} and the item and part weights barely
