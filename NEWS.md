@@ -10,7 +10,8 @@
   `tune_space(revival = TRUE)`, and `lineage_tune()` when `revive` above 0 is given, search `revive` from 0
   to 3 and `revive_days` from 2 to 52 slices. Fits with revival now take about 15% longer than fits without it, down from about 70%:
   pooled lineages that get no observation are scored once per slice instead of in every sweep (bit for
-  bit the same fits). Revival with `label_accuracy` no longer crashes.
+  bit the same fits). Revival with `label_accuracy` no longer crashes. `tune_compare()` given `revive` no longer passes it to the
+  static and weekly baselines, which refuse it, and `lineage_baseline()` checks `revive` and `revive_days` before using them.
 
 * New `tune_compare()` tunes `lineage_fit()` and the baselines (`"rcrp"`, `"static"`, `"weekly"`) the
   same way, so that a comparison between them is not one between a tuned and an untuned method. Every

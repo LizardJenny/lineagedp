@@ -122,3 +122,19 @@ test_that("spaces and args are per method, and bad input is refused", {
     "named by methods"
   )
 })
+
+test_that("revive goes to the fit and the RCRP baseline, not to static or weekly", {
+  cmp <- tune_compare(
+    sim_c$data,
+    sim_c$info$date,
+    methods = c("fit", "rcrp", "static"),
+    n = 1,
+    revive = 1
+  )
+  expect_identical(names(cmp$tunes), c("fit", "rcrp", "static"))
+  expect_true(all(c("revive", "revive_days") %in% names(cmp$tunes$fit$space)))
+  expect_true(all(c("revive", "revive_days") %in% names(cmp$tunes$rcrp$space)))
+  expect_false("revive" %in% names(cmp$tunes$static$space))
+  expect_true("revive" %in% cmp$dropped$static)
+  expect_false("revive" %in% cmp$dropped$rcrp)
+})

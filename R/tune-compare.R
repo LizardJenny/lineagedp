@@ -18,7 +18,8 @@
 #' all methods (by default `"heldout"` and `"stability"`, plus `"labels"` when
 #' `truth` is given). Arguments in `...` are given to every method that takes
 #' them, and dropped for those that do not (for example `carry` and
-#' `dormant_half_life` for the baselines); `args` adds arguments for one method
+#' `dormant_half_life` for the baselines, and `revive` and `revive_days` for
+#' the static and weekly baselines); `args` adds arguments for one method
 #' only. Each method searches its own default space ([tune_space()], with
 #' `slice_days` from `...`), or the one given in `spaces`. With a grid search,
 #' methods with fewer settings have fewer configurations; the `configs` column
@@ -187,6 +188,11 @@ tune_compare <- function(
     model <- if (m == "fit") "fit" else "baseline"
     target <- if (m == "fit") lineage_fit else lineage_baseline
     takes <- names(shared) %in% names(formals(target))
+    # Revival is for the lineages and the "rcrp" baseline only: the static and
+    # weekly baselines refuse `revive`, so it is dropped for them.
+    if (m %in% c("static", "weekly")) {
+      takes <- takes & !names(shared) %in% c("revive", "revive_days")
+    }
     fixed <- shared[takes]
     dropped[[m]] <- as.character(names(shared)[!takes])
     if (!is.null(args[[m]])) {
