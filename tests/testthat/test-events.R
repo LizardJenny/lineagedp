@@ -109,3 +109,18 @@ test_that("updates join the closures; static and weekly baselines have none", {
   expect_s3_class(lineage_baseline(d$data, d$date)$closed, "data.frame")
   expect_null(lineage_baseline(d$data, d$date, method = "static")$closed)
 })
+
+test_that("the timeline and flow mark a death at the lineage's last slice", {
+  d <- events_panel()
+  fit <- lineage_fit(d$data, d$date)
+  ev <- lineage_events(fit)
+  dead <- ev[ev$event == "death", ]
+  expect_gt(nrow(dead), 0)
+  tl <- timeline_table(fit, NULL, top = 100, min_n = 5)$events
+  tl <- tl[tl$event == "death", ]
+  expect_equal(tl$slice, dead$last_seen[match(tl$lineage, dead$lineage)])
+  expect_equal(tl$date, fit$slices$from[tl$slice])
+  fl <- flow_table(fit, NULL, top = 100, min_n = 5)$marks
+  fl <- fl[fl$event == "death", ]
+  expect_equal(fl$slice, dead$last_seen[match(fl$lineage, dead$lineage)] + 1L)
+})

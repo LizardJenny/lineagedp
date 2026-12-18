@@ -7,7 +7,8 @@
   only. Deaths used to be the last slice with observations; that slice is now the new `last_seen` column,
   and fits that do not record closures (made by earlier versions, and the static and weekly baselines)
   keep the old rule. Fits record their closures in a new `closed` table, and `lineage_update()` joins
-  them. The timeline and flow plots and `summary()` follow the new deaths.
+  them. `summary()` counts the new deaths; the timeline and flow plots still mark a death where the
+  lineage's line or band ends, at `last_seen`.
 
 * `predict()` stops with an error when given `label` for a fit made with `label_accuracy` or with several
   labels per observation: its label term is the flat prior's for one label, which is not those fits'.
