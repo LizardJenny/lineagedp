@@ -34,7 +34,8 @@ lineage_ncrp(
   split_merge = 0,
   split_scans = 2,
   holdout = NULL,
-  seed = 1
+  seed = 1,
+  rng = c("mersenne-twister", "mulberry32")
 )
 }
 \arguments{
@@ -122,8 +123,13 @@ sweeps (0: run every sweep).}
 them by their log predictive probability (items and tree only), before
 (\code{ahead}) and after (\code{within}) their slice.}
 
-\item{seed}{Seed for the sampler. The same data and seed always give the same
+\item{seed}{Seed for the sampler: a whole number from 0 to 2^31 - 1 (2^32 - 1
+with \code{rng = "mulberry32"}). The same data and seed always give the same
 fit.}
+
+\item{rng}{The sampler's random number generator: \code{"mersenne-twister"} (R's
+default generator) or \code{"mulberry32"} (the one of versions up to 0.4.1); see
+the Random numbers section of \code{\link[=lineage_fit]{lineage_fit()}}.}
 }
 \value{
 A \code{lineage_ncrp} object, a list with

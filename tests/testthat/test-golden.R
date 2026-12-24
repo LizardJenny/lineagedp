@@ -2,7 +2,8 @@ skip_if_not_installed("jsonlite")
 
 fit_golden <- function(g, label = g$name, ...) {
   # smoothing = "all" is the JavaScript's model (the whole data's items and
-  # labels in every slice); it keeps the full carry for silent lineages.
+  # labels in every slice); it keeps the full carry for silent lineages,
+  # and mulberry32 is its random number generator.
   lineage_fit(
     g$data,
     g$date,
@@ -11,6 +12,7 @@ fit_golden <- function(g, label = g$name, ...) {
     part_weights = g$part_weights,
     smoothing = "all",
     dormant_half_life = Inf,
+    rng = "mulberry32",
     ...
   )
 }

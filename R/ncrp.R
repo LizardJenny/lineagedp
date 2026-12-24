@@ -136,8 +136,11 @@ lineage_ncrp <- function(
   split_merge = 0,
   split_scans = 2,
   holdout = NULL,
-  seed = 1
+  seed = 1,
+  rng = c("mersenne-twister", "mulberry32")
 ) {
+  rng <- match.arg(rng)
+  check_seed(seed, rng)
   for (arg in c(
     "carry",
     "half_life",
@@ -258,37 +261,41 @@ lineage_ncrp <- function(
   x <- row_weights(data, item_weights, part_weights)
   token <- paste(row_parts(data), as.character(data$item), sep = "\r")
 
-  out <- dp_ncrp_cpp(
-    row_obs = match(as.character(data$obs), ids) - 1L,
-    row_key = token,
-    row_x = x,
-    n = n,
-    name_ptr = as.integer(name_ptr),
-    name_idx = as.integer(unlist(name_ids)),
-    Ld_in = as.integer(Ld),
-    top_in = top_id,
-    day = as.numeric(dates),
-    held_in = held,
-    t0 = t0,
-    slice_days = slice_days,
-    half_life = half_life,
-    tight = carry,
-    gamma = gamma,
-    lambda = lambda,
-    nu = stop,
-    stop_strength = stop_strength,
-    stop_carry = if (is.null(stop_carry)) 0 else stop_carry,
-    base = base,
-    beta = beta,
-    label_weight = label_weight,
-    label_beta = label_beta,
-    max_depth = as.integer(max_depth),
-    min_mass = min_mass,
-    sweeps = as.integer(sweeps),
-    stop_after = as.integer(stop_after),
-    split_merge = as.integer(split_merge),
-    sm_scans = as.integer(split_scans),
-    seed = seed
+  out <- with_sampler_rng(
+    rng,
+    seed,
+    dp_ncrp_cpp(
+      row_obs = match(as.character(data$obs), ids) - 1L,
+      row_key = token,
+      row_x = x,
+      n = n,
+      name_ptr = as.integer(name_ptr),
+      name_idx = as.integer(unlist(name_ids)),
+      Ld_in = as.integer(Ld),
+      top_in = top_id,
+      day = as.numeric(dates),
+      held_in = held,
+      t0 = t0,
+      slice_days = slice_days,
+      half_life = half_life,
+      tight = carry,
+      gamma = gamma,
+      lambda = lambda,
+      nu = stop,
+      stop_strength = stop_strength,
+      stop_carry = if (is.null(stop_carry)) 0 else stop_carry,
+      base = base,
+      beta = beta,
+      label_weight = label_weight,
+      label_beta = label_beta,
+      max_depth = as.integer(max_depth),
+      min_mass = min_mass,
+      sweeps = as.integer(sweeps),
+      stop_after = as.integer(stop_after),
+      split_merge = as.integer(split_merge),
+      sm_scans = as.integer(split_scans),
+      mulberry_seed = mulberry_seed(rng, seed)
+    )
   )
 
   # node table; nodes renumbered 1, 2, ... in the order they were opened, root
@@ -393,6 +400,7 @@ lineage_ncrp <- function(
         split_merge = split_merge,
         anchored = !is.null(top),
         seed = seed,
+        rng = rng,
         levels_used = levels_used,
         vocabulary = out$V,
         delta = out$delta

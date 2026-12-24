@@ -643,8 +643,7 @@ void recompute(Engine& e, std::vector<Node>& nodes, std::vector<Stat>& stats,
 
 int bhc_random(Engine& e, Engine& es, const std::vector<int>& ids,
                std::vector<Node>& nodes, std::vector<Stat>& stats,
-               double log_alpha, int m, int min_side, Mulberry& rng,
-               int depth) {
+               double log_alpha, int m, int min_side, Uniform& rng, int depth) {
   if (static_cast<int>(ids.size()) <= m || depth > 60)
     return bhc_exact(e, ids, nodes, stats, log_alpha, false);
   // draw m at random
@@ -795,8 +794,8 @@ int option_threads() {
 // [[Rcpp::export]]
 List bhc_cpp(List obs_tok, List obs_lev, IntegerVector slice, NumericVector w,
              NumericVector prior, int L, List groups, double alpha,
-             double carry, double delta, int m, double seed, bool fast = false,
-             int min_side = 1) {
+             double carry, double delta, int m, double mulberry_seed,
+             bool fast = false, int min_side = 1) {
   Data d;
   d.n = obs_tok.size();
   d.V = w.size();
@@ -846,7 +845,7 @@ List bhc_cpp(List obs_tok, List obs_lev, IntegerVector slice, NumericVector w,
   Engine e(d);
   Engine es(dstat);
   const double log_alpha = std::log(alpha);
-  Mulberry rng(static_cast<uint32_t>(seed));
+  Uniform rng(mulberry_seed);
   List out(groups.size());
   for (R_xlen_t g = 0; g < groups.size(); g++) {
     IntegerVector gr = groups[g];
@@ -898,7 +897,7 @@ List bhc_cpp(List obs_tok, List obs_lev, IntegerVector slice, NumericVector w,
 // Log predictive of each observation in `x` (0-based) under the static
 // likelihood of each cluster in `clusters` (list of 0-based observation
 // vectors): log f(S + x) - log f(S). Returns a matrix x by clusters.
-// [[Rcpp::export]]
+// [[Rcpp::export(rng = false)]]
 NumericMatrix bhc_predict_cpp(List obs_tok, List obs_lev, NumericVector w,
                               NumericVector prior, int L, List clusters,
                               IntegerVector x) {

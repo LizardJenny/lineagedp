@@ -59,11 +59,21 @@ test_that("sweeps must be a finite whole number", {
   expect_error(lineage_fit(sim$data, sim$info$date, sweeps = 2.5), "sweeps")
 })
 
-test_that("restarts whose seeds would pass 2^32 stop before any run", {
+test_that("restarts whose seeds the generator can't take stop before any run", {
   sim <- simulate_lineages(weeks = 3, obs_per_week = 10, seed = 1)
   expect_error(
-    lineage_fit(sim$data, sim$info$date, seed = 2^32 - 10, restarts = 2),
-    "2\\^32"
+    lineage_fit(sim$data, sim$info$date, seed = 2^31 - 10, restarts = 2),
+    "below 2\\^31"
+  )
+  expect_error(
+    lineage_fit(
+      sim$data,
+      sim$info$date,
+      seed = 2^32 - 10,
+      restarts = 2,
+      rng = "mulberry32"
+    ),
+    "below 2\\^32"
   )
 })
 

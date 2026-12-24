@@ -81,6 +81,9 @@
 #' @param holdout Optional logical vector by observation: left out of the tree,
 #'   then placed and scored.
 #' @param seed Seed for randomized BHC.
+#' @param rng The sampler's random number generator: `"mersenne-twister"` (R's
+#'   default generator) or `"mulberry32"` (the one of versions up to 0.4.1); see
+#'   the Random numbers section of [lineage_fit()].
 #' @return An object of class `lineage_bhc`: `obs` (`obs`, `lineage`, `node`,
 #'   `depth`, `path`, `cluster`, `held_out`), `nodes` (`node`, `parent`,
 #'   `group`, `depth`, `path`, `n`, `children`, `logr`, `strength`), `heldout`
@@ -124,8 +127,10 @@ lineage_bhc <- function(
   min_size = 5,
   exact_max = 1500,
   holdout = NULL,
-  seed = 1
+  seed = 1,
+  rng = c("mersenne-twister", "mulberry32")
 ) {
+  rng <- match.arg(rng)
   stopifnot(
     is.data.frame(data),
     all(c("obs", "item", "count") %in% names(data))
@@ -156,6 +161,7 @@ lineage_bhc <- function(
       call. = FALSE
     )
   }
+  check_seed(seed, rng)
   item_weights <- check_weights(item_weights, "item_weights")
   part_weights <- check_weights(part_weights, "part_weights")
 
@@ -241,22 +247,27 @@ lineage_bhc <- function(
       next
     }
     pr <- prior_for(fitted)
-    res <- bhc_cpp(
-      tok,
-      lev,
-      slice,
-      as.numeric(fw),
-      pr,
-      as.integer(levels),
-      list(fitted - 1L),
-      alpha,
-      carry,
-      delta,
-      if (length(fitted) > exact_max) as.integer(exact_max) else 0L,
+    trees <- with_sampler_rng(
+      rng,
       seed,
-      isTRUE(getOption("lineagedp.bhc_fast", FALSE)),
-      as.integer(max(1, min_size))
-    )[[1]]
+      bhc_cpp(
+        tok,
+        lev,
+        slice,
+        as.numeric(fw),
+        pr,
+        as.integer(levels),
+        list(fitted - 1L),
+        alpha,
+        carry,
+        delta,
+        if (length(fitted) > exact_max) as.integer(exact_max) else 0L,
+        mulberry_seed(rng, seed),
+        isTRUE(getOption("lineagedp.bhc_fast", FALSE)),
+        as.integer(max(1, min_size))
+      )
+    )
+    res <- trees[[1]]
     tr <- bhc_shape(
       res,
       fitted,
@@ -315,6 +326,7 @@ lineage_bhc <- function(
         min_size = min_size,
         exact_max = exact_max,
         seed = seed,
+        rng = rng,
         within_lineage = !is.null(fit)
       )
     ),

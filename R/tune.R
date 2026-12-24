@@ -208,7 +208,8 @@
 #' @param heldout_type `"ahead"` (scored before the observation's slice is
 #'   fitted) or `"within"`.
 #' @param seeds Seeds of the sampler; every configuration is fitted with each.
-#'   `"stability"` needs two or more.
+#'   `"stability"` needs two or more. The sampler's random number generator,
+#'   `rng`, can be given in `...`.
 #' @param select How to pick the recommended configuration: `"balanced"`,
 #'   `"first"` or a function; see the recommendation section.
 #' @param cores Fits run at once; see the Parallel fits section.
@@ -1625,7 +1626,8 @@ check_space <- function(space, target, model, fixed) {
       "cores",
       "verbose",
       "...",
-      "method"
+      "method",
+      "rng"
     )
   )
   unknown <- setdiff(names(space), allowed)

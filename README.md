@@ -568,7 +568,9 @@ for examples and tests.
 The package began as a port of the paper's earlier JavaScript sampler.
 `smoothing = "all"` with `dormant_half_life = Inf` reproduces that
 implementation's model, and the golden tests in `tests/testthat` check the
-package against its output for the same seed.
+package against its output for the same seed, with `rng = "mulberry32"`, the
+random number generator that implementation used. By default the samplers draw
+from R's Mersenne Twister.
 
 ## Development
 

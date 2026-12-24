@@ -89,7 +89,8 @@ with \code{seed}), or a logical vector laid out like \code{date}.}
 fitted) or \code{"within"}.}
 
 \item{seeds}{Seeds of the sampler; every configuration is fitted with each.
-\code{"stability"} needs two or more.}
+\code{"stability"} needs two or more. The sampler's random number generator,
+\code{rng}, can be given in \code{...}.}
 
 \item{select}{How to pick the recommended configuration: \code{"balanced"},
 \code{"first"} or a function; see the recommendation section.}

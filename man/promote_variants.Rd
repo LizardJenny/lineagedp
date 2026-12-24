@@ -13,7 +13,8 @@ promote_variants(
   signature = 5,
   hi = 0.75,
   lo = 0.15,
-  seed = 1
+  seed = 1,
+  rng = c("mersenne-twister", "mulberry32")
 )
 }
 \arguments{
@@ -34,7 +35,8 @@ items can be signature items.}
 
 \item{hi, lo}{Shares that make an item a signature item (see Details).}
 
-\item{seed}{Seed for the pooled variants pass, when \code{variants} is a fit.}
+\item{seed, rng}{Seed and random number generator of the pooled variants pass,
+when \code{variants} is a fit; see \code{\link[=lineage_variants]{lineage_variants()}}.}
 }
 \value{
 A list with:

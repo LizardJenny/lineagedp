@@ -136,8 +136,10 @@ lineage_tree <- function(
   min_size = 5,
   seed = 1,
   cores = 1,
-  holdout = NULL
+  holdout = NULL,
+  rng = c("mersenne-twister", "mulberry32")
 ) {
+  rng <- match.arg(rng)
   lin <- lineage_table(fit)
   stopifnot(
     is.data.frame(data),
@@ -185,6 +187,7 @@ lineage_tree <- function(
     is_whole(cores) && cores >= 1,
     "`cores` must be a whole number, 1 or more"
   )
+  check_seed(seed, rng)
   item_weights <- check_weights(item_weights, "item_weights")
   part_weights <- check_weights(part_weights, "part_weights")
 
@@ -250,7 +253,8 @@ lineage_tree <- function(
       min_mass = min_mass,
       sweeps = sweeps,
       min_size = min_size,
-      seed = seed
+      seed = seed,
+      rng = rng
     )
   }
   gate_settings <- list(
@@ -421,7 +425,8 @@ lineage_tree <- function(
     min_mass = min_mass,
     sweeps = sweeps,
     min_size = min_size,
-    seed = seed
+    seed = seed,
+    rng = rng
   )
   structure(
     list(

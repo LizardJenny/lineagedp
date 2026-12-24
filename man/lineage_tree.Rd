@@ -35,7 +35,8 @@ lineage_tree(
   min_size = 5,
   seed = 1,
   cores = 1,
-  holdout = NULL
+  holdout = NULL,
+  rng = c("mersenne-twister", "mulberry32")
 )
 }
 \arguments{
@@ -114,6 +115,10 @@ same seed, so the answer does not depend on \code{cores}.}
 leave out of growing the tree. Each is then placed in the tree and scored
 (\code{heldout} in the value), which is how \code{\link[=lineage_tune]{lineage_tune()}} compares trees
 without ground truth. They keep the lineage \code{fit} gives them.}
+
+\item{rng}{The sampler's random number generator: \code{"mersenne-twister"} (R's
+default generator) or \code{"mulberry32"} (the one of versions up to 0.4.1); see
+the Random numbers section of \code{\link[=lineage_fit]{lineage_fit()}}.}
 }
 \value{
 An object of class \code{lineage_tree}, a list with:

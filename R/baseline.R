@@ -121,9 +121,11 @@ lineage_baseline <- function(
   link_threshold = 0.39,
   memory = 8,
   min_size = 5,
-  smoothing = c("forward", "all")
+  smoothing = c("forward", "all"),
+  rng = c("mersenne-twister", "mulberry32")
 ) {
   method <- match.arg(method)
+  rng <- match.arg(rng)
   smoothing <- match.arg(smoothing)
   stopifnot(is.data.frame(data))
   if (!all(c("obs", "item", "count") %in% names(data))) {
@@ -164,6 +166,7 @@ lineage_baseline <- function(
     min_mass = min_mass,
     sweeps = sweeps,
     seed = seed,
+    rng = rng,
     holdout = holdout,
     # a baseline cannot be continued (as_baseline() drops the state), so the
     # sampler does not build it

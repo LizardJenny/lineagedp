@@ -1,5 +1,15 @@
 # lineagedp (development version)
 
+* The samplers now draw from R's own random number generator, the Mersenne Twister, instead of mulberry32,
+  which repeats after 2^32 draws and never gives about a third of the 32-bit values. **A seed therefore gives
+  a different fit than before.** The new argument `rng = "mulberry32"` of `lineage_fit()`,
+  `lineage_baseline()`, `lineage_variants()`, `promote_variants()`, `lineage_tree()`, `lineage_ncrp()` and
+  `lineage_bhc()` repeats earlier fits bit for bit; `lineage_tune()`, `tune_compare()` and `lineage_seeds()`
+  pass it on from `...`. The generator is set from `seed` in the same way whatever `RNGkind()` the session
+  uses, and the session's random number stream is left as it was. `lineage_update()` goes on with the
+  generator of the fit, which for fits made by earlier versions is mulberry32. Seeds go up to 2^31 - 1 (as
+  before, 2^32 - 1 with mulberry32), and every one of these functions now checks its seed.
+
 * `lineage_events()` dates a death when the lineage can no longer come back as itself: the slice at whose
   end the sampler closed it, because its carried size fell below `min_mass` outside the revival pool, or
   because it was in the pool longer than `revive_max_days`. Until then a quiet lineage is dormant: one

@@ -11,6 +11,7 @@ fit_merge <- function(g, ...) {
     part_weights = g$part_weights,
     merge = TRUE,
     smoothing = "all",
+    rng = "mulberry32",
     ...
   )
 }

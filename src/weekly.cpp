@@ -23,7 +23,7 @@ using namespace Rcpp;
 // order, sums of 0 or less dropped, and the rest divided by their total.
 // Returns the mixes packed: observation i's are entries start[i] to start[i +
 // 1] - 1 (0-based).
-// [[Rcpp::export]]
+// [[Rcpp::export(rng = false)]]
 List weekly_obs_mixes_cpp(IntegerVector obs, IntegerVector tok, NumericVector x,
                           int n_obs) {
   const R_xlen_t n = obs.size();
@@ -64,7 +64,7 @@ List weekly_obs_mixes_cpp(IntegerVector obs, IntegerVector tok, NumericVector x,
 // The mix of each cluster: its observations' mixes (in the order given) added
 // up per token, in that order, then divided by their total. `members`: a list
 // of 1-based observation numbers per cluster.
-// [[Rcpp::export]]
+// [[Rcpp::export(rng = false)]]
 List weekly_centres_cpp(List members, IntegerVector start, IntegerVector tok,
                         NumericVector val) {
   const int n_clusters = members.size();
@@ -108,7 +108,7 @@ List weekly_centres_cpp(List members, IntegerVector start, IntegerVector tok,
 
 // Hellinger distances between each mix in `rows` and each in `cols` (1 if
 // either is empty).
-// [[Rcpp::export]]
+// [[Rcpp::export(rng = false)]]
 NumericMatrix weekly_costs_cpp(List rows, List cols) {
   const int nr = rows.size(), nc = cols.size();
   NumericMatrix cost(nr, nc);
@@ -154,7 +154,7 @@ NumericMatrix weekly_costs_cpp(List rows, List cols) {
 // Hungarian algorithm (Kuhn-Munkres) on a rectangular cost matrix: for each
 // row, the column it is assigned (0 if none). Step for step the R version
 // (hungarian_r() in R/baseline.R).
-// [[Rcpp::export]]
+// [[Rcpp::export(rng = false)]]
 IntegerVector weekly_hungarian_cpp(NumericMatrix cost) {
   const int n = cost.nrow(), m = cost.ncol();
   IntegerVector out(n);

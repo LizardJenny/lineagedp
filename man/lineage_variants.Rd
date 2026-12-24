@@ -30,7 +30,8 @@ lineage_variants(
   seed = 1,
   cores = 1,
   verbose = FALSE,
-  carry_items = c("all", "asked")
+  carry_items = c("all", "asked"),
+  rng = c("mersenne-twister", "mulberry32")
 )
 }
 \arguments{
@@ -105,6 +106,10 @@ present in each slice and gives items seen for the first time the same
 prior in every variant, so a change in the item set (a survey's new
 questions) does not cut a lineage into variants by era. Ignored by the
 pooled pass.}
+
+\item{rng}{The sampler's random number generator: \code{"mersenne-twister"} (R's
+default generator) or \code{"mulberry32"} (the one of versions up to 0.4.1); see
+the Random numbers section of \code{\link[=lineage_fit]{lineage_fit()}}.}
 }
 \value{
 An object of class \code{lineage_variants}, a list with:

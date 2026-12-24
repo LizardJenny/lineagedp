@@ -2,15 +2,15 @@
 //
 // This is a port of the JavaScript implementation used for the paper
 // (dptemporal.js, plus the tokeniser, random number generator and lgamma of
-// dpcluster.js). The port is deliberately literal: same generator, same lgamma,
-// same order of summation, so that a given seed gives exactly the lineages the
-// JavaScript gives. Keep it that way when editing. Reordering a sum changes the
-// last bits of a log probability, which is enough to change a draw. The
-// JavaScript option `rho` (the decayed carried counts themselves, added on top
-// of the rescaled mix) is off in the paper and in lineage_fit();
-// lineage_baseline(method = "rcrp") turns it on with tight = 0, the plain
-// recurrent CRP. At rho = 0 every sum below is exactly what it was before rho
-// was ported. `base_strength` is off for lineage_fit() and on for
+// dpcluster.js). The port is deliberately literal: same lgamma, same order of
+// summation and, with rng = "mulberry32", same generator, so that a given seed
+// then gives exactly the lineages the JavaScript gives. Keep it that way when
+// editing. Reordering a sum changes the last bits of a log probability, which
+// is enough to change a draw. The JavaScript option `rho` (the decayed carried
+// counts themselves, added on top of the rescaled mix) is off in the paper and
+// in lineage_fit(); lineage_baseline(method = "rcrp") turns it on with tight =
+// 0, the plain recurrent CRP. At rho = 0 every sum below is exactly what it was
+// before rho was ported. `base_strength` is off for lineage_fit() and on for
 // lineage_variants() (the JavaScript's rcrpBuilds), which runs this same
 // sampler inside each lineage. Split-merge moves are on for lineage_variants()
 // and an option of lineage_fit() (off by default), with the split guard of the
@@ -275,7 +275,7 @@ List dp_temporal_cpp(
     NumericVector flux_day, double alpha, double beta, double label_beta,
     double label_weight, double slice_days, double half_life, double tight,
     double flux_tight, double flux_days, double min_mass, int sweeps,
-    double seed, double base_strength, int split_merge, int sm_scans,
+    double mulberry_seed, double base_strength, int split_merge, int sm_scans,
     double sm_near, int stop_after, double t0_in, int merge = 0,
     int merge_window = 3, int merge_min_weeks = 2, int merge_min_lists = 3,
     double merge_cos = 0.8, double merge_margin = 0,
@@ -430,7 +430,7 @@ List dp_temporal_cpp(
   // per-slice decay of carried mass
   const double delta = std::pow(0.5, slice_days / half_life);
   const double lgam_b = lgam(b);
-  Mulberry rng(static_cast<uint32_t>(seed));
+  Uniform rng(mulberry_seed);
 
   // czero[i][j]: the term for token j of observation i in a cluster that holds
   // none of it.
@@ -2168,7 +2168,10 @@ List dp_temporal_cpp(
   // kept, closed clusters as empty placeholders, so a resumed fit numbers and
   // orders its clusters as the uninterrupted fit does.
   if (resuming) {
-    rng.a = static_cast<uint32_t>(as<double>(resume["rng"]));
+    // R's generator is put back by with_sampler_rng(), before this call.
+    if (rng.use_mulberry) {
+      rng.mulberry.a = static_cast<uint32_t>(as<double>(resume["rng"]));
+    }
     const int nK = as<int>(resume["n_clusters"]);
     IntegerVector r_open = resume["open"];
     NumericVector r_mass = resume["mass"], r_ct = resume["carry_total"],
@@ -2872,6 +2875,8 @@ List dp_temporal_cpp(
   // (it draws no random number), so the state is the one the next slice would
   // start from; its merges are returned as pending, with the observations of
   // the last merge_window - 1 slices, which later merge steps still read.
+  // mulberry32's state is the one number `rng`; with R's generator
+  // fit_temporal() fills `rng` with the generator's state after this call.
   List state;
   if (keep_state) {
     List pending;
@@ -2949,7 +2954,8 @@ List dp_temporal_cpp(
       }
     }
     state = List::create(
-        _["start"] = T, _["t0"] = t0, _["rng"] = static_cast<double>(rng.a),
+        _["start"] = T, _["t0"] = t0,
+        _["rng"] = static_cast<double>(rng.mulberry.a),
         _["vocab"] = wrap(vocab_keys), _["L"] = L,
         _["n_clusters"] = static_cast<int>(K.size()), _["open"] = wrap(s_open),
         _["mass"] = wrap(s_mass), _["carry_total"] = wrap(s_ct),

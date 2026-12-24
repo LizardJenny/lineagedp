@@ -47,7 +47,8 @@ variants_args <- function(opts) {
     sweeps = split$splitSweeps %||% 30,
     min_size = split$minClusterSize %||% 5,
     evidence = split$evidence %||% 0.25,
-    seed = opts$seed %||% 1
+    seed = opts$seed %||% 1,
+    rng = "mulberry32"
   )
   args
 }
@@ -70,7 +71,8 @@ temporal_args <- function(opts) {
     min_mass = r$minMass %||% 0.05,
     sweeps = r$sweeps %||% 30,
     min_size = r$minSize %||% 5,
-    seed = opts$seed %||% 1
+    seed = opts$seed %||% 1,
+    rng = "mulberry32"
   )
 }
 promote_args <- function(opts) {
