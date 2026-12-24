@@ -75,6 +75,9 @@
 #' @param cores Temporal only: lineages fitted at once, in forked processes
 #'   (Unix only; elsewhere one at a time). Each lineage is fitted alone with the
 #'   same seed, so the answer does not depend on `cores`.
+#' @param rng The sampler's random number generator: `"mersenne-twister"` (R's
+#'   default generator) or `"mulberry32"` (the one of versions up to 0.4.1); see
+#'   the Random numbers section of [lineage_fit()].
 #' @param verbose Report progress: how many lineages will be split, then
 #'   (temporal) one line per lineage as it finishes, with its size, its
 #'   variants, the lineages done out of the total, the time elapsed and a rough
@@ -147,9 +150,11 @@ lineage_variants <- function(
   seed = 1,
   cores = 1,
   verbose = FALSE,
-  carry_items = c("all", "asked")
+  carry_items = c("all", "asked"),
+  rng = c("mersenne-twister", "mulberry32")
 ) {
   method <- match.arg(method)
+  rng <- match.arg(rng)
   carry_items <- match.arg(carry_items)
   temporal <- method == "temporal"
   if (is.null(carry)) {
@@ -203,16 +208,7 @@ lineage_variants <- function(
   ) {
     stop("`split_near` must be a number from 0 to 1", call. = FALSE)
   }
-  if (
-    !(is.numeric(seed) &&
-      length(seed) == 1 &&
-      is.finite(seed) &&
-      seed >= 0 &&
-      seed < 2^32 &&
-      seed == floor(seed))
-  ) {
-    stop("`seed` must be a whole number from 0 to 2^32 - 1", call. = FALSE)
-  }
+  check_seed(seed, rng)
   if (
     !(is.numeric(cores) &&
       length(cores) == 1 &&
@@ -270,6 +266,7 @@ lineage_variants <- function(
         sweeps = sweeps,
         min_size = min_size,
         seed = seed,
+        rng = rng,
         carry_asked = as.integer(carry_items == "asked")
       )
     }
@@ -318,18 +315,22 @@ lineage_variants <- function(
       }
     }
   } else {
-    split <- split_variants_cpp(
-      row_obs = row_obs - 1L,
-      row_key = token,
-      row_x = x,
-      n = length(ids),
-      groups = lapply(groups, function(members) members - 1L),
-      alpha = alpha,
-      tight = carry,
-      init = as.integer(init),
-      sweeps = as.integer(sweeps),
-      min_size = as.integer(min_size),
-      seed = seed
+    split <- with_sampler_rng(
+      rng,
+      seed,
+      split_variants_cpp(
+        row_obs = row_obs - 1L,
+        row_key = token,
+        row_x = x,
+        n = length(ids),
+        groups = lapply(groups, function(members) members - 1L),
+        alpha = alpha,
+        tight = carry,
+        init = as.integer(init),
+        sweeps = as.integer(sweeps),
+        min_size = as.integer(min_size),
+        mulberry_seed = mulberry_seed(rng, seed)
+      )
     )
     split <- lapply(split, function(variants) {
       lapply(variants, function(members) members + 1L)
@@ -402,7 +403,13 @@ lineage_variants <- function(
   )
   params <- c(
     params,
-    list(sweeps = sweeps, min_size = min_size, seed = seed, split = big)
+    list(
+      sweeps = sweeps,
+      min_size = min_size,
+      seed = seed,
+      rng = rng,
+      split = big
+    )
   )
 
   structure(
@@ -435,6 +442,7 @@ temporal_variants <- function(
   sweeps,
   min_size,
   seed,
+  rng,
   carry_asked = 0L
 ) {
   n <- length(members)
@@ -448,35 +456,39 @@ temporal_variants <- function(
   rows <- unlist(obs_rows[members], use.names = FALSE)
   local <- rep.int(seq_along(members), lengths(obs_rows[members]))
 
-  out <- dp_temporal_cpp(
-    row_obs = local - 1L,
-    row_key = token[rows],
-    row_x = x[rows],
-    n_in = n,
-    y = rep(-1L, n),
-    L = 0L,
-    day = days[members],
-    held_in = logical(0),
-    flux_day = numeric(0),
-    alpha = alpha,
-    beta = beta,
-    label_beta = 0.5,
-    label_weight = 0,
-    slice_days = slice_days,
-    half_life = half_life,
-    tight = carry,
-    flux_tight = carry,
-    flux_days = 21,
-    min_mass = min_mass,
-    sweeps = as.integer(sweeps),
-    seed = seed,
-    base_strength = base,
-    split_merge = as.integer(split_merge),
-    sm_scans = as.integer(split_scans),
-    sm_near = split_near,
-    stop_after = as.integer(stop_after),
-    t0_in = NA_real_, # slices start on the lineage's earliest date
-    carry_asked = carry_asked
+  out <- with_sampler_rng(
+    rng,
+    seed,
+    dp_temporal_cpp(
+      row_obs = local - 1L,
+      row_key = token[rows],
+      row_x = x[rows],
+      n_in = n,
+      y = rep(-1L, n),
+      L = 0L,
+      day = days[members],
+      held_in = logical(0),
+      flux_day = numeric(0),
+      alpha = alpha,
+      beta = beta,
+      label_beta = 0.5,
+      label_weight = 0,
+      slice_days = slice_days,
+      half_life = half_life,
+      tight = carry,
+      flux_tight = carry,
+      flux_days = 21,
+      min_mass = min_mass,
+      sweeps = as.integer(sweeps),
+      mulberry_seed = mulberry_seed(rng, seed),
+      base_strength = base,
+      split_merge = as.integer(split_merge),
+      sm_scans = as.integer(split_scans),
+      sm_near = split_near,
+      stop_after = as.integer(stop_after),
+      t0_in = NA_real_, # slices start on the lineage's earliest date
+      carry_asked = carry_asked
+    )
   )
 
   # Variants in order of their first observation, then biggest first (ties keep
@@ -551,7 +563,8 @@ variant_days <- function(fit, date, ids) {
 #' @param min_n A variant needs at least this many observations to be promoted.
 #' @param signature Signature items each side needs.
 #' @param hi,lo Shares that make an item a signature item (see Details).
-#' @param seed Seed for the pooled variants pass, when `variants` is a fit.
+#' @param seed,rng Seed and random number generator of the pooled variants pass,
+#'   when `variants` is a fit; see [lineage_variants()].
 #'
 #' @return A list with:
 #' \describe{
@@ -584,8 +597,10 @@ promote_variants <- function(
   signature = 5,
   hi = 0.75,
   lo = 0.15,
-  seed = 1
+  seed = 1,
+  rng = c("mersenne-twister", "mulberry32")
 ) {
+  rng <- match.arg(rng)
   if (!inherits(variants, "lineage_variants")) {
     variants <- lineage_variants(
       variants,
@@ -593,7 +608,8 @@ promote_variants <- function(
       item_weights,
       part_weights,
       method = "pooled",
-      seed = seed
+      seed = seed,
+      rng = rng
     )
   }
   item_weights <- check_weights(item_weights, "item_weights")

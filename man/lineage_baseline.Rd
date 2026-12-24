@@ -32,7 +32,8 @@ lineage_baseline(
   link_threshold = 0.39,
   memory = 8,
   min_size = 5,
-  smoothing = c("forward", "all")
+  smoothing = c("forward", "all"),
+  rng = c("mersenne-twister", "mulberry32")
 )
 }
 \arguments{
@@ -99,7 +100,8 @@ carries.}
 
 \item{sweeps}{Gibbs sweeps per slice.}
 
-\item{seed}{Seed for the sampler. The same data and seed always give the same
+\item{seed}{Seed for the sampler: a whole number from 0 to 2^31 - 1 (2^32 - 1
+with \code{rng = "mulberry32"}). The same data and seed always give the same
 fit.}
 
 \item{holdout}{Optional observations to leave out and score, as for
@@ -111,6 +113,10 @@ distance accepted as a link (0 to 1), how many slices back a lineage can
 still be matched, and the smallest cluster linked.}
 
 \item{smoothing}{As for \code{\link[=lineage_fit]{lineage_fit()}} (\code{"rcrp"} only).}
+
+\item{rng}{The sampler's random number generator: \code{"mersenne-twister"} (R's
+default generator) or \code{"mulberry32"} (the one of versions up to 0.4.1); see
+the Random numbers section of \code{\link[=lineage_fit]{lineage_fit()}}.}
 }
 \value{
 A \code{lineage_fit} with the extra class \code{lineage_baseline}.

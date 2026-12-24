@@ -208,7 +208,8 @@
 #' @param heldout_type `"ahead"` (scored before the observation's slice is
 #'   fitted) or `"within"`.
 #' @param seeds Seeds of the sampler; every configuration is fitted with each.
-#'   `"stability"` needs two or more.
+#'   `"stability"` needs two or more. The sampler's random number generator,
+#'   `rng`, can be given in `...`.
 #' @param select How to pick the recommended configuration: `"balanced"`,
 #'   `"first"` or a function; see the recommendation section.
 #' @param cores Fits run at once; see the Parallel fits section.
@@ -1625,7 +1626,8 @@ check_space <- function(space, target, model, fixed) {
       "cores",
       "verbose",
       "...",
-      "method"
+      "method",
+      "rng"
     )
   )
   unknown <- setdiff(names(space), allowed)
@@ -2130,9 +2132,18 @@ run_jobs <- function(xs, fn, cores, backend, progress = NULL) {
           call. = FALSE
         )
       }
-      future.apply::future_lapply(xs, fn, future.seed = TRUE)
+      future_jobs(xs, fn)
     }
   )
+}
+
+# future_lapply() that leaves the session's random number stream as it was. With
+# future.seed = TRUE, which keeps future from warning about the fits' draws, it
+# would move the stream on. Each fit sets its generator from its own seed.
+future_jobs <- function(xs, fn) {
+  caller <- session_rng()
+  on.exit(restore_session_rng(caller))
+  future.apply::future_lapply(xs, fn, future.seed = TRUE)
 }
 
 # run_jobs() with a progress callback, `progress(i, result)`, called in this
@@ -2168,9 +2179,7 @@ run_jobs_progress <- function(xs, fn, cores, backend, progress) {
     apply_batch <- function(b) parallel::parLapplyLB(cl, b, fn)
     width <- cores
   } else {
-    apply_batch <- function(b) {
-      future.apply::future_lapply(b, fn, future.seed = TRUE)
-    }
+    apply_batch <- function(b) future_jobs(b, fn)
     width <- max(1L, as.integer(future::nbrOfWorkers()))
   }
   out <- vector("list", length(xs))

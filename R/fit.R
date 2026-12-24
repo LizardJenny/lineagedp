@@ -50,9 +50,10 @@
 #'
 #' With `smoothing = "all"`, every slice is smoothed over all the data's items
 #' and labels, as in the paper's JavaScript, which it reproduces to the last
-#' draw with `dormant_half_life = Inf`. An item first seen late in the data then changes the earlier slices a
-#' little, so such a fit cannot be continued. The two give the same fit when
-#' every item and label is seen in the first slice.
+#' draw with `dormant_half_life = Inf` and `rng = "mulberry32"`. An item first
+#' seen late in the data then changes the earlier slices a little, so such a fit
+#' cannot be continued. The two give the same fit when every item and label is
+#' seen in the first slice.
 #'
 #' @section Weights:
 #' All domain knowledge enters through weights; with none, every copy of every
@@ -240,6 +241,18 @@
 #' observation's most probable class, and the next slice carries that mode. With
 #' restarts, the log joints compared are then those of modes rather than of
 #' single draws.
+#' @section Random numbers:
+#' The sampler draws from R's Mersenne Twister (Matsumoto and Nishimura 1998),
+#' set from `seed` at the start of each run. It does so whatever generator the
+#' session uses, and leaves the session's own random number stream as it was, so
+#' a fit neither depends on nor changes the random numbers drawn around it.
+#' Restarts, and fits run in parallel, are each set from their own seed, so they
+#' are the same in any order and on any number of processes.
+#'
+#' Versions up to 0.4.1 drew from mulberry32, a small generator that repeats
+#' after 2^32 draws and gives only 44% of the 32-bit values. Its fits can be
+#' repeated, to the last draw, with `rng = "mulberry32"`. A seed gives different
+#' fits with the two generators, as two seeds do.
 #'
 #' @param data A data frame with one row per item of each observation: columns
 #'   `obs` (the observation's id), `item` and `count`, and optionally `part`
@@ -355,7 +368,8 @@
 #'   one at a time after the first slice (see the Labels section).
 #' @param min_mass A cluster whose carried mass falls below this is closed.
 #' @param sweeps Gibbs sweeps per slice.
-#' @param seed Seed for the sampler. The same data and seed always give the same
+#' @param seed Seed for the sampler: a whole number from 0 to 2^31 - 1 (2^32 - 1
+#'   with `rng = "mulberry32"`). The same data and seed always give the same
 #'   fit.
 #' @param merge Join lineages that run side by side as one (see the Merges
 #'   section). Off by default.
@@ -404,6 +418,9 @@
 #' @param restarts Independent runs of the sampler; the one with the highest log
 #'   joint is kept (see the Restarts section). 1, the default, is the single run
 #'   at `seed`.
+#' @param rng The sampler's random number generator: `"mersenne-twister"` (R's
+#'   default generator) or `"mulberry32"` (the one of versions up to 0.4.1); see
+#'   the Random numbers section of [lineage_fit()].
 #' @param holdout Optional logical vector, laid out like `date`: observations to
 #'   leave out of the fit and score by their log predictive probability
 #'   (`heldout` in the value). Comparing these scores across settings is the way
@@ -456,7 +473,7 @@
 #'   \item{`state`}{The state the sampler ended in, for [lineage_update()] to
 #'     continue the fit with later observations and for [predict.lineage_fit()]:
 #'     the lineages still open with their carried item and label counts, the
-#'     random number generator and the vocabulary. Keeping it changes no
+#'     random number generator's state and the vocabulary. Keeping it changes no
 #'     result.} }
 #'
 #' @seealso [lineage_update()] to add later observations to a fit, [lineages()]
@@ -538,8 +555,10 @@ lineage_fit <- function(
   split_guard_drop = NULL,
   carry_items = c("all", "asked"),
   smoothing = c("forward", "all"),
-  verbose = FALSE
+  verbose = FALSE,
+  rng = c("mersenne-twister", "mulberry32")
 ) {
+  rng <- match.arg(rng)
   if (
     !(is.numeric(restarts) &&
       length(restarts) == 1 &&
@@ -550,17 +569,9 @@ lineage_fit <- function(
     stop("`restarts` must be a whole number, 1 or more", call. = FALSE)
   }
   warn_unknown_weights(data, item_weights, part_weights)
-  # Restart r runs from seed + 100000 (r - 1); check the last one up front,
-  # rather than fail after the earlier runs have taken their time.
-  if (
-    restarts > 1 &&
-      is.numeric(seed) &&
-      length(seed) == 1 &&
-      is.finite(seed) &&
-      seed + 100000 * (restarts - 1) >= 2^32
-  ) {
-    stop("`seed + 100000 * (restarts - 1)` must stay below 2^32", call. = FALSE)
-  }
+  # The last restart's seed is checked up front, rather than fail after the
+  # earlier runs have taken their time.
+  check_seed(seed, rng, restarts)
   run <- function(s) {
     fit_temporal(
       data = data,
@@ -619,16 +630,15 @@ lineage_fit <- function(
       split_guard_drop = split_guard_drop,
       carry_items = carry_items,
       smoothing = smoothing,
-      verbose = verbose
+      verbose = verbose,
+      rng = rng
     )
   }
   if (restarts == 1) {
     return(run(seed))
   }
-  # Restart r runs the sampler from seed + 100000 (r - 1), so restart 1 is the
-  # fit at `seed` itself, and the fit with the highest log joint (summed over
-  # slices) is kept.
-  seeds <- seed + 100000 * (seq_len(restarts) - 1)
+  # The fit with the highest log joint (summed over slices) is kept.
+  seeds <- restart_seeds(seed, restarts)
   runs <- lapply(seq_len(restarts), function(r) {
     if (verbose) {
       message(sprintf("restart %d/%d (seed %s)", r, restarts, format(seeds[r])))
@@ -724,7 +734,8 @@ fit_temporal <- function(
   verbose = FALSE,
   smoothing = c("forward", "all"),
   previous = NULL,
-  keep_state = TRUE
+  keep_state = TRUE,
+  rng = "mersenne-twister"
 ) {
   # The model's settings as given, for lineage_update() to continue the fit
   # with.
@@ -792,11 +803,7 @@ fit_temporal <- function(
     flux_prior,
     flux_dates
   )
-  # The sampler's generator takes a 32-bit unsigned seed.
-  stop_unless(
-    is_whole(seed) && seed >= 0 && seed < 2^32,
-    "`seed` must be a whole number from 0 to 2^32 - 1"
-  )
+  check_seed(seed, rng)
   stop_unless(is_flag(merge), "`merge` must be TRUE or FALSE")
   stop_unless(is_flag(group_start), "`group_start` must be TRUE or FALSE")
   names_guard <- check_merge_settings(
@@ -986,82 +993,90 @@ fit_temporal <- function(
     )
   }
 
-  out <- dp_temporal_cpp(
-    row_obs = row_i - 1L,
-    row_key = token,
-    row_x = x,
-    n_in = n,
-    y = as.integer(y),
-    L = length(labels_used),
-    day = as.numeric(dates),
-    held_in = held,
-    flux_day = flux_day,
-    alpha = alpha,
-    beta = beta,
-    label_beta = label_beta,
-    label_weight = label_weight,
-    slice_days = slice_days,
-    half_life = half_life,
-    tight = carry,
-    flux_tight = flux_carry,
-    quiet = list(
-      dormant_half_life = dormant_half_life,
-      revive = revive,
-      revive_days = revive_days,
-      revive_max_days = revive_max_days,
-      revive_min_obs = revive_min_obs,
-      revive_label_weight = revive_label_weight
-    ),
-    flux_days = flux_days,
-    min_mass = min_mass,
-    sweeps = as.integer(sweeps),
-    greedy = as.integer(greedy),
-    seed = seed,
-    base_strength = 0,
-    split_merge = as.integer(split_merge),
-    sm_scans = as.integer(split_scans),
-    sm_near = split_near,
-    stop_after = 0L,
-    t0_in = t0,
-    merge = as.integer(merge),
-    merge_window = as.integer(merge_window),
-    merge_min_weeks = as.integer(merge_min_weeks),
-    merge_min_lists = as.integer(merge_min_obs),
-    merge_cos = merge_cos,
-    merge_margin = merge_margin,
-    merge_evidence = merge_evidence,
-    merge_names = names_guard,
-    merge_names_min_lists = as.integer(merge_names_min),
-    sig_obs = as.integer(sig$obs),
-    sig_item = as.integer(sig$item),
-    guard = as.integer(!is.null(guard)),
-    guard_sig = if (is.null(guard)) 5L else as.integer(guard[["sig"]]),
-    guard_hi = if (is.null(guard)) 0.75 else guard[["hi"]],
-    guard_lo = if (is.null(guard)) 0.15 else guard[["lo"]],
-    group_start = as.integer(group_start),
-    lab_ptr = as.integer(labels$ptr),
-    lab_idx = as.integer(labels$idx),
-    acc_p = acc$p,
-    # Forward with the default strength (label_beta per name): per name in use,
-    # set slice by slice.
-    acc_c_in = if (acc_per_name) -label_beta else acc$strength,
-    acc_half = acc$half_life,
-    acc_day = acc$day,
-    rho = rho,
-    flux_detect = flux_detect,
-    flux_logodds = flux_logodds,
-    flux_temper = flux_temper,
-    pool_ptr = pool$ptr,
-    pool_idx = pool$idx,
-    pool_mass = pool$mass,
-    obs_w = if (is.null(w_obs)) numeric(0) else w_obs,
-    carry_asked = as.integer(carry_items == "asked"),
-    verbose = as.integer(isTRUE(verbose)),
-    resume_in = if (is.null(res)) NULL else res$sampler,
-    keep_state = as.integer(isTRUE(keep_state)),
-    forward = as.integer(forward),
-    lab_from = as.integer(lab_from)
-  )
+  # A continued fit goes on from the state the generator ended in.
+  rng_start <- if (is.null(res)) seed else res$sampler$rng
+  out <- with_sampler_rng(rng, rng_start, {
+    out <- dp_temporal_cpp(
+      row_obs = row_i - 1L,
+      row_key = token,
+      row_x = x,
+      n_in = n,
+      y = as.integer(y),
+      L = length(labels_used),
+      day = as.numeric(dates),
+      held_in = held,
+      flux_day = flux_day,
+      alpha = alpha,
+      beta = beta,
+      label_beta = label_beta,
+      label_weight = label_weight,
+      slice_days = slice_days,
+      half_life = half_life,
+      tight = carry,
+      flux_tight = flux_carry,
+      quiet = list(
+        dormant_half_life = dormant_half_life,
+        revive = revive,
+        revive_days = revive_days,
+        revive_max_days = revive_max_days,
+        revive_min_obs = revive_min_obs,
+        revive_label_weight = revive_label_weight
+      ),
+      flux_days = flux_days,
+      min_mass = min_mass,
+      sweeps = as.integer(sweeps),
+      greedy = as.integer(greedy),
+      mulberry_seed = mulberry_seed(rng, seed),
+      base_strength = 0,
+      split_merge = as.integer(split_merge),
+      sm_scans = as.integer(split_scans),
+      sm_near = split_near,
+      stop_after = 0L,
+      t0_in = t0,
+      merge = as.integer(merge),
+      merge_window = as.integer(merge_window),
+      merge_min_weeks = as.integer(merge_min_weeks),
+      merge_min_lists = as.integer(merge_min_obs),
+      merge_cos = merge_cos,
+      merge_margin = merge_margin,
+      merge_evidence = merge_evidence,
+      merge_names = names_guard,
+      merge_names_min_lists = as.integer(merge_names_min),
+      sig_obs = as.integer(sig$obs),
+      sig_item = as.integer(sig$item),
+      guard = as.integer(!is.null(guard)),
+      guard_sig = if (is.null(guard)) 5L else as.integer(guard[["sig"]]),
+      guard_hi = if (is.null(guard)) 0.75 else guard[["hi"]],
+      guard_lo = if (is.null(guard)) 0.15 else guard[["lo"]],
+      group_start = as.integer(group_start),
+      lab_ptr = as.integer(labels$ptr),
+      lab_idx = as.integer(labels$idx),
+      acc_p = acc$p,
+      # Forward with the default strength (label_beta per name): per name in use,
+      # set slice by slice.
+      acc_c_in = if (acc_per_name) -label_beta else acc$strength,
+      acc_half = acc$half_life,
+      acc_day = acc$day,
+      rho = rho,
+      flux_detect = flux_detect,
+      flux_logodds = flux_logodds,
+      flux_temper = flux_temper,
+      pool_ptr = pool$ptr,
+      pool_idx = pool$idx,
+      pool_mass = pool$mass,
+      obs_w = if (is.null(w_obs)) numeric(0) else w_obs,
+      carry_asked = as.integer(carry_items == "asked"),
+      verbose = as.integer(isTRUE(verbose)),
+      resume_in = if (is.null(res)) NULL else res$sampler,
+      keep_state = as.integer(isTRUE(keep_state)),
+      forward = as.integer(forward),
+      lab_from = as.integer(lab_from)
+    )
+    if (!is.null(out$state) && rng == "mersenne-twister") {
+      out$state$rng <- sampler_rng_state()
+    }
+    out
+  })
   # Ghost observations (see the sampler) follow the n given; only those n are
   # reported.
   out$z <- out$z[seq_len(n)]
@@ -1232,6 +1247,7 @@ fit_temporal <- function(
     sweeps = sweeps,
     greedy = greedy,
     seed = seed,
+    rng = rng,
     merge = merge,
     merge_settings = if (merge) {
       list(

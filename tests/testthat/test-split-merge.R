@@ -11,6 +11,7 @@ fit_split <- function(g, ...) {
     item_weights = g$item_weights,
     part_weights = g$part_weights,
     smoothing = "all",
+    rng = "mulberry32",
     ...
   )
 }

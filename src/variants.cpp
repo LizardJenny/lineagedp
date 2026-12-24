@@ -2,8 +2,9 @@
 // time.
 //
 // Port of splitBuilds in the JavaScript (dpcluster.js), kept literal for the
-// same reason as the temporal sampler: same generator, same lgamma, same order
-// of operations, so a seed gives the JavaScript's variants.
+// same reason as the temporal sampler: same lgamma, same order of operations
+// and, with rng = "mulberry32", same generator, so that a seed then gives the
+// JavaScript's variants.
 //
 // Within one lineage, each variant's item mix has prior Dirichlet(c * m), where
 // m is the lineage's own pooled item mix (smoothed with eps). So variants are
@@ -59,13 +60,13 @@ struct Variants {
 List split_variants_cpp(IntegerVector row_obs, CharacterVector row_key,
                         NumericVector row_x, int n, List groups, double alpha,
                         double tight, int init, int sweeps, int min_size,
-                        double seed) {
+                        double mulberry_seed) {
   int V = 0;
   const std::vector<Obs> obs = tokenise(row_obs, row_key, row_x, n, V);
   const double c = tight;
   const double eps = 0.01;
   // one stream across all lineages, in the order given
-  Mulberry rng(static_cast<uint32_t>(seed));
+  Uniform rng(mulberry_seed);
 
   List out(groups.size());
   for (R_xlen_t gi = 0; gi < groups.size(); gi++) {

@@ -62,7 +62,8 @@ lineage_fit(
   split_guard_drop = NULL,
   carry_items = c("all", "asked"),
   smoothing = c("forward", "all"),
-  verbose = FALSE
+  verbose = FALSE,
+  rng = c("mersenne-twister", "mulberry32")
 )
 }
 \arguments{
@@ -218,7 +219,8 @@ one at a time after the first slice (see the Labels section).}
 \item{greedy}{Greedy sweeps after the \code{sweeps} sampled ones in each slice
 (see the Restarts section). 0, the default, turns them off.}
 
-\item{seed}{Seed for the sampler. The same data and seed always give the same
+\item{seed}{Seed for the sampler: a whole number from 0 to 2^31 - 1 (2^32 - 1
+with \code{rng = "mulberry32"}). The same data and seed always give the same
 fit.}
 
 \item{restarts}{Independent runs of the sampler; the one with the highest log
@@ -280,6 +282,10 @@ the paper's model (see the Forward smoothing section).}
 the slice, its observations, the lineages used in it, the lineages still
 open (carried) and the time elapsed. Printing does not change the fit: a
 verbose fit is the same, to the last draw, as a quiet one.}
+
+\item{rng}{The sampler's random number generator: \code{"mersenne-twister"} (R's
+default generator) or \code{"mulberry32"} (the one of versions up to 0.4.1); see
+the Random numbers section of \code{\link[=lineage_fit]{lineage_fit()}}.}
 }
 \value{
 An object of class \code{lineage_fit}, a list with:
@@ -329,7 +335,7 @@ per-slice decay.}
 \item{\code{state}}{The state the sampler ended in, for \code{\link[=lineage_update]{lineage_update()}} to
 continue the fit with later observations and for \code{\link[=predict.lineage_fit]{predict.lineage_fit()}}:
 the lineages still open with their carried item and label counts, the
-random number generator and the vocabulary. Keeping it changes no
+random number generator's state and the vocabulary. Keeping it changes no
 result.} }
 }
 \description{
@@ -388,9 +394,10 @@ same way.
 
 With \code{smoothing = "all"}, every slice is smoothed over all the data's items
 and labels, as in the paper's JavaScript, which it reproduces to the last
-draw with \code{dormant_half_life = Inf}. An item first seen late in the data then changes the earlier slices a
-little, so such a fit cannot be continued. The two give the same fit when
-every item and label is seen in the first slice.
+draw with \code{dormant_half_life = Inf} and \code{rng = "mulberry32"}. An item first
+seen late in the data then changes the earlier slices a little, so such a fit
+cannot be continued. The two give the same fit when every item and label is
+seen in the first slice.
 }
 
 \section{Weights}{
@@ -597,6 +604,21 @@ mode of its log joint, the way a latent class model reports each
 observation's most probable class, and the next slice carries that mode. With
 restarts, the log joints compared are then those of modes rather than of
 single draws.
+}
+
+\section{Random numbers}{
+
+The sampler draws from R's Mersenne Twister (Matsumoto and Nishimura 1998),
+set from \code{seed} at the start of each run. It does so whatever generator the
+session uses, and leaves the session's own random number stream as it was, so
+a fit neither depends on nor changes the random numbers drawn around it.
+Restarts, and fits run in parallel, are each set from their own seed, so they
+are the same in any order and on any number of processes.
+
+Versions up to 0.4.1 drew from mulberry32, a small generator that repeats
+after 2^32 draws and gives only 44\% of the 32-bit values. Its fits can be
+repeated, to the last draw, with \code{rng = "mulberry32"}. A seed gives different
+fits with the two generators, as two seeds do.
 }
 
 \examples{

@@ -106,7 +106,8 @@ test_that("weekly fits are bit for bit those from before the speed-ups", {
     method = "weekly",
     item_weights = sim21$item_weights,
     part_weights = sim21$part_weights,
-    seed = 3
+    seed = 3,
+    rng = "mulberry32"
   )
   b <- lineage_baseline(
     sim21$data,
@@ -115,7 +116,8 @@ test_that("weekly fits are bit for bit those from before the speed-ups", {
     memory = 2,
     link_threshold = 0.6,
     min_size = 3,
-    seed = 4
+    seed = 4,
+    rng = "mulberry32"
   )
   expect_identical(a$obs$lineage, as.integer(want$a))
   expect_identical(b$obs$lineage, as.integer(want$b))

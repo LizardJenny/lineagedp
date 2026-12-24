@@ -8,7 +8,7 @@ using namespace Rcpp;
 
 // cell: 1-based cell of each value (NA: left out). Returns ncell sums; cells
 // with no value are 0.
-// [[Rcpp::export]]
+// [[Rcpp::export(rng = false)]]
 NumericVector cell_sums_cpp(IntegerVector cell, NumericVector x, double ncell) {
   const R_xlen_t n = x.size();
   const R_xlen_t K = static_cast<R_xlen_t>(ncell);

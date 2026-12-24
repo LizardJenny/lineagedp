@@ -70,6 +70,10 @@ new items or new labels, and however many updates it takes. A fit with
 \code{restarts} keeps every run, and the update continues each one and keeps the
 best over all the slices, as one fit with restarts does.
 
+The update draws from the fit's own random number generator (\code{rng} of
+\code{\link[=lineage_fit]{lineage_fit()}}); a fit made before that choice existed goes on with
+mulberry32.
+
 Fits with \code{smoothing = "all"} (the paper's model, which smooths every slice
 over all the data's items and labels) cannot be continued: later data changes
 their earlier slices. New observations must be dated after the fit's last

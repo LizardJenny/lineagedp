@@ -1,7 +1,7 @@
 // Pieces shared by the two samplers (dptemporal.cpp, variants.cpp): the
-// JavaScript's random number generator and lgamma, sampling from log weights,
-// and the tokeniser. All are bit-for-bit ports, so that fits agree with the
-// JavaScript to the last draw.
+// random number generators, the JavaScript's lgamma, sampling from log weights,
+// and the tokeniser. All but R's generator are bit-for-bit ports, so that fits
+// with rng = "mulberry32" agree with the JavaScript to the last draw.
 
 #ifndef LINEAGEDP_COMMON_H
 #define LINEAGEDP_COMMON_H
@@ -19,8 +19,9 @@ using namespace Rcpp;
 
 namespace {
 
-// mulberry32, bit for bit as in dpcluster.js. Not a great generator, but it is
-// the one the paper used.
+// mulberry32, bit for bit as in dpcluster.js. It repeats after 2^32 draws and
+// gives only 44% of the 32-bit values (counted over all its states), so it is
+// kept only to repeat fits made with it (rng = "mulberry32").
 struct Mulberry {
   uint32_t a;
 
@@ -33,6 +34,20 @@ struct Mulberry {
     t ^= t + (t ^ (t >> 7)) * (t | 61u);
     return static_cast<double>(t ^ (t >> 14)) / 4294967296.0;
   }
+};
+
+// The samplers' uniform draws: R's generator, or mulberry32. R's is seeded, and
+// put back as the caller had it, by with_sampler_rng() in R/rng.R; the samplers
+// take mulberry32's seed, or NA for R's generator. Draw on R's thread only.
+struct Uniform {
+  bool use_mulberry;
+  Mulberry mulberry;
+
+  explicit Uniform(double mulberry_seed)
+      : use_mulberry(!ISNAN(mulberry_seed)),
+        mulberry(use_mulberry ? static_cast<uint32_t>(mulberry_seed) : 0u) {}
+
+  double operator()() { return use_mulberry ? mulberry() : unif_rand(); }
 };
 
 const double HALF_LOG_2PI = 0.5 * std::log(2 * M_PI);
@@ -160,7 +175,7 @@ struct LogRatioTable {
 };
 
 // Draw an index from unnormalised log probabilities lp[0..n). Overwrites lp.
-inline int sample_log(std::vector<double>& lp, int n, Mulberry& rng) {
+inline int sample_log(std::vector<double>& lp, int n, Uniform& rng) {
   double mx = R_NegInf;
   for (int k = 0; k < n; k++) {
     if (lp[k] > mx) mx = lp[k];

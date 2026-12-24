@@ -22,7 +22,8 @@ lineage_bhc(
   min_size = 5,
   exact_max = 1500,
   holdout = NULL,
-  seed = 1
+  seed = 1,
+  rng = c("mersenne-twister", "mulberry32")
 )
 }
 \arguments{
@@ -61,6 +62,10 @@ time).}
 then placed and scored.}
 
 \item{seed}{Seed for randomized BHC.}
+
+\item{rng}{The sampler's random number generator: \code{"mersenne-twister"} (R's
+default generator) or \code{"mulberry32"} (the one of versions up to 0.4.1); see
+the Random numbers section of \code{\link[=lineage_fit]{lineage_fit()}}.}
 }
 \value{
 An object of class \code{lineage_bhc}: \code{obs} (\code{obs}, \code{lineage}, \code{node},

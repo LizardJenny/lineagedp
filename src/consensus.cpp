@@ -8,7 +8,7 @@ using namespace Rcpp;
 // codes: patterns x runs integer matrix, the node each pattern has in each run
 // (any coding, equal = same node). Returns the p(p-1)/2 distances 1 - (runs
 // that agree) / runs, in dist order.
-// [[Rcpp::export]]
+// [[Rcpp::export(rng = false)]]
 NumericVector consensus_dist_cpp(IntegerMatrix codes) {
   const R_xlen_t p = codes.nrow();
   const int R = codes.ncol();

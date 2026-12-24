@@ -1,6 +1,6 @@
 # Golden fits: made-up decklists fitted by the JavaScript model that produced
 # the paper's results (see tools/make-golden.mjs). The package must reproduce
-# its lineages exactly for the same seed.
+# its lineages exactly for the same seed, with rng = "mulberry32".
 
 read_golden <- function(id) {
   path <- testthat::test_path("golden", paste0(id, ".json"))

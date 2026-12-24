@@ -130,14 +130,14 @@ struct Sampler {
 
   std::vector<Node> nodes;
   std::vector<Holders> holders;
-  Mulberry rng;
+  Uniform rng;
   int slice = 0;
 
   // scratch
   std::vector<int> order;  // nodes in DFS order (alive), root first
   std::vector<double> lpass, lab_pass, Lstop, Lnew;
 
-  explicit Sampler(uint32_t seed) : rng(seed) {}
+  explicit Sampler(double mulberry_seed) : rng(mulberry_seed) {}
 
   double gam(int d) const { return gamma0 * std::pow(lambda, d - 1); }
   double mass(const Node& u) const { return u.s_c + u.s_n + u.p_c + u.p_n; }
@@ -735,8 +735,8 @@ List dp_ncrp_cpp(IntegerVector row_obs, CharacterVector row_key,
                  double base, double stop_carry, double beta,
                  double label_weight, double label_beta, int max_depth,
                  double min_mass, int sweeps, int stop_after, int split_merge,
-                 int sm_scans, double seed) {
-  Sampler S(static_cast<uint32_t>(seed));
+                 int sm_scans, double mulberry_seed) {
+  Sampler S(mulberry_seed);
   int V = 0;
   S.obs = tokenise(row_obs, row_key, row_x, n, V);
   S.V = V;

@@ -18,6 +18,10 @@
 #' `restarts` keeps every run, and the update continues each one and keeps the
 #' best over all the slices, as one fit with restarts does.
 #'
+#' The update draws from the fit's own random number generator (`rng` of
+#' [lineage_fit()]); a fit made before that choice existed goes on with
+#' mulberry32.
+#'
 #' Fits with `smoothing = "all"` (the paper's model, which smooths every slice
 #' over all the data's items and labels) cannot be continued: later data changes
 #' their earlier slices. New observations must be dated after the fit's last
@@ -146,6 +150,11 @@ lineage_update <- function(
   # for silent lineages: continue them that way.
   if (!"dormant_half_life" %in% names(args)) {
     args$dormant_half_life <- Inf
+  }
+  # Fits made before the choice of generator (0.4.1 and earlier) used
+  # mulberry32, and their state is that generator's.
+  if (!"rng" %in% names(args)) {
+    args$rng <- "mulberry32"
   }
   # Fits made before revival (0.4.1 and earlier) have it off.
   if (!"revive" %in% names(args)) {

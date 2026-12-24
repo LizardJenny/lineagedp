@@ -490,7 +490,7 @@ test_that("on the paper's golden data, every cut gives the full fit's merges, sp
   skip_if_not_installed("jsonlite")
   cases <- list(
     "merge-off" = list(merge = TRUE, merge_names = NULL),
-    "split-gibbs" = list(split_merge = 20, split_guard = NULL),
+    "split-gibbs" = list(split_merge = 20, split_guard = NULL, seed = 3),
     "flux" = list(flux_detect = 0.2)
   )
   for (id in names(cases)) {

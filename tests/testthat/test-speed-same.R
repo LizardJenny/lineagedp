@@ -25,6 +25,7 @@ test_that("split-merge fits are bit for bit those of the sampler before the spee
     split_near = 0.9,
     sweeps = 6,
     seed = 5,
+    rng = "mulberry32",
     item_weights = sim$item_weights,
     part_weights = sim$part_weights,
     smoothing = "all"
@@ -36,6 +37,7 @@ test_that("split-merge fits are bit for bit those of the sampler before the spee
     split_merge = 10,
     sweeps = 6,
     seed = 6,
+    rng = "mulberry32",
     merge = TRUE,
     smoothing = "all"
   )

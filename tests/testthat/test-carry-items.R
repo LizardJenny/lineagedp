@@ -104,13 +104,15 @@ test_that("lineage_variants(carry_items = 'asked') does not cut a lineage into e
         table(paste(big$lineage, big$variant))[names(sides)] >= 100
     )
   }
+  # Without carry_items = "asked" about one seed in five cuts the lineage; this
+  # is one of them.
   all <- lineage_variants(
     f,
     s$data,
     half_life = 28,
     min_n = 40,
     min_size = 20,
-    seed = 1
+    seed = 3
   )
   asked <- lineage_variants(
     f,
@@ -118,7 +120,7 @@ test_that("lineage_variants(carry_items = 'asked') does not cut a lineage into e
     half_life = 28,
     min_n = 40,
     min_size = 20,
-    seed = 1,
+    seed = 3,
     carry_items = "asked"
   )
   expect_gt(era_variants(all), 0)
