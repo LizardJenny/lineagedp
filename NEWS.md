@@ -1,12 +1,13 @@
 # lineagedp (development version)
 
 * The samplers now draw from R's own random number generator, the Mersenne Twister, instead of mulberry32,
-  which repeats after 2^32 draws and never gives about a third of the 32-bit values. **A seed therefore gives
-  a different fit than before.** The new argument `rng = "mulberry32"` of `lineage_fit()`,
+  which repeats after 2^32 draws and gives only 44% of the 32-bit values. **A seed therefore gives a
+  different fit than before.** The new argument `rng = "mulberry32"` of `lineage_fit()`,
   `lineage_baseline()`, `lineage_variants()`, `promote_variants()`, `lineage_tree()`, `lineage_ncrp()` and
   `lineage_bhc()` repeats earlier fits bit for bit; `lineage_tune()`, `tune_compare()` and `lineage_seeds()`
   pass it on from `...`. The generator is set from `seed` in the same way whatever `RNGkind()` the session
-  uses, and the session's random number stream is left as it was. `lineage_update()` goes on with the
+  uses, and the session's random number stream is left as it was (tuning through the future package used to
+  move it on). `lineage_update()` goes on with the
   generator of the fit, which for fits made by earlier versions is mulberry32. Seeds go up to 2^31 - 1 (as
   before, 2^32 - 1 with mulberry32), and every one of these functions now checks its seed.
 

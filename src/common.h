@@ -20,8 +20,8 @@ using namespace Rcpp;
 namespace {
 
 // mulberry32, bit for bit as in dpcluster.js. It repeats after 2^32 draws and
-// never gives about a third of the 32-bit values, so it is kept only to repeat
-// fits made with it (rng = "mulberry32").
+// gives only 44% of the 32-bit values (counted over all its states), so it is
+// kept only to repeat fits made with it (rng = "mulberry32").
 struct Mulberry {
   uint32_t a;
 

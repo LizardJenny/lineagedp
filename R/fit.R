@@ -250,8 +250,8 @@
 #' are the same in any order and on any number of processes.
 #'
 #' Versions up to 0.4.1 drew from mulberry32, a small generator that repeats
-#' after 2^32 draws and never gives about a third of the 32-bit values. `rng =
-#' "mulberry32"` repeats their fits, to the last draw. A seed gives different
+#' after 2^32 draws and gives only 44% of the 32-bit values. Its fits can be
+#' repeated, to the last draw, with `rng = "mulberry32"`. A seed gives different
 #' fits with the two generators, as two seeds do.
 #'
 #' @param data A data frame with one row per item of each observation: columns

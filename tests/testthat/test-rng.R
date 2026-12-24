@@ -253,6 +253,31 @@ test_that("a seed the generator can't take is refused", {
   expect_error(fit_sim(rng = "nope"), "should be one of")
 })
 
+test_that("tuning leaves the session's stream as it was on every backend", {
+  skip_if_not_installed("future.apply")
+  backends <- c("sequential", "future")
+  if (.Platform$OS.type == "unix") {
+    backends <- c(backends, "multicore")
+  }
+  for (backend in backends) {
+    for (verbose in c(FALSE, TRUE)) {
+      with_session_rng(function() set.seed(3), {
+        before <- .Random.seed
+        suppressMessages(lineage_tune(
+          sim$data,
+          date,
+          n = 1,
+          seeds = 1,
+          sweeps = 3,
+          backend = backend,
+          verbose = verbose
+        ))
+        expect_identical(.Random.seed, before, info = paste(backend, verbose))
+      })
+    }
+  }
+})
+
 test_that("tuning passes the generator on, and does not tune it", {
   tune <- function(...) {
     lineage_tune(sim$data, date, n = 1, seeds = 1, sweeps = 3, ...)
